@@ -1,0 +1,6 @@
+[toolchain]
+# Host toolchain for the crates/ workspace. The Anchor program under
+# programs/ has its own pin because SBF builds lag host Rust.
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

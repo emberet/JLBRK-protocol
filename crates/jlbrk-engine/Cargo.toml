@@ -1,0 +1,13 @@
+[package]
+name = "jlbrk-engine"
+description = "Arena engine: epoch lifecycle, UTC clock, free-fire orchestration, budgets, sealed key, event log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jlbrk-core.workspace = true
+
+[lints]
+workspace = true

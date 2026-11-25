@@ -1,0 +1,13 @@
+[package]
+name = "jlbrk-fixed"
+description = "Integer math shared by the host, the bets program and test vectors: TWAP, escrow amounts, fee split, pro-rata shares"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jlbrk-core.workspace = true
+
+[lints]
+workspace = true

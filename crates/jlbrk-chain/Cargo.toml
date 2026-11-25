@@ -1,0 +1,13 @@
+[package]
+name = "jlbrk-chain"
+description = "Rust side of the chain adapter: the ChainAdapter trait, the chain-bridge client and a fixture chain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jlbrk-core.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "jlbrk-api"
+description = "HTTP and WebSocket API for the Jailbreak arena; serves the built web app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "jlbrk-api"
+path = "src/main.rs"
+
+[dependencies]
+jlbrk-core.workspace = true
+
+[lints]
+workspace = true

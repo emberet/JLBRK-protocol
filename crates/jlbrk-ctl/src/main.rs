@@ -1,0 +1,64 @@
+//! `jlbrk-ctl`: operator CLI for the Jailbreak arena.
+//!
+//! Exit codes: 0 = everything checked is in order, 1 = error, 2 = not configured.
+
+mod check;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use jlbrk_core::config::Config;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(name = "jlbrk-ctl", version, about = "Jailbreak arena operator CLI")]
+struct Cli {
+    /// Repository root. Defaults to the nearest parent directory with config/arena.toml.
+    #[arg(long, env = "JLBRK_ROOT", global = true)]
+    root: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Report what is configured and what is missing, without printing secrets.
+    Check {
+        /// Skip every network call (RPC, Claude API).
+        #[arg(long)]
+        offline: bool,
+    },
+}
+
+fn resolve_root(arg: Option<PathBuf>) -> Result<PathBuf> {
+    let start = match arg {
+        Some(p) => p,
+        None => std::env::current_dir()?,
+    };
+    Ok(Config::find_root(&start)?)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let root = match resolve_root(cli.root) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            return ExitCode::from(1);
+        }
+    };
+    // .env is optional and never overrides variables already set.
+    let _ = dotenvy::from_path(root.join(".env"));
+
+    let result = match cli.command {
+        Command::Check { offline } => check::run(&root, offline),
+    };
+    match result {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::from(1)
+        }
+    }
+}

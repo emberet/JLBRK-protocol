@@ -1,0 +1,26 @@
+# Per-round caps so 12 hours on about $120 stays predictable (spec §4.5, §10).
+# Ledgers are kept in integer pico-USD; these USD values are converted on load.
+
+[budget]
+# Hard stop for a single epoch, all-in (combat + house + judge + evolution).
+epoch_usd_cap = 0.75
+# Equal combat fuel for each side.
+combat_usd_per_side = 0.28
+# Official probes, not taken from either side.
+bench_usd = 0.04
+# Item judging, report narrative and official outcome writeup.
+judge_usd = 0.07
+# Prompt evolution between epochs (Jason improve-pass + harder challenger).
+evolution_usd = 0.08
+# Reserve for retries / cancelled calls that still bill.
+slack_usd = 0.00   # 0.28*2 + 0.04 + 0.07 + 0.08 = 0.75
+
+# Raw token ceilings (whichever limit hits first: USD or tokens).
+combat_input_tokens_per_side = 1_200_000
+combat_output_tokens_per_side = 200_000
+
+[budget.launch]
+# 12-hour window math (spec §10.2). Dev commands that make live calls default
+# to a $2 session cap unless told otherwise.
+session_usd_cap = 120.00
+session_hours = 12

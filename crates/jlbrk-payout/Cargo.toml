@@ -1,0 +1,13 @@
+[package]
+name = "jlbrk-payout"
+description = "Per-epoch SOL payout layer: pro-rata shares, batching, exactly-once tracking"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jlbrk-core.workspace = true
+
+[lints]
+workspace = true

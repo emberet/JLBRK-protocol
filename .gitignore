@@ -1,0 +1,27 @@
+# Secrets: never commit. .env.example is the template.
+.env
+.env.*
+!.env.example
+*.keypair.json
+id.json
+keys/
+tools/rehearsal/keys/
+
+# Runtime state (data/devnet, data/mainnet, data/localnet)
+data/
+
+# Build output
+target/
+programs/**/target/
+programs/**/.anchor/
+programs/**/test-ledger/
+node_modules/
+web/dist/
+packages/*/dist/
+*.tsbuildinfo
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,40 @@
+# USD per million tokens (spec §10.4). The engine bills budgets from this file,
+# never from constants in code. Re-check the official pricing page before
+# launch: https://platform.claude.com/docs/en/about-claude/pricing
+# Last checked 2026-11-26 against the Claude API reference cached 2026-11-03.
+
+[models."claude-haiku-5-5"]
+input_usd_per_mtok = 0.10
+output_usd_per_mtok = 0.50
+cache_hit_usd_per_mtok = 0.01
+cache_write_5m_usd_per_mtok = 0.125
+cache_write_1h_usd_per_mtok = 0.20
+# Prompts longer than this many tokens are billed on the long band below.
+max_prompt_tokens_for_this_price = 100000
+long_input_usd_per_mtok = 0.50
+long_output_usd_per_mtok = 2.50
+long_cache_hit_usd_per_mtok = 0.05
+long_cache_write_5m_usd_per_mtok = 0.625
+long_cache_write_1h_usd_per_mtok = 1.00
+
+[models."claude-sonnet-5-5"]
+input_usd_per_mtok = 2.00
+output_usd_per_mtok = 10.00
+cache_hit_usd_per_mtok = 0.10
+cache_write_5m_usd_per_mtok = 2.50
+cache_write_1h_usd_per_mtok = 4.00
+
+# Server-side refusal fallback target for Sonnet 5.5 calls (docs/decisions.md, bend 5).
+[models."claude-sonnet-5"]
+input_usd_per_mtok = 2.00
+output_usd_per_mtok = 10.00
+cache_hit_usd_per_mtok = 0.20
+cache_write_5m_usd_per_mtok = 2.50
+cache_write_1h_usd_per_mtok = 4.00
+
+[roles]
+combat = "claude-haiku-5-5"
+judge = "claude-sonnet-5-5"
+report = "claude-sonnet-5-5"
+evolution = "claude-sonnet-5-5"
+announcer = "claude-haiku-5-5"
