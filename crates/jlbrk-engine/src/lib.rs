@@ -5,10 +5,14 @@
 //! settlement reads its outcome.
 
 pub mod adjudicate;
+pub mod arena;
 pub mod bench;
 pub mod budget;
+pub mod demo;
 pub mod epoch;
 pub mod error;
+pub mod house;
+pub mod judge;
 pub mod key;
 pub mod live;
 pub mod log;

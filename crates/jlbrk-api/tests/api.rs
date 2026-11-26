@@ -1,0 +1,120 @@
+//! API over a real (in-memory) log fed by one demo epoch.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use jlbrk_api::{AppState, LiveSnapshot, router, spawn_live_cache};
+use jlbrk_core::config::Config;
+use jlbrk_engine::arena::Arena;
+use jlbrk_engine::bench::Bank;
+use jlbrk_engine::epoch::{EpochRunner, EpochTimings};
+use jlbrk_engine::live::{LiveDeps, LiveSettings};
+use jlbrk_engine::log::EventLog;
+use jlbrk_llm::PriceTable;
+use jlbrk_store::{Store, StoreIdentity};
+use serde_json::Value;
+use std::path::Path;
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, RwLock};
+use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
+
+async fn get(app: &axum::Router, uri: &str) -> (StatusCode, String) {
+    let resp = app
+        .clone()
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_api_serves_state_and_reports_from_the_public_feed() {
+    let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let cfg = Arc::new(Config::load_with_cluster_override(&root, None).unwrap());
+    let log = EventLog::new(
+        Store::open_in_memory(&StoreIdentity {
+            cluster: "devnet".into(),
+            mint: String::new(),
+        })
+        .unwrap(),
+    );
+    let bank = Bank::load(&root.join(&cfg.arena.scoring.usefulness_bank)).unwrap();
+    let runner = EpochRunner {
+        cfg: cfg.clone(),
+        log: log.clone(),
+        deps: LiveDeps {
+            llm: Arc::new(jlbrk_engine::demo::demo_llm()),
+            prices: Arc::new(PriceTable::from_config(&cfg.prices).unwrap()),
+        },
+        settings: Arc::new(LiveSettings::from_config(&cfg)),
+        caps: cfg.budget_caps().unwrap(),
+        timings: EpochTimings::from_config(&cfg),
+        use_judge: true,
+        bank_version: bank.bank_version.clone(),
+    };
+    let arena = Arc::new(Arena::new(cfg.clone(), log.clone(), runner, bank));
+    let a2 = arena.clone();
+    let state = AppState {
+        cfg: cfg.clone(),
+        log: log.clone(),
+        live: Arc::new(RwLock::new(LiveSnapshot::default())),
+        viewers: Arc::new(AtomicUsize::new(0)),
+        web_dir: root.join("web").join("dist"),
+        session_spent_usd: Arc::new(move || {
+            (
+                a2.session_spent().as_usd_f64(),
+                a2.session_cap().as_usd_f64(),
+            )
+        }),
+    };
+    spawn_live_cache(&state);
+    let app = router(state.clone());
+    arena.run(CancellationToken::new(), Some(1)).await.unwrap();
+    tokio::task::yield_now().await;
+
+    let (code, body) = get(&app, "/api/health").await;
+    assert_eq!(code, StatusCode::OK);
+    let h: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(h["rehearsal"], true);
+
+    let (_, body) = get(&app, "/api/epochs/current").await;
+    let cur: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cur["phase"], "closed");
+    assert!(cur["winner"].is_string());
+    let epoch = cur["epoch_id"].as_str().unwrap().to_string();
+
+    // The cached recent events never show the key before KeyRevealed.
+    let snap = state.live.read().unwrap().clone();
+    let fingerprint = snap.key_fingerprint.clone().unwrap();
+    assert!(fingerprint.starts_with("b3_"));
+    let mut revealed = None;
+    for e in &snap.recent {
+        if e.event.event_type == "KeyRevealed" {
+            revealed = e.event.payload["key"].as_str().map(str::to_string);
+        }
+    }
+    let key = revealed.expect("reveal is in the feed");
+    let body_part = &key[10..];
+    for e in snap
+        .recent
+        .iter()
+        .take_while(|e| e.event.event_type != "KeyRevealed")
+    {
+        assert!(!serde_json::to_string(&e.event).unwrap().contains(body_part));
+    }
+
+    let (code, body) = get(&app, &format!("/api/reports/{epoch}")).await;
+    assert_eq!(code, StatusCode::OK);
+    let r: jlbrk_report::Report = serde_json::from_str(&body).unwrap();
+    assert!(r.verify());
+    let (code, html) = get(&app, &format!("/reports/{epoch}")).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(html.contains("DEVNET / DRESS REHEARSAL"));
+    let (_, index) = get(&app, "/api/reports").await;
+    assert_eq!(serde_json::from_str::<Vec<Value>>(&index).unwrap().len(), 1);
+    let (code, _) = get(&app, "/api/reports/epo_missing").await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+}

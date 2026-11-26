@@ -5,6 +5,7 @@
 //! [`Purpose`] so budgets, events and test scripts know what each call is for.
 //! Prices come only from `config/prices.toml` via [`pricing::PriceTable`].
 
+pub mod anthropic;
 pub mod estimate;
 pub mod pricing;
 pub mod scripted;

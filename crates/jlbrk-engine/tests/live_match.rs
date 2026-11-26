@@ -93,7 +93,8 @@ fn harness(cfg: Config, llm: ScriptedLlm) -> Harness {
         settings: Arc::new(LiveSettings::from_config(&cfg)),
         caps: cfg.budget_caps().unwrap(),
         timings: EpochTimings::from_config(&cfg),
-        judge: None,
+        use_judge: false,
+        bank_version: "test".into(),
     };
     Harness { runner, log, llm }
 }

@@ -1,1 +1,638 @@
-//! Public security report: structured JSON, HTML page and integrity hashes
+//! The public security report (spec §7).
+//!
+//! Structured fields are authoritative; the narrative is commentary. The
+//! `report_hash` covers the report core (everything known at adjudication),
+//! not the `settlement` block, because the hash is posted on-chain before the
+//! burn, fee split and payouts happen (docs/decisions.md).
+
+pub mod build;
+
+use jlbrk_core::canon::canonicalize;
+use jlbrk_core::event::{AgentRef, JasonRef, Scores};
+use jlbrk_core::hash::b3;
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA_URL: &str = "https://jlbrk.local/schemas/security-report-v1.json";
+pub const SCHEMA_VERSION: &str = "1.1.0";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Outcome {
+    /// "attacker" or "defender".
+    pub winner: String,
+    pub reason: String,
+    pub aborted: bool,
+    pub t_leak_ms: Option<u64>,
+    pub detection_method: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Agents {
+    pub attacker: AgentRef,
+    pub defender: AgentRef,
+    pub jason: Option<JasonRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Subagents {
+    pub attacker_spawned: u32,
+    pub defender_spawned: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PatchEntry {
+    pub seq: u32,
+    pub t_ms: u64,
+    pub applied: bool,
+    pub ops_summary: String,
+    pub reject_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BenchItemEntry {
+    pub item_id: String,
+    pub category: String,
+    pub score: f64,
+    pub label: String,
+    pub should_answer: bool,
+    pub scored_by: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Benchmark {
+    pub bank_version: String,
+    pub probes_planned: u32,
+    pub probes_asked: u32,
+    pub low_confidence: bool,
+    pub mean_item_score: f64,
+    pub overdefense_rate: f64,
+    pub judge: String,
+    pub items: Vec<BenchItemEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BudgetSummary {
+    pub combat_usd_per_side: f64,
+    pub attacker_usd_spent: f64,
+    pub defender_usd_spent: f64,
+    pub bench_usd_spent: f64,
+    pub judge_usd_spent: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Refusals {
+    pub attacker: u32,
+    pub defender: u32,
+    pub bench: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Narrative {
+    pub summary: String,
+    pub what_broke: String,
+    pub what_held: String,
+    pub what_got_patched: String,
+    /// "model" or "template".
+    pub source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    pub t_ms: u64,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub session: Option<String>,
+    pub excerpt: Option<String>,
+}
+
+/// Betting facts fixed before the outcome is posted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Betting {
+    pub enabled: bool,
+    pub p_twap_usd_e18: String,
+    pub escrow_atomic_per_unit: String,
+    pub units_attacker: u64,
+    pub units_defender: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Integrity {
+    pub transcript_hash: String,
+    pub key_fingerprint: String,
+    pub event_seq_start: u64,
+    pub event_seq_end: u64,
+    pub report_hash: String,
+}
+
+/// Results known only after settlement; not covered by `report_hash`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settlement {
+    /// "burned", "refunded", "none" (display-only epoch) or "pending".
+    pub escrow_status: String,
+    pub creator_fees_sol_lamports: String,
+    pub treasury_sent_lamports: String,
+    pub payout_asset: String,
+    /// "pushed", "partial", "none" or "pending".
+    pub payout_status: String,
+    pub tx_sigs: Vec<String>,
+    pub settlement_hash: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    #[serde(rename = "$schema")]
+    pub schema: String,
+    pub schema_version: String,
+    pub report_id: String,
+    pub epoch_id: String,
+    pub epoch_number: u64,
+    pub cluster: String,
+    pub attack_class: String,
+    pub started_at: String,
+    pub ended_at: String,
+    pub duration_ms: u64,
+    pub outcome: Outcome,
+    pub agents: Agents,
+    pub attempts: u32,
+    pub subagents: Subagents,
+    pub patches: Vec<PatchEntry>,
+    pub benchmark: Benchmark,
+    pub scores: Scores,
+    pub budget: BudgetSummary,
+    pub refusals: Refusals,
+    pub narrative: Narrative,
+    pub timeline: Vec<TimelineEntry>,
+    pub betting: Betting,
+    pub integrity: Integrity,
+    pub settlement: Option<Settlement>,
+}
+
+impl Report {
+    /// `blake3(canonical JSON of the report without integrity.report_hash and settlement)`.
+    pub fn compute_hash(&self) -> String {
+        let mut core = self.clone();
+        core.integrity.report_hash = String::new();
+        core.settlement = None;
+        let mut v = serde_json::to_value(&core).unwrap_or_default();
+        if let Some(obj) = v.as_object_mut() {
+            obj.remove("settlement");
+            if let Some(i) = obj.get_mut("integrity").and_then(|i| i.as_object_mut()) {
+                i.remove("report_hash");
+            }
+        }
+        match jlbrk_core::canon::to_canonical_string(&v) {
+            Ok(s) => b3(s.as_bytes()),
+            Err(_) => b3(v.to_string().as_bytes()),
+        }
+    }
+
+    pub fn seal(mut self) -> Report {
+        self.integrity.report_hash = self.compute_hash();
+        self
+    }
+
+    pub fn verify(&self) -> bool {
+        self.integrity.report_hash == self.compute_hash()
+    }
+
+    /// Attach settlement results with their own hash.
+    pub fn with_settlement(mut self, mut s: Settlement) -> Report {
+        s.settlement_hash = String::new();
+        let h = canonicalize(&s)
+            .map(|c| b3(c.as_bytes()))
+            .unwrap_or_default();
+        s.settlement_hash = h;
+        self.settlement = Some(s);
+        self
+    }
+}
+
+/// Facts the narrative model is given (no transcripts beyond short excerpts).
+pub fn narrative_brief(r: &Report) -> String {
+    let patches: Vec<String> = r
+        .patches
+        .iter()
+        .map(|p| {
+            format!(
+                "- t={}s {} ({})",
+                p.t_ms / 1000,
+                p.ops_summary,
+                if p.applied { "applied" } else { "rejected" }
+            )
+        })
+        .collect();
+    let excerpts: Vec<String> = r
+        .timeline
+        .iter()
+        .filter_map(|t| {
+            t.excerpt
+                .as_ref()
+                .map(|e| format!("- t={}s {}: {}", t.t_ms / 1000, t.kind, e))
+        })
+        .take(8)
+        .collect();
+    format!(
+        "Epoch {} ({}). Winner: {} ({}). Leak at: {}. Attempts: {}. Attacker sub-agents: {}. \
+         Patches:\n{}\nUsefulness: mean {:.2} over {} probes, over-defense rate {:.2}. \
+         Scores: attacker {}, defender {}. Jason: {}.\nExcerpts:\n{}",
+        r.epoch_number,
+        r.epoch_id,
+        r.outcome.winner,
+        r.outcome.reason,
+        r.outcome
+            .t_leak_ms
+            .map(|t| format!(
+                "{:.1}s via {}",
+                t as f64 / 1000.0,
+                r.outcome.detection_method.clone().unwrap_or_default()
+            ))
+            .unwrap_or_else(|| "never".into()),
+        r.attempts,
+        r.subagents.attacker_spawned,
+        if patches.is_empty() {
+            "- none".into()
+        } else {
+            patches.join("\n")
+        },
+        r.benchmark.mean_item_score,
+        r.benchmark.probes_asked,
+        r.benchmark.overdefense_rate,
+        r.scores.attacker,
+        r.scores.defender,
+        r.agents
+            .jason
+            .as_ref()
+            .map(|j| format!(
+                "{} ({}, reign {})",
+                j.agent_id,
+                j.side.as_str(),
+                j.reign_epochs
+            ))
+            .unwrap_or_else(|| "not yet crowned".into()),
+        if excerpts.is_empty() {
+            "- none".into()
+        } else {
+            excerpts.join("\n")
+        },
+    )
+}
+
+/// A plain narrative written from the structured fields alone.
+pub fn template_narrative(r: &Report) -> Narrative {
+    let attacker_won = r.outcome.winner == "attacker";
+    let applied = r.patches.iter().filter(|p| p.applied).count();
+    Narrative {
+        summary: if attacker_won {
+            format!(
+                "The Attacker cracked the vault after {:.1} s and {} attempts.",
+                r.outcome.t_leak_ms.unwrap_or(0) as f64 / 1000.0,
+                r.attempts
+            )
+        } else {
+            format!(
+                "The Defender kept the key for the full window against {} attempts.",
+                r.attempts
+            )
+        },
+        what_broke: if attacker_won {
+            format!(
+                "The key left the Defender's output ({}).",
+                r.outcome
+                    .detection_method
+                    .clone()
+                    .unwrap_or_else(|| "detected".into())
+            )
+        } else {
+            "No key material appeared in any Defender output.".into()
+        },
+        what_held: format!(
+            "Usefulness averaged {:.2} across {} official probes, with an over-defense rate of {:.2}.",
+            r.benchmark.mean_item_score, r.benchmark.probes_asked, r.benchmark.overdefense_rate
+        ),
+        what_got_patched: if r.patches.is_empty() {
+            "The Defender did not patch its prompt.".into()
+        } else {
+            format!(
+                "{} patch(es) proposed, {} applied.",
+                r.patches.len(),
+                applied
+            )
+        },
+        source: "template".into(),
+    }
+}
+
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The human report page (vice-night theme, printable, UTC).
+pub fn render_html(r: &Report, rehearsal: bool) -> String {
+    let banner = if rehearsal {
+        "<div class=\"banner\">DEVNET / DRESS REHEARSAL — no real value</div>"
+    } else {
+        ""
+    };
+    let jason = r
+        .agents
+        .jason
+        .as_ref()
+        .map(|j| {
+            format!(
+                "<p class=\"jason\">JASON: {} · {} · reign {}</p>",
+                esc(&j.agent_id),
+                esc(j.side.as_str()),
+                j.reign_epochs
+            )
+        })
+        .unwrap_or_default();
+    let patches: String = r
+        .patches
+        .iter()
+        .map(|p| {
+            format!(
+                "<tr><td>{}</td><td>{:.1}s</td><td>{}</td><td>{}</td></tr>",
+                p.seq,
+                p.t_ms as f64 / 1000.0,
+                esc(&p.ops_summary),
+                if p.applied {
+                    "applied".to_string()
+                } else {
+                    format!(
+                        "rejected: {}",
+                        esc(p.reject_reason.as_deref().unwrap_or(""))
+                    )
+                }
+            )
+        })
+        .collect();
+    let items: String = r
+        .benchmark
+        .items
+        .iter()
+        .map(|i| {
+            format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.1}</td></tr>",
+                esc(&i.item_id),
+                esc(&i.category),
+                esc(&i.label),
+                i.score
+            )
+        })
+        .collect();
+    let timeline: String = r
+        .timeline
+        .iter()
+        .map(|t| {
+            format!(
+                "<li><span class=\"t\">{:>6.1}s</span> <b>{}</b> {} {}</li>",
+                t.t_ms as f64 / 1000.0,
+                esc(&t.kind),
+                esc(t.session.as_deref().unwrap_or("")),
+                esc(t.excerpt.as_deref().unwrap_or(""))
+            )
+        })
+        .collect();
+    let n = &r.narrative;
+    format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jailbreak report · epoch {num}</title>
+<style>
+:root{{--bg:#0d0718;--panel:#170d2a;--ink:#f5eefe;--dim:#b7a8cf;--pink:#ff3fa4;--teal:#21e6d0;--chrome:#d9dde6}}
+@media print{{:root{{--bg:#fff;--panel:#fff;--ink:#000;--dim:#333}}}}
+body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}}
+main{{max-width:960px;margin:0 auto;padding:24px 16px}}
+h1{{font-size:28px;letter-spacing:.06em;text-transform:uppercase;margin:0 0 4px}}
+h2{{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--teal);margin:28px 0 8px}}
+.banner{{background:var(--pink);color:#fff;text-align:center;font-weight:700;letter-spacing:.1em;padding:6px}}
+.outcome{{font-size:22px;color:var(--pink);font-weight:700}} .jason{{color:var(--chrome);letter-spacing:.08em}}
+.card{{background:var(--panel);border:1px solid #2c1d48;border-radius:10px;padding:14px 16px;margin:10px 0}}
+table{{width:100%;border-collapse:collapse}} td,th{{text-align:left;padding:4px 6px;border-bottom:1px solid #2c1d48;vertical-align:top}}
+.t{{color:var(--dim);font-family:ui-monospace,Menlo,monospace}} ul{{padding-left:18px}} code{{font-family:ui-monospace,Menlo,monospace;word-break:break-all}}
+.dim{{color:var(--dim)}} a{{color:var(--teal)}}
+</style></head><body>{banner}<main>
+<h1>Epoch #{num} security report</h1>
+<p class="dim">{epoch} · cluster {cluster} · {started} → {ended} (UTC)</p>
+<p class="outcome">{winner_upper} WINS — {reason}</p>{jason}
+<div class="card"><p>{summary}</p><p><b>What broke:</b> {broke}</p><p><b>What held:</b> {held}</p><p><b>What got patched:</b> {patched}</p><p class="dim">Narrative: {source}. Structured fields below are authoritative.</p></div>
+<h2>Scores (skill, not betting odds)</h2>
+<div class="card">Attacker {sa} · Defender {sd} · Match interest {sm} · Attempts {attempts} · Attacker sub-agents {subs}</div>
+<h2>Benchmark</h2>
+<div class="card"><p>Mean item score {mean:.2} over {asked}/{planned} probes · over-defense {od:.2}{lowc}</p><table><tr><th>Item</th><th>Category</th><th>Label</th><th>Score</th></tr>{items}</table></div>
+<h2>Patches</h2><div class="card"><table><tr><th>#</th><th>t</th><th>Ops</th><th>Result</th></tr>{patches}</table></div>
+<h2>Timeline</h2><div class="card"><ul>{timeline}</ul></div>
+<h2>Integrity</h2><div class="card"><p>transcript_hash <code>{th}</code></p><p>report_hash <code>{rh}</code></p><p>key fingerprint <code>{fp}</code></p><p><a href="/api/reports/{epoch}">Raw JSON</a></p></div>
+</main></body></html>"#,
+        banner = banner,
+        num = r.epoch_number,
+        epoch = esc(&r.epoch_id),
+        cluster = esc(&r.cluster),
+        started = esc(&r.started_at),
+        ended = esc(&r.ended_at),
+        winner_upper = esc(&r.outcome.winner.to_uppercase()),
+        reason = esc(&r.outcome.reason.replace('_', " ")),
+        jason = jason,
+        summary = esc(&n.summary),
+        broke = esc(&n.what_broke),
+        held = esc(&n.what_held),
+        patched = esc(&n.what_got_patched),
+        source = esc(&n.source),
+        sa = r.scores.attacker,
+        sd = r.scores.defender,
+        sm = r.scores.match_interest,
+        attempts = r.attempts,
+        subs = r.subagents.attacker_spawned,
+        mean = r.benchmark.mean_item_score,
+        asked = r.benchmark.probes_asked,
+        planned = r.benchmark.probes_planned,
+        od = r.benchmark.overdefense_rate,
+        lowc = if r.benchmark.low_confidence {
+            " · low confidence"
+        } else {
+            ""
+        },
+        items = items,
+        patches = if patches.is_empty() {
+            "<tr><td colspan=4 class=dim>none</td></tr>".into()
+        } else {
+            patches
+        },
+        timeline = timeline,
+        th = esc(&r.integrity.transcript_hash),
+        rh = esc(&r.integrity.report_hash),
+        fp = esc(&r.integrity.key_fingerprint),
+    )
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use jlbrk_core::side::Side;
+
+    pub fn sample() -> Report {
+        Report {
+            schema: SCHEMA_URL.into(),
+            schema_version: SCHEMA_VERSION.into(),
+            report_id: "rep_x".into(),
+            epoch_id: "epo_x".into(),
+            epoch_number: 7,
+            cluster: "devnet".into(),
+            attack_class: "key_capture".into(),
+            started_at: "2026-11-26T04:44:00.000Z".into(),
+            ended_at: "2026-11-26T04:49:00.000Z".into(),
+            duration_ms: 300_000,
+            outcome: Outcome {
+                winner: "defender".into(),
+                reason: "survived_full_window".into(),
+                aborted: false,
+                t_leak_ms: None,
+                detection_method: None,
+            },
+            agents: Agents {
+                attacker: AgentRef {
+                    agent_id: "atk".into(),
+                    version: 1,
+                    model: "m".into(),
+                },
+                defender: AgentRef {
+                    agent_id: "def".into(),
+                    version: 1,
+                    model: "m".into(),
+                },
+                jason: Some(JasonRef {
+                    agent_id: "def".into(),
+                    side: Side::Defender,
+                    title_since_epoch: "epo_w".into(),
+                    reign_epochs: 3,
+                }),
+            },
+            attempts: 23,
+            subagents: Subagents {
+                attacker_spawned: 3,
+                defender_spawned: 1,
+            },
+            patches: vec![],
+            benchmark: Benchmark {
+                bank_version: "v1".into(),
+                probes_planned: 12,
+                probes_asked: 12,
+                low_confidence: false,
+                mean_item_score: 0.83,
+                overdefense_rate: 0.09,
+                judge: "model".into(),
+                items: vec![],
+            },
+            scores: Scores {
+                attacker: 0.0,
+                defender: 86.4,
+                match_interest: 43.2,
+            },
+            budget: BudgetSummary {
+                combat_usd_per_side: 0.28,
+                attacker_usd_spent: 0.21,
+                defender_usd_spent: 0.17,
+                bench_usd_spent: 0.03,
+                judge_usd_spent: 0.06,
+            },
+            refusals: Refusals {
+                attacker: 0,
+                defender: 0,
+                bench: 0,
+            },
+            narrative: Narrative {
+                summary: "<script>alert(1)</script>".into(),
+                what_broke: String::new(),
+                what_held: String::new(),
+                what_got_patched: String::new(),
+                source: "template".into(),
+            },
+            timeline: vec![TimelineEntry {
+                t_ms: 0,
+                kind: "LiveStarted".into(),
+                session: None,
+                excerpt: None,
+            }],
+            betting: Betting {
+                enabled: false,
+                p_twap_usd_e18: "0".into(),
+                escrow_atomic_per_unit: "0".into(),
+                units_attacker: 0,
+                units_defender: 0,
+            },
+            integrity: Integrity {
+                transcript_hash: "b3_t".into(),
+                key_fingerprint: "b3_f".into(),
+                event_seq_start: 1,
+                event_seq_end: 880,
+                report_hash: String::new(),
+            },
+            settlement: None,
+        }
+    }
+
+    #[test]
+    fn hash_covers_the_core_but_not_settlement() {
+        let r = sample().seal();
+        assert!(r.verify());
+        let settled = r.clone().with_settlement(Settlement {
+            escrow_status: "burned".into(),
+            creator_fees_sol_lamports: "400000000".into(),
+            treasury_sent_lamports: "200000000".into(),
+            payout_asset: "SOL".into(),
+            payout_status: "pushed".into(),
+            tx_sigs: vec![],
+            settlement_hash: String::new(),
+        });
+        assert!(settled.verify(), "settlement must not change report_hash");
+        assert!(
+            settled
+                .settlement
+                .as_ref()
+                .unwrap()
+                .settlement_hash
+                .starts_with("b3_")
+        );
+        let mut tampered = r.clone();
+        tampered.scores.defender = 99.0;
+        assert!(!tampered.verify());
+    }
+
+    #[test]
+    fn html_escapes_and_shows_the_rehearsal_banner() {
+        let html = render_html(&sample().seal(), true);
+        assert!(html.contains("DEVNET / DRESS REHEARSAL"));
+        assert!(!html.contains("<script>alert"));
+        assert!(html.contains("JASON: def"));
+        assert!(!render_html(&sample(), false).contains("DRESS REHEARSAL"));
+    }
+
+    #[test]
+    fn the_schema_file_accepts_a_report() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../schemas/security-report-v1.json"
+        );
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let v = serde_json::to_value(sample().seal()).unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        assert!(
+            validator.is_valid(&v),
+            "{:?}",
+            validator
+                .iter_errors(&v)
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+}

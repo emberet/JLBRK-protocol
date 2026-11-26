@@ -1,0 +1,369 @@
+//! HTTP + WebSocket API (spec §8.5). The server only renders official events:
+//! it never simulates the match. Everything it publishes comes from the
+//! engine's public (redacted) feed or the store.
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use jlbrk_core::config::Config;
+use jlbrk_core::time::fmt_utc;
+use jlbrk_engine::log::{EventLog, PublicEvent};
+use jlbrk_report::Report;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+const RECENT_EVENTS: usize = 4_000;
+
+/// What spectators need to render the current epoch, kept from the public feed.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct LiveSnapshot {
+    pub epoch_id: Option<String>,
+    pub epoch_number: Option<u64>,
+    /// scheduled, betting, lock_in, live, adjudication, settling, closed, aborted, paused
+    pub phase: String,
+    pub phase_started_at: Option<String>,
+    pub live_started_at: Option<String>,
+    pub live_secs: Option<u32>,
+    pub betting_closes_at: Option<String>,
+    pub attacker: Option<Value>,
+    pub defender: Option<Value>,
+    pub jason: Option<Value>,
+    pub key_fingerprint: Option<String>,
+    pub winner: Option<String>,
+    pub scores: Option<Value>,
+    pub last_report_epoch: Option<String>,
+    pub paused_reason: Option<String>,
+    #[serde(skip)]
+    pub recent: VecDeque<Arc<PublicEvent>>,
+}
+
+impl LiveSnapshot {
+    pub fn apply(&mut self, p: &Arc<PublicEvent>) {
+        let e = &p.event;
+        let ts = Some(e.ts_rfc3339.clone());
+        if e.epoch_id == "arena" {
+            match e.event_type.as_str() {
+                "ArenaPaused" => {
+                    self.phase = "paused".into();
+                    self.paused_reason = e.payload["reason"].as_str().map(str::to_string);
+                }
+                "ArenaResumed" => self.paused_reason = None,
+                _ => {}
+            }
+            return;
+        }
+        if self.epoch_id.as_deref() != Some(&e.epoch_id) {
+            if e.event_type != "EpochScheduled" {
+                // Late events from a finished epoch (report, settlement).
+                if e.event_type == "ReportPublished" {
+                    self.last_report_epoch = Some(e.epoch_id.clone());
+                }
+                return;
+            }
+            let last_report = self.last_report_epoch.take();
+            *self = LiveSnapshot {
+                last_report_epoch: last_report,
+                ..Default::default()
+            };
+            self.epoch_id = Some(e.epoch_id.clone());
+        }
+        let pl = &e.payload;
+        match e.event_type.as_str() {
+            "EpochScheduled" => {
+                self.phase = "scheduled".into();
+                self.epoch_number = pl["epoch_number"].as_u64();
+                self.live_secs = pl["live_secs"].as_u64().map(|v| v as u32);
+            }
+            "BettingOpened" => {
+                self.phase = "betting".into();
+                self.betting_closes_at = pl["closes_at"].as_str().map(str::to_string);
+            }
+            "BettingClosed" | "KeyGenerated" => {
+                self.phase = "lock_in".into();
+                if let Some(fp) = pl["key_fingerprint"].as_str() {
+                    self.key_fingerprint = Some(fp.into());
+                }
+            }
+            "LiveStarted" => {
+                self.phase = "live".into();
+                self.live_started_at = ts.clone();
+                self.attacker = Some(pl["attacker"].clone());
+                self.defender = Some(pl["defender"].clone());
+                self.jason = (!pl["jason"].is_null()).then(|| pl["jason"].clone());
+            }
+            "LiveEnded" => self.phase = "adjudication".into(),
+            "ScoresComputed" => {
+                self.phase = "settling".into();
+                self.winner = pl["winner"].as_str().map(str::to_string);
+                self.scores = Some(pl["scores"].clone());
+            }
+            "ReportPublished" => self.last_report_epoch = Some(e.epoch_id.clone()),
+            "EpochClosed" => self.phase = "closed".into(),
+            "EpochAborted" => self.phase = "aborted".into(),
+            "JasonTitled" => self.jason = Some(pl.clone()),
+            _ => {}
+        }
+        if !matches!(e.event_type.as_str(), "BudgetReserved" | "BudgetSettled") {
+            if self.recent.len() >= RECENT_EVENTS {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(p.clone());
+        }
+        if self.phase_started_at.is_none()
+            || matches!(
+                e.event_type.as_str(),
+                "BettingOpened"
+                    | "KeyGenerated"
+                    | "LiveStarted"
+                    | "LiveEnded"
+                    | "ScoresComputed"
+                    | "EpochClosed"
+            )
+        {
+            self.phase_started_at = ts;
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub cfg: Arc<Config>,
+    pub log: EventLog,
+    pub live: Arc<RwLock<LiveSnapshot>>,
+    pub viewers: Arc<AtomicUsize>,
+    pub web_dir: PathBuf,
+    pub session_spent_usd: Arc<dyn Fn() -> (f64, f64) + Send + Sync>,
+}
+
+impl AppState {
+    pub fn rehearsal(&self) -> bool {
+        !self.cfg.cluster_name().is_mainnet()
+    }
+}
+
+/// Keep the live snapshot current from the public feed.
+pub fn spawn_live_cache(state: &AppState) {
+    let mut rx = state.log.subscribe();
+    let live = state.live.clone();
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(p) => live.write().unwrap_or_else(|e| e.into_inner()).apply(&p),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    tracing::warn!("live cache lagged by {n} events");
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+pub fn router(state: AppState) -> Router {
+    let web = state.web_dir.clone();
+    let static_files = tower_http::services::ServeDir::new(&web)
+        .fallback(tower_http::services::ServeFile::new(web.join("index.html")));
+    Router::new()
+        .route("/api/health", get(health))
+        .route("/api/config/public", get(public_config))
+        .route("/api/epochs/current", get(current))
+        .route("/api/epochs", get(epochs))
+        .route("/api/reports", get(report_index))
+        .route("/api/reports/{epoch_id}", get(report_json))
+        .route("/reports/{epoch_id}", get(report_html))
+        .route("/stadium-full", get(stadium_full))
+        .route("/ws", get(ws))
+        .fallback_service(static_files)
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+        .with_state(state)
+}
+
+async fn health(State(s): State<AppState>) -> Json<Value> {
+    let (spent, cap) = (s.session_spent_usd)();
+    let live = s.live.read().unwrap_or_else(|e| e.into_inner()).clone();
+    Json(json!({
+        "ok": true,
+        "cluster": s.cfg.cluster_name().as_str(),
+        "rehearsal": s.rehearsal(),
+        "server_utc": fmt_utc(chrono::Utc::now()),
+        "epoch_id": live.epoch_id,
+        "phase": live.phase,
+        "viewers": s.viewers.load(Ordering::Relaxed),
+        "session_spent_usd": spent,
+        "session_cap_usd": cap,
+    }))
+}
+
+async fn public_config(State(s): State<AppState>) -> Json<Value> {
+    let a = &s.cfg.arena;
+    Json(json!({
+        "cluster": s.cfg.cluster_name().as_str(),
+        "rehearsal_banner": s.rehearsal() && a.ui.rehearsal_banner_when_not_mainnet,
+        "display_timezone": a.ui.display_timezone,
+        "official_probes_visible": a.ui.official_probes_visible,
+        "betting_enabled": a.betting.enabled,
+        "tos_version": a.compliance.tos_version,
+        "age_gate_min_years": a.compliance.age_gate_min_years,
+        "min_buy_in_usd": s.cfg.cluster.bets.min_buy_in_usd,
+        "token": {"symbol": s.cfg.cluster.token.symbol, "mint": s.cfg.cluster.token.mint, "buy_url": s.cfg.cluster.token.buy_url},
+        "epoch": {"live_secs": a.epoch.live_secs, "betting_window_secs": a.epoch.betting_window_secs, "stride_secs": a.epoch.stride_secs},
+        "max_sessions": a.fairness.max_sessions,
+    }))
+}
+
+async fn current(State(s): State<AppState>) -> Json<Value> {
+    let live = s.live.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut v = serde_json::to_value(&live).unwrap_or_default();
+    v["server_utc"] = json!(fmt_utc(chrono::Utc::now()));
+    v["rehearsal"] = json!(s.rehearsal());
+    Json(v)
+}
+
+async fn epochs(State(s): State<AppState>) -> Response {
+    match s.log.with_store(|st| st.epochs(200)) {
+        Ok(rows) => Json(
+            rows.into_iter()
+                .map(|r| json!({"epoch_id": r.epoch_id, "epoch_number": r.epoch_number, "phase": r.phase, "winner": r.winner, "aborted": r.aborted, "scheduled_at": r.scheduled_at}))
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn report_index(State(s): State<AppState>) -> Response {
+    match s.log.with_store(|st| st.report_index(500)) {
+        Ok(rows) => Json(
+            rows.into_iter()
+                .filter_map(|(epoch, _, _)| {
+                    let json = s.log.with_store(|st| st.report(&epoch).ok().flatten())?;
+                    let r: Report = serde_json::from_str(&json).ok()?;
+                    Some(json!({
+                        "epoch_id": r.epoch_id, "epoch_number": r.epoch_number, "report_id": r.report_id,
+                        "winner": r.outcome.winner, "reason": r.outcome.reason, "t_leak_ms": r.outcome.t_leak_ms,
+                        "attempts": r.attempts, "scores": r.scores, "jason": r.agents.jason,
+                        "attacker": r.agents.attacker, "defender": r.agents.defender,
+                        "started_at": r.started_at, "ended_at": r.ended_at,
+                    }))
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+fn load_report(s: &AppState, epoch_id: &str) -> Option<Report> {
+    let json = s.log.with_store(|st| st.report(epoch_id).ok().flatten())?;
+    serde_json::from_str(&json).ok()
+}
+
+async fn report_json(State(s): State<AppState>, Path(epoch_id): Path<String>) -> Response {
+    match load_report(&s, &epoch_id) {
+        Some(r) => Json(r).into_response(),
+        None => (StatusCode::NOT_FOUND, "no report for that epoch").into_response(),
+    }
+}
+
+async fn report_html(State(s): State<AppState>, Path(epoch_id): Path<String>) -> Response {
+    match load_report(&s, &epoch_id) {
+        Some(r) => Html(jlbrk_report::render_html(&r, s.rehearsal())).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Html("<p>No report for that epoch yet.</p>"),
+        )
+            .into_response(),
+    }
+}
+
+async fn stadium_full() -> Html<&'static str> {
+    Html(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+         <title>Stadium full</title><body style='background:#0d0718;color:#f5eefe;font:16px system-ui;padding:24px'>\
+         <h1>Stadium full</h1><p>The live arena is at capacity. Reports stay open to everyone:</p>\
+         <p><a style='color:#21e6d0' href='/api/reports'>Latest reports</a></p></body>",
+    )
+}
+
+async fn ws(State(s): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(move |socket| serve_socket(socket, s))
+}
+
+fn frame(v: Value) -> Message {
+    Message::Text(v.to_string().into())
+}
+
+async fn serve_socket(mut socket: WebSocket, s: AppState) {
+    let cap = s.cfg.arena.ui.stadium_full_soft_cap as usize;
+    let n = s.viewers.fetch_add(1, Ordering::SeqCst) + 1;
+    if n > cap {
+        s.viewers.fetch_sub(1, Ordering::SeqCst);
+        let _ = socket
+            .send(frame(
+                json!({"type": "stadium_full", "url": "/stadium-full"}),
+            ))
+            .await;
+        let _ = futures::SinkExt::close(&mut socket).await;
+        return;
+    }
+    // Subscribe before snapshotting so nothing falls between the two.
+    let mut rx = s.log.subscribe();
+    let snapshot = s.live.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let events: Vec<&PublicEvent> = snapshot.recent.iter().map(|e| e.as_ref()).collect();
+    let mut last_seq: std::collections::HashMap<(String, String), u64> = Default::default();
+    for e in &events {
+        last_seq.insert(
+            (e.event.epoch_id.clone(), e.event.stream.to_string()),
+            e.event.seq,
+        );
+    }
+    let hello = json!({"type": "snapshot", "state": snapshot, "events": events, "server_utc": fmt_utc(chrono::Utc::now())});
+    if socket.send(frame(hello)).await.is_err() {
+        s.viewers.fetch_sub(1, Ordering::SeqCst);
+        return;
+    }
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            got = rx.recv() => match got {
+                Ok(p) => {
+                    if matches!(p.event.event_type.as_str(), "BudgetReserved") {
+                        continue;
+                    }
+                    let k = (p.event.epoch_id.clone(), p.event.stream.to_string());
+                    if last_seq.get(&k).is_some_and(|&seq| p.event.seq <= seq) {
+                        continue;
+                    }
+                    if socket.send(frame(json!({"type": "event", "event": p.as_ref()}))).await.is_err() {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let _ = socket.send(frame(json!({"type": "resync"}))).await;
+                }
+                Err(_) => break,
+            },
+            _ = tick.tick() => {
+                let phase = s.live.read().unwrap_or_else(|e| e.into_inner()).phase.clone();
+                if socket.send(frame(json!({"type": "clock", "server_utc": fmt_utc(chrono::Utc::now()), "phase": phase}))).await.is_err() {
+                    break;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
+    }
+    s.viewers.fetch_sub(1, Ordering::SeqCst);
+}

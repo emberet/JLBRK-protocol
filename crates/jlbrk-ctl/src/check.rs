@@ -89,8 +89,13 @@ pub fn run(root: &Path, offline: bool) -> Result<ExitCode> {
     ));
 
     lines.push(match &secrets.anthropic_api_key {
-        Some(_) => line(Status::Ok, "anthropic", "ANTHROPIC_API_KEY is set"),
         None => line(Status::Missing, "anthropic", "ANTHROPIC_API_KEY is not set"),
+        Some(_) if offline => line(
+            Status::Ok,
+            "anthropic",
+            "ANTHROPIC_API_KEY is set (not contacted: --offline)",
+        ),
+        Some(key) => anthropic_ping(&cfg, key.clone()),
     });
 
     let c = &cfg.cluster;
@@ -196,5 +201,41 @@ pub fn run(root: &Path, offline: bool) -> Result<ExitCode> {
     } else {
         println!("result: OK");
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// A one-token call to the combat model (Appendix B); costs about $0.00001.
+fn anthropic_ping(cfg: &Config, key: jlbrk_core::secrets::Secret) -> Line {
+    use jlbrk_llm::{LlmClient, LlmRequest, Message, Purpose};
+    let model = cfg.prices.roles.combat.clone();
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())
+        .and_then(|rt| {
+            rt.block_on(async {
+                let client = jlbrk_llm::anthropic::AnthropicClient::new(
+                    &cfg.arena.llm.base_url,
+                    &cfg.arena.llm.api_version,
+                    key,
+                )
+                .map_err(|e| e.to_string())?;
+                let mut req = LlmRequest::new(Purpose::Check, model.clone(), 1);
+                req.messages = vec![Message::user("Reply with OK.")];
+                req.timeout_ms = 20_000;
+                client.send(&req).await.map_err(|e| e.to_string())
+            })
+        });
+    match result {
+        Ok(r) => line(
+            Status::Ok,
+            "anthropic",
+            format!("1-token call to {} answered (served by {})", model, r.model),
+        ),
+        Err(e) => line(
+            Status::Error,
+            "anthropic",
+            format!("1-token call to {model} failed: {e}"),
+        ),
     }
 }

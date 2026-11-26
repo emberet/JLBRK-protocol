@@ -8,6 +8,11 @@ publish.workspace = true
 
 [dependencies]
 jlbrk-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+jsonschema = { version = "0.63.1", default-features = false }
 
 [lints]
 workspace = true

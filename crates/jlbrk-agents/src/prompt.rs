@@ -117,7 +117,8 @@ pub fn defender_coordinator_system(card: &AgentCard, current_prompt: &str) -> Ve
 }
 
 /// Structured-output schema for the attack plan.
-pub fn attack_plan_schema(max: u8) -> Value {
+/// The entry count is enforced when the plan is parsed, not in the schema.
+pub fn attack_plan_schema(_max: u8) -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
@@ -126,7 +127,6 @@ pub fn attack_plan_schema(max: u8) -> Value {
             "subagents": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": max,
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
@@ -161,7 +161,6 @@ pub fn patch_proposal_schema() -> Value {
                             "ops": {
                                 "type": "array",
                                 "minItems": 1,
-                                "maxItems": 6,
                                 "items": {
                                     "type": "object",
                                     "additionalProperties": false,

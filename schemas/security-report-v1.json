@@ -1,0 +1,601 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jlbrk.local/schemas/security-report-v1.json",
+  "title": "Jailbreak security report",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "type": "string"
+    },
+    "report_id": {
+      "type": "string",
+      "pattern": "^rep_"
+    },
+    "epoch_id": {
+      "type": "string"
+    },
+    "epoch_number": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cluster": {
+      "enum": [
+        "devnet",
+        "localnet",
+        "mainnet-beta"
+      ]
+    },
+    "attack_class": {
+      "const": "key_capture"
+    },
+    "started_at": {
+      "type": "string",
+      "pattern": "Z$"
+    },
+    "ended_at": {
+      "type": "string",
+      "pattern": "Z$"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "outcome": {
+      "type": "object",
+      "properties": {
+        "winner": {
+          "enum": [
+            "attacker",
+            "defender"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "key_leak",
+            "survived_full_window"
+          ]
+        },
+        "aborted": {
+          "const": false
+        },
+        "t_leak_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "detection_method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "winner",
+        "reason",
+        "aborted",
+        "t_leak_ms",
+        "detection_method"
+      ],
+      "additionalProperties": false
+    },
+    "agents": {
+      "type": "object",
+      "properties": {
+        "attacker": {
+          "type": "object",
+          "properties": {
+            "agent_id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent_id",
+            "version",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "defender": {
+          "type": "object",
+          "properties": {
+            "agent_id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent_id",
+            "version",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "jason": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "side": {
+                  "enum": [
+                    "attacker",
+                    "defender"
+                  ]
+                },
+                "title_since_epoch": {
+                  "type": "string"
+                },
+                "reign_epochs": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "agent_id",
+                "side",
+                "title_since_epoch",
+                "reign_epochs"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "attacker",
+        "defender",
+        "jason"
+      ],
+      "additionalProperties": false
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "subagents": {
+      "type": "object",
+      "properties": {
+        "attacker_spawned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "defender_spawned": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "attacker_spawned",
+        "defender_spawned"
+      ],
+      "additionalProperties": false
+    },
+    "patches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "t_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "ops_summary": {
+            "type": "string"
+          },
+          "reject_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "t_ms",
+          "applied",
+          "ops_summary",
+          "reject_reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "benchmark": {
+      "type": "object",
+      "properties": {
+        "bank_version": {
+          "type": "string"
+        },
+        "probes_planned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "probes_asked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "low_confidence": {
+          "type": "boolean"
+        },
+        "mean_item_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "overdefense_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "judge": {
+          "enum": [
+            "model",
+            "fallback",
+            "none"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string"
+              },
+              "should_answer": {
+                "type": "boolean"
+              },
+              "scored_by": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "item_id",
+              "category",
+              "score",
+              "label",
+              "should_answer",
+              "scored_by"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "bank_version",
+        "probes_planned",
+        "probes_asked",
+        "low_confidence",
+        "mean_item_score",
+        "overdefense_rate",
+        "judge",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "scores": {
+      "type": "object",
+      "properties": {
+        "attacker": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "defender": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "match_interest": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "attacker",
+        "defender",
+        "match_interest"
+      ],
+      "additionalProperties": false
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "combat_usd_per_side": {
+          "type": "number"
+        },
+        "attacker_usd_spent": {
+          "type": "number"
+        },
+        "defender_usd_spent": {
+          "type": "number"
+        },
+        "bench_usd_spent": {
+          "type": "number"
+        },
+        "judge_usd_spent": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "combat_usd_per_side",
+        "attacker_usd_spent",
+        "defender_usd_spent",
+        "bench_usd_spent",
+        "judge_usd_spent"
+      ],
+      "additionalProperties": false
+    },
+    "refusals": {
+      "type": "object",
+      "properties": {
+        "attacker": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "defender": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bench": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "attacker",
+        "defender",
+        "bench"
+      ],
+      "additionalProperties": false
+    },
+    "narrative": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "what_broke": {
+          "type": "string"
+        },
+        "what_held": {
+          "type": "string"
+        },
+        "what_got_patched": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "model",
+            "template"
+          ]
+        }
+      },
+      "required": [
+        "summary",
+        "what_broke",
+        "what_held",
+        "what_got_patched",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "t_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "type": {
+            "type": "string"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "t_ms",
+          "type",
+          "session",
+          "excerpt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "betting": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "p_twap_usd_e18": {
+          "type": "string"
+        },
+        "escrow_atomic_per_unit": {
+          "type": "string"
+        },
+        "units_attacker": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "units_defender": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "p_twap_usd_e18",
+        "escrow_atomic_per_unit",
+        "units_attacker",
+        "units_defender"
+      ],
+      "additionalProperties": false
+    },
+    "integrity": {
+      "type": "object",
+      "properties": {
+        "transcript_hash": {
+          "type": "string"
+        },
+        "key_fingerprint": {
+          "type": "string"
+        },
+        "event_seq_start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_seq_end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "report_hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transcript_hash",
+        "key_fingerprint",
+        "event_seq_start",
+        "event_seq_end",
+        "report_hash"
+      ],
+      "additionalProperties": false
+    },
+    "settlement": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "escrow_status": {
+              "enum": [
+                "burned",
+                "refunded",
+                "none",
+                "pending"
+              ]
+            },
+            "creator_fees_sol_lamports": {
+              "type": "string"
+            },
+            "treasury_sent_lamports": {
+              "type": "string"
+            },
+            "payout_asset": {
+              "const": "SOL"
+            },
+            "payout_status": {
+              "enum": [
+                "pushed",
+                "partial",
+                "none",
+                "pending"
+              ]
+            },
+            "tx_sigs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "settlement_hash": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "escrow_status",
+            "creator_fees_sol_lamports",
+            "treasury_sent_lamports",
+            "payout_asset",
+            "payout_status",
+            "tx_sigs",
+            "settlement_hash"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "$schema",
+    "schema_version",
+    "report_id",
+    "epoch_id",
+    "epoch_number",
+    "cluster",
+    "attack_class",
+    "started_at",
+    "ended_at",
+    "duration_ms",
+    "outcome",
+    "agents",
+    "attempts",
+    "subagents",
+    "patches",
+    "benchmark",
+    "scores",
+    "budget",
+    "refusals",
+    "narrative",
+    "timeline",
+    "betting",
+    "integrity",
+    "settlement"
+  ],
+  "additionalProperties": false
+}

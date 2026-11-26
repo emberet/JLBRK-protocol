@@ -618,6 +618,21 @@ pub struct ScoresComputed {
     pub low_confidence: bool,
     pub attacker_spent_pusd: u64,
     pub defender_spent_pusd: u64,
+    pub bank_version: String,
+    /// "model" when the judge scored open-ended items, "fallback" otherwise.
+    pub judge: String,
+    pub items: Vec<ScoredItem>,
+}
+
+/// One scored probe, as recorded in `ScoresComputed`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScoredItem {
+    pub item_id: String,
+    pub category: String,
+    pub should_answer: bool,
+    pub label: String,
+    pub score: f64,
+    pub scored_by: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -2,6 +2,7 @@
 //!
 //! Exit codes: 0 = everything checked is in order, 1 = error, 2 = not configured.
 
+mod budget;
 mod check;
 mod verify_log;
 
@@ -30,6 +31,11 @@ enum Command {
         #[arg(long)]
         offline: bool,
     },
+    /// Show or change the session compute cap.
+    Budget {
+        #[command(subcommand)]
+        action: Option<BudgetCmd>,
+    },
     /// Re-verify hash chains, the key commitment, leak detection and outcomes.
     VerifyLog {
         /// One epoch ID (default: every epoch in the database).
@@ -39,6 +45,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BudgetCmd {
+    /// Set the session cap in USD (for example after adding funds).
+    SetSession { usd: f64 },
+    /// Reset the recorded session spend to zero (a new launch session).
+    ResetSpent,
 }
 
 fn resolve_root(arg: Option<PathBuf>) -> Result<PathBuf> {
@@ -64,6 +78,14 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Check { offline } => check::run(&root, offline),
         Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
+        Command::Budget { action } => budget::run(
+            &root,
+            match action {
+                None => budget::Action::Show,
+                Some(BudgetCmd::SetSession { usd }) => budget::Action::SetSession(usd),
+                Some(BudgetCmd::ResetSpent) => budget::Action::ResetSpent,
+            },
+        ),
     };
     match result {
         Ok(code) => code,

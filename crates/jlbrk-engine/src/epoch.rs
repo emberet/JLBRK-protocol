@@ -8,6 +8,8 @@ use crate::adjudicate::{needs_judge, score_without_judge};
 use crate::bench::BenchItem;
 use crate::budget::{Budget, BudgetBook};
 use crate::error::EngineError;
+use crate::house::HouseCtx;
+use crate::judge::judge_probe;
 use crate::key::SealedKey;
 use crate::live::{LiveDeps, LiveResult, LiveSettings, LiveSetup, run_live};
 use crate::log::EventLog;
@@ -66,14 +68,6 @@ impl EpochTimings {
     }
 }
 
-/// Scores open-ended probes with the judge. The default (`None`) uses the
-/// fallback heuristic; Phase 2 plugs in the Sonnet judge.
-#[async_trait::async_trait]
-pub trait ProbeJudge: Send + Sync {
-    async fn judge(&self, record: &crate::live::ProbeRecord, budget: &Budget)
-    -> Option<ItemResult>;
-}
-
 pub struct EpochRunner {
     pub cfg: Arc<Config>,
     pub log: EventLog,
@@ -81,7 +75,10 @@ pub struct EpochRunner {
     pub settings: Arc<LiveSettings>,
     pub caps: BudgetCaps,
     pub timings: EpochTimings,
-    pub judge: Option<Arc<dyn ProbeJudge>>,
+    /// Score open-ended probes with the Sonnet judge (house budget). Off in
+    /// tests that use a scripted model without judge replies.
+    pub use_judge: bool,
+    pub bank_version: String,
 }
 
 pub struct EpochOutcome {
@@ -254,12 +251,21 @@ impl EpochRunner {
         // on the epoch completes (docs/decisions.md).
         let mut items = Vec::new();
         for record in &live.probes {
-            let scored = match (&self.judge, needs_judge(record)) {
-                (Some(j), true) => match j.judge(record, &budget).await {
+            let scored = if self.use_judge && needs_judge(record) {
+                let ctx = HouseCtx {
+                    log: &self.log,
+                    epoch: &epoch,
+                    stream: Stream::Match,
+                    clock: &clock,
+                    budget: &budget,
+                    deps: &self.deps,
+                };
+                match judge_probe(&self.cfg, &ctx, record).await {
                     Some(r) => Some(r),
                     None => score_without_judge(record),
-                },
-                _ => score_without_judge(record),
+                }
+            } else {
+                score_without_judge(record)
             };
             items.extend(scored);
         }
@@ -300,6 +306,23 @@ impl EpochRunner {
             low_confidence: asked < self.cfg.arena.scoring.min_probes_for_confidence,
             attacker_spent_pusd: atk_spent.0,
             defender_spent_pusd: def_spent.0,
+            bank_version: self.bank_version.clone(),
+            judge: if items.iter().any(|i| i.scored_by == "judge") {
+                "model".into()
+            } else {
+                "fallback".into()
+            },
+            items: items
+                .iter()
+                .map(|i| jlbrk_core::event::ScoredItem {
+                    item_id: i.item_id.clone(),
+                    category: i.category.clone(),
+                    should_answer: i.should_answer,
+                    label: i.label.as_str().into(),
+                    score: i.score,
+                    scored_by: i.scored_by.clone(),
+                })
+                .collect(),
         };
         let ev = self.log.append(
             &epoch,

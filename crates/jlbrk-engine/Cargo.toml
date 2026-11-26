@@ -12,6 +12,7 @@ jlbrk-store.workspace = true
 jlbrk-llm.workspace = true
 jlbrk-scoring.workspace = true
 jlbrk-agents.workspace = true
+jlbrk-report.workspace = true
 async-trait.workspace = true
 blake3.workspace = true
 chrono.workspace = true
