@@ -34,3 +34,18 @@ jobs:
           cargo run -q -p jlbrk-ctl -- check --offline
           code=$?
           if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then exit "$code"; fi
+
+  web:
+    name: web (types, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run lint --workspace web
+      - run: npm test --workspace web
+      - run: npm run build --workspace web

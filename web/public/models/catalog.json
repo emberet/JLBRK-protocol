@@ -1,0 +1,4 @@
+{
+  "description": "3D model catalog (spec §8.3). The v0.5 scene is fully procedural: no external models, textures or audio. Any model added later must be original or permissively licensed (CC0 or similar) and listed here with author, license and source URL.",
+  "models": []
+}

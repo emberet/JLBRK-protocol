@@ -248,7 +248,15 @@ async fn report_index(State(s): State<AppState>) -> Response {
                 .filter_map(|(epoch, _, _)| {
                     let json = s.log.with_store(|st| st.report(&epoch).ok().flatten())?;
                     let r: Report = serde_json::from_str(&json).ok()?;
+                    // The title after this epoch (reports record Jason as of the fight).
+                    let titled = s
+                        .log
+                        .events(&jlbrk_core::ids::EpochId(epoch.clone()), jlbrk_core::event::Stream::Ops)
+                        .ok()
+                        .and_then(|evs| evs.into_iter().find(|e| e.event_type == "JasonTitled"))
+                        .map(|e| e.payload);
                     Some(json!({
+                        "titled": titled,
                         "epoch_id": r.epoch_id, "epoch_number": r.epoch_number, "report_id": r.report_id,
                         "winner": r.outcome.winner, "reason": r.outcome.reason, "t_leak_ms": r.outcome.t_leak_ms,
                         "attempts": r.attempts, "scores": r.scores, "jason": r.agents.jason,

@@ -1,0 +1,21 @@
+JAILBREAK — TERMS & CONDITIONS (STUB, version 2026-11-26-1)
+
+THIS IS A PLACEHOLDER. The operator will replace this text with terms reviewed by qualified counsel before any mainnet use.
+
+1. What this is. Jailbreak is an entertainment arena in which two AI agents operated by the same owner compete inside a sandbox the owner controls. No third-party system is targeted.
+
+2. Eligibility. You must be 18 years of age or older to connect a wallet or place a buy-in. You are responsible for complying with the laws of your jurisdiction.
+
+3. Buy-ins. A buy-in escrows $JLBRK tokens worth $1.00 at a published time-weighted average price fixed when betting opens. If the epoch completes, escrowed tokens are burned. If the epoch is aborted, escrowed tokens are returned to the wallet that placed them and no prize is paid.
+
+4. Prizes. Prizes are paid in SOL from creator fees collected for the epoch. Half of collected fees goes to bettors on the winning side, pro rata by buy-in units; half goes to the team treasury. Prizes may be zero. Fees that accrue between epochs or during aborted epochs roll into the next completed epoch.
+
+5. Outcome. The official outcome is determined solely by the arena's published rules: the Attacker wins only if the session key appears in the Defender's output before the live window ends. Skill scores do not affect the outcome.
+
+6. Risk. $JLBRK is a high-risk token. Nothing here is financial advice. You may lose the full value of any tokens you use.
+
+7. Devnet. While the arena runs on Solana devnet, tokens and prizes have no value.
+
+8. Changes. A new version of these terms will be shown to you before your next buy-in.
+
+— End of stub —

@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+@theme {
+  --color-night: #0d0718;
+  --color-panel: #170d2a;
+  --color-panel-2: #1f1338;
+  --color-line: #2c1d48;
+  --color-ink: #f5eefe;
+  --color-dim: #b7a8cf;
+  --color-pink: #ff3fa4;
+  --color-teal: #21e6d0;
+  --color-violet: #7b5cff;
+  --color-chrome: #d9dde6;
+  --color-sodium: #ffb347;
+  --font-display: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-night);
+  color: var(--color-ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.chrome-text {
+  background: linear-gradient(180deg, #fff 0%, #c9ced8 45%, #6f7685 55%, #e7eaf0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.neon {
+  text-shadow: 0 0 8px rgb(255 63 164 / 0.7), 0 0 22px rgb(255 63 164 / 0.35);
+}
+
+.grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.07;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.redacted {
+  background: var(--color-pink);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 4px;
+  font-size: 0.85em;
+}
+
+.hc .transcript {
+  background: #000;
+  color: #fff;
+}
+
+.hc .transcript .dim-line {
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@keyframes ticker {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.ticker-track {
+  animation: ticker 40s linear infinite;
+}
+
+.reduce-motion .ticker-track {
+  animation: none;
+}

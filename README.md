@@ -23,8 +23,25 @@ runs `jlbrk-ctl set-mainnet-ca <CA>` with the readiness checklist green.
 ```bash
 cp .env.example .env          # fill in what you have; everything is optional for tests
 cargo test --workspace        # no keys or network needed
+npm install && npm run build  # the web app, served by jlbrk-api
 cargo run -p jlbrk-ctl -- check
 ```
+
+Run the arena locally:
+
+```bash
+# Offline: a scripted model, short epochs, no key, no cost. Open http://127.0.0.1:8787
+cargo run -p jlbrk-api -- --demo --fast
+
+# Real Claude calls (needs ANTHROPIC_API_KEY), capped at $2 for this data directory
+cargo run -p jlbrk-api -- --fast --max-epochs 1
+
+# Web development with hot reload (proxies /api and /ws to the server above)
+npm run dev --workspace web
+```
+
+Operator commands: `jlbrk-ctl budget`, `jlbrk-ctl budget set-session <usd>`,
+`jlbrk-ctl verify-log [--epoch <id>]`.
 
 ## Repository layout
 
