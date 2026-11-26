@@ -186,3 +186,56 @@ change the win condition, and Ember approved keeping spec §6.2's per-message ru
   the acceptance. `place_bet` is built by the API (the wallet pays the network
   fee), signed by the wallet, then checked instruction by instruction and
   co-signed by ops.
+
+## Phase 6 and 7 build notes (2026-11-26)
+
+- **Announcer copy comes from templates, not a model.** `seeds/announce/*.md`
+  are versioned templates filled only with facts from the event log and the
+  stored report, so a post cannot invent an outcome or promise returns. A copy
+  guard refuses posts over 280 characters, rehearsal posts without the
+  `DEVNET / DRESS REHEARSAL` tag (and mainnet posts with it), and tip-call
+  phrasing. The `announcer` model role stays in config, unused in v0.5; model
+  copy would need its own budget path and the same guard. Images: text only
+  (`image = "auto"` falls back to text, as the spec allows on capture failure).
+- **The X client is in Rust** (`crates/jlbrk-announce/src/x.rs`): OAuth 1.0a
+  user context against X API v2 create-post, checked against X's published
+  signature example. It replaces the spec's TypeScript sidecar: one less
+  process, and the secrets stay in the one process that already reads `.env`.
+  Tests use `FakeX`; nothing in the repo posts.
+- **Announcements live on the arena stream** (`AnnouncementPosted` gains
+  `epoch_id` and `text`), not in the epoch's ops stream: a closed epoch's chain
+  is linked from the next epoch's `EpochScheduled`, so it must never be extended.
+- **At most once.** A `pending` marker is written before each post, so a crash
+  never double-posts; a failed post is retried once and then logged
+  `ok: false`. Epochs closed before the announcer started are never announced.
+  `new_jason` fires when the title moves from one holder to another (not on the
+  first title).
+- **Cost measurement.** `jlbrk-ctl cost` sums `BudgetSettled` by ledger per
+  epoch, with cache-read share and a 12-hour projection. The demo model now
+  reports its served model as `demo:<model>`, so simulated dollars are labelled
+  and never offered as a cap measurement. Live caps are tuned after the first
+  live match (needs `ANTHROPIC_API_KEY`).
+- **Mainnet profile.** `config/cluster.mainnet-beta.toml` is what
+  `ready --cluster mainnet-beta` checks while the arena runs on devnet. The flip
+  promotes it to `config/cluster.toml` with the mint written in and keeps the
+  devnet file as `config/cluster.devnet.toml`. `SOLANA_RPC_URL_MAINNET` (used
+  only on mainnet-beta) lets a paid mainnet URL sit in `.env` during rehearsal.
+- **`ready` checks beyond the §9.2 list:** the treasury exists above the rent
+  floor; `bets.program_id` equals the id this build declares; each signing key
+  (ops, payout, creator) loads, matches its configured address and signs a
+  no-op offline; placeholder Terms are red; the RPC's genesis hash is mainnet's.
+  Network checks under `--offline` are SKIP, never green.
+- **The flip initialises the bets config.** `jlbrk-bets` `init_config` needs the
+  mint, so it can only happen after the CA exists. `set-mainnet-ca` (not
+  `--dry-run`) creates it, signed by ops, before writing any file; if that
+  fails nothing is written. An existing config must match the mint, treasury
+  and payout. This keeps `set-mainnet-ca` the only path to mainnet.
+- **Typed confirmation and manual restart.** The flip asks for the CA's last
+  6 characters (`--yes` skips it) and then prints the restart command
+  (`tools/run-local.sh --launch --chain`); it does not restart a process it did
+  not start. `tools/go-live.sh --mint` is kept as an alias.
+- **Tested against fixtures only.** Every refusal (devnet mint, missing or
+  reused treasury, red checklist, data-dir clash, wallet/pool/non-token CA,
+  holder-rewards mint) and the write path run against a throwaway root with a
+  fake chain. The flip was never run against this repository's config or a
+  mainnet RPC.

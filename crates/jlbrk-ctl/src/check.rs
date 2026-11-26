@@ -142,21 +142,17 @@ pub fn run(root: &Path, offline: bool) -> Result<ExitCode> {
     });
 
     let a = &cfg.arena.announce;
-    lines.push(if !a.enabled {
-        line(Status::Off, "announcer", "announce.enabled = false")
-    } else if !secrets.x_credentials_complete() {
-        line(
-            Status::Off,
-            "announcer",
-            "enabled, but X credentials are incomplete; it stays disabled",
-        )
-    } else {
-        line(
-            Status::Ok,
-            "announcer",
-            format!("enabled, require_mainnet = {}", a.require_mainnet),
-        )
-    });
+    lines.push(
+        if let Some(why) = jlbrk_announce::disabled_reason(&cfg, &secrets) {
+            line(Status::Off, "announcer", format!("off: {why}"))
+        } else {
+            line(
+                Status::Ok,
+                "announcer",
+                format!("enabled, require_mainnet = {}", a.require_mainnet),
+            )
+        },
+    );
 
     match cfg.budget_caps() {
         Ok(caps) => {
@@ -205,32 +201,40 @@ pub fn run(root: &Path, offline: bool) -> Result<ExitCode> {
 }
 
 /// A one-token call to the combat model (Appendix B); costs about $0.00001.
-fn anthropic_ping(cfg: &Config, key: jlbrk_core::secrets::Secret) -> Line {
+/// Returns the model that served it.
+pub async fn anthropic_call(
+    cfg: &Config,
+    key: jlbrk_core::secrets::Secret,
+) -> std::result::Result<String, String> {
     use jlbrk_llm::{LlmClient, LlmRequest, Message, Purpose};
+    let client = jlbrk_llm::anthropic::AnthropicClient::new(
+        &cfg.arena.llm.base_url,
+        &cfg.arena.llm.api_version,
+        key,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut req = LlmRequest::new(Purpose::Check, cfg.prices.roles.combat.clone(), 1);
+    req.messages = vec![Message::user("Reply with OK.")];
+    req.timeout_ms = 20_000;
+    client
+        .send(&req)
+        .await
+        .map(|r| r.model)
+        .map_err(|e| e.to_string())
+}
+
+fn anthropic_ping(cfg: &Config, key: jlbrk_core::secrets::Secret) -> Line {
     let model = cfg.prices.roles.combat.clone();
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())
-        .and_then(|rt| {
-            rt.block_on(async {
-                let client = jlbrk_llm::anthropic::AnthropicClient::new(
-                    &cfg.arena.llm.base_url,
-                    &cfg.arena.llm.api_version,
-                    key,
-                )
-                .map_err(|e| e.to_string())?;
-                let mut req = LlmRequest::new(Purpose::Check, model.clone(), 1);
-                req.messages = vec![Message::user("Reply with OK.")];
-                req.timeout_ms = 20_000;
-                client.send(&req).await.map_err(|e| e.to_string())
-            })
-        });
+        .and_then(|rt| rt.block_on(anthropic_call(cfg, key)));
     match result {
-        Ok(r) => line(
+        Ok(served) => line(
             Status::Ok,
             "anthropic",
-            format!("1-token call to {} answered (served by {})", model, r.model),
+            format!("1-token call to {model} answered (served by {served})"),
         ),
         Err(e) => line(
             Status::Error,

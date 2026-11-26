@@ -26,3 +26,7 @@ packages/*/dist/
 .vscode/
 *.swp
 *-keypair.json
+
+# set-mainnet-ca keeps the devnet config locally when it flips
+config/cluster.devnet*.toml
+config/.cluster.toml.new

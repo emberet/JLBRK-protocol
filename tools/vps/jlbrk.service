@@ -1,0 +1,42 @@
+# systemd unit for jlbrk-api on a VPS (spec §11.5).
+# Install: copy to /etc/systemd/system/jlbrk.service, then
+#   systemctl daemon-reload && systemctl enable --now jlbrk
+# Secrets come from /opt/jlbrk/.env (mode 0600, owned by jlbrk), copied out of band.
+[Unit]
+Description=Jailbreak arena (jlbrk-api)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jlbrk
+Group=jlbrk
+WorkingDirectory=/opt/jlbrk
+EnvironmentFile=/opt/jlbrk/.env
+# Caddy terminates HTTPS on the same host, so the app listens on loopback only.
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=RUST_LOG=info
+# The chain bridge is a Node process the API spawns.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# Rehearsal on devnet:  JLBRK_API_ARGS=--chain
+# After set-mainnet-ca: JLBRK_API_ARGS=--launch --chain
+ExecStart=/opt/jlbrk/target/release/jlbrk-api --root /opt/jlbrk $JLBRK_API_ARGS
+# Unfinished epochs are recovered as aborted (escrow refunded) on restart.
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=420
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/jlbrk/data
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

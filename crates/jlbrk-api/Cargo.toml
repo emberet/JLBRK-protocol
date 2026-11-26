@@ -14,6 +14,7 @@ path = "src/main.rs"
 path = "src/lib.rs"
 
 [dependencies]
+jlbrk-announce.workspace = true
 jlbrk-core.workspace = true
 jlbrk-chain.workspace = true
 jlbrk-payout.workspace = true
@@ -40,6 +41,7 @@ tracing-subscriber.workspace = true
 tower = { version = "0.5.3", features = ["util"] }
 http-body-util = "0.1"
 jlbrk-agents.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

@@ -4,6 +4,8 @@
 
 mod budget;
 mod check;
+mod cost;
+mod ready;
 mod rehearsal;
 mod verify_log;
 
@@ -47,6 +49,36 @@ enum Command {
         #[command(subcommand)]
         action: rehearsal::Action,
     },
+    /// Mainnet readiness checklist (spec §9.2). Exit 0 only when every item is green.
+    Ready {
+        #[arg(long, default_value = "mainnet-beta", value_parser = parse_cluster)]
+        cluster: jlbrk_core::config::ClusterName,
+        /// Skip network checks (they count as not ready).
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Go live: validate a mainnet pump.fun CA and switch to mainnet-beta.
+    /// Refuses unless `ready --cluster mainnet-beta` is green.
+    SetMainnetCa {
+        /// The mainnet $JLBRK mint (contract address).
+        ca: String,
+        /// Check everything and print the plan; send and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the typed confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Measured USD per epoch by ledger, against the caps, with a 12 h projection.
+    Cost {
+        /// How many recent epochs to include.
+        #[arg(long, default_value_t = 50)]
+        epochs: u32,
+        #[arg(long)]
+        json: bool,
+    },
     /// Re-verify hash chains, the key commitment, leak detection and outcomes.
     VerifyLog {
         /// One epoch ID (default: every epoch in the database).
@@ -64,6 +96,11 @@ enum BudgetCmd {
     SetSession { usd: f64 },
     /// Reset the recorded session spend to zero (a new launch session).
     ResetSpent,
+}
+
+fn parse_cluster(s: &str) -> Result<jlbrk_core::config::ClusterName, String> {
+    jlbrk_core::config::ClusterName::parse(s)
+        .ok_or_else(|| format!("unknown cluster {s:?} (devnet, localnet, mainnet-beta)"))
 }
 
 fn resolve_root(arg: Option<PathBuf>) -> Result<PathBuf> {
@@ -93,6 +130,15 @@ fn main() -> ExitCode {
             rpc,
             action,
         } => rehearsal::run(&root, cluster, rpc, action),
+        Command::Ready {
+            cluster,
+            offline,
+            json,
+        } => ready::run_ready(&root, cluster, offline, json),
+        Command::SetMainnetCa { ca, dry_run, yes } => {
+            ready::run_set_mainnet_ca(&root, &ca, dry_run, yes)
+        }
+        Command::Cost { epochs, json } => cost::run(&root, epochs, json),
         Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
         Command::Budget { action } => budget::run(
             &root,

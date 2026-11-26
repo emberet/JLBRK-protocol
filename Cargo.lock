@@ -1323,7 +1323,25 @@ dependencies = [
 name = "jlbrk-announce"
 version = "0.5.0"
 dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "hmac",
  "jlbrk-core",
+ "jlbrk-engine",
+ "jlbrk-llm",
+ "jlbrk-report",
+ "jlbrk-store",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha1",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
@@ -1339,6 +1357,7 @@ dependencies = [
  "futures",
  "http-body-util",
  "jlbrk-agents",
+ "jlbrk-announce",
  "jlbrk-chain",
  "jlbrk-core",
  "jlbrk-engine",
@@ -1348,6 +1367,7 @@ dependencies = [
  "jlbrk-store",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tower",
@@ -1409,10 +1429,12 @@ name = "jlbrk-ctl"
 version = "0.5.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.23.1",
  "chrono",
  "clap",
  "dotenvy",
+ "jlbrk-announce",
  "jlbrk-chain",
  "jlbrk-core",
  "jlbrk-engine",
@@ -1422,7 +1444,9 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
+ "tokio-util",
  "toml",
 ]
 

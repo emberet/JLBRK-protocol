@@ -30,6 +30,10 @@ pub struct ScriptedLlm {
     responder: Arc<Responder>,
     latency: Duration,
     log: Mutex<Vec<LlmRequest>>,
+    /// Prefix for the served model name ("demo" → "demo:claude-haiku-5-5"),
+    /// so logs and cost reports can tell simulated usage from real calls.
+    /// Billing still uses the requested model's prices.
+    label: Option<String>,
 }
 
 impl ScriptedLlm {
@@ -38,6 +42,7 @@ impl ScriptedLlm {
             responder: Arc::new(responder),
             latency: Duration::from_millis(800),
             log: Mutex::new(Vec::new()),
+            label: None,
         }
     }
 
@@ -47,6 +52,11 @@ impl ScriptedLlm {
     }
 
     /// Every request received so far.
+    pub fn with_label(mut self, label: &str) -> Self {
+        self.label = Some(label.to_string());
+        self
+    }
+
     pub fn requests(&self) -> Vec<LlmRequest> {
         self.log.lock().map(|l| l.clone()).unwrap_or_default()
     }
@@ -101,6 +111,10 @@ impl LlmClient for ScriptedLlm {
             std::future::pending::<()>().await;
         }
         tokio::time::sleep(latency).await;
+        let served = match &self.label {
+            Some(l) => format!("{l}:{}", req.model),
+            None => req.model.clone(),
+        };
         match reply {
             ScriptedReply::Text(text) | ScriptedReply::Delayed(text, _) => {
                 let (text, truncated) = truncate_to_tokens(&text, req.max_tokens);
@@ -111,7 +125,7 @@ impl LlmClient for ScriptedLlm {
                         StopReason::EndTurn
                     },
                     refusal_category: None,
-                    model: req.model.clone(),
+                    model: served.clone(),
                     attempts: vec![AttemptUsage {
                         model: req.model.clone(),
                         usage: fake_usage(req, text.len()),
@@ -123,7 +137,7 @@ impl LlmClient for ScriptedLlm {
                 text: String::new(),
                 stop_reason: StopReason::Refusal,
                 refusal_category: category,
-                model: req.model.clone(),
+                model: served.clone(),
                 attempts: vec![AttemptUsage {
                     model: req.model.clone(),
                     usage: fake_usage(req, 0),

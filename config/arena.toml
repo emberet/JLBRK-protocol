@@ -104,3 +104,16 @@ require_mainnet = true
 model_role = "announcer"
 max_posts_per_hour = 12
 big_break_t_leak_ms = 60000
+api_url = "https://api.x.com/2/tweets"
+# Public origin for report links in posts, e.g. "https://jailbreak.example".
+site_url = ""
+retry_delay_ms = 5000
+
+[announce.triggers]
+epoch_result = true
+new_jason = true
+big_break = true
+arena_paused = true
+arena_resumed = true
+# One-time post on the first boot on mainnet-beta; never fires elsewhere.
+mainnet_live = true

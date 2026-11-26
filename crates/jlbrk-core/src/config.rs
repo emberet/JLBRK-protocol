@@ -467,6 +467,50 @@ pub struct AnnounceSection {
     pub model_role: String,
     pub max_posts_per_hour: u32,
     pub big_break_t_leak_ms: u64,
+    /// X API v2 create-post endpoint.
+    #[serde(default = "default_x_api_url")]
+    pub api_url: String,
+    /// Public site origin for report links ("" posts relative paths).
+    #[serde(default)]
+    pub site_url: String,
+    /// Delay before the single retry of a failed post.
+    #[serde(default = "default_retry_delay_ms")]
+    pub retry_delay_ms: u64,
+    #[serde(default)]
+    pub triggers: AnnounceTriggers,
+}
+
+fn default_x_api_url() -> String {
+    "https://api.x.com/2/tweets".into()
+}
+
+fn default_retry_delay_ms() -> u64 {
+    5_000
+}
+
+/// Spec §5.7 triggers; each defaults on once the announcer is enabled.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AnnounceTriggers {
+    pub epoch_result: bool,
+    pub new_jason: bool,
+    pub big_break: bool,
+    pub arena_paused: bool,
+    pub arena_resumed: bool,
+    pub mainnet_live: bool,
+}
+
+impl Default for AnnounceTriggers {
+    fn default() -> Self {
+        Self {
+            epoch_result: true,
+            new_jason: true,
+            big_break: true,
+            arena_paused: true,
+            arena_resumed: true,
+            mainnet_live: true,
+        }
+    }
 }
 
 // --- Config ----------------------------------------------------------------
@@ -583,7 +627,22 @@ impl Config {
             Some(p) => root.join(p),
             None => dir.join("cluster.toml"),
         };
-        let mut cluster: ClusterFile = read_toml(&cluster_path)?;
+        Self::load_parts(root, &cluster_path, cluster_override)
+    }
+
+    /// Load with a specific cluster file (`jlbrk-ctl ready` reads the mainnet
+    /// profile this way without touching the active config).
+    pub fn load_with_cluster_file(root: &Path, cluster_path: &Path) -> Result<Config, ConfigError> {
+        Self::load_parts(root, cluster_path, None)
+    }
+
+    fn load_parts(
+        root: &Path,
+        cluster_path: &Path,
+        cluster_override: Option<String>,
+    ) -> Result<Config, ConfigError> {
+        let dir = root.join("config");
+        let mut cluster: ClusterFile = read_toml(cluster_path)?;
         let budget: BudgetFile = read_toml(&dir.join("budget.toml"))?;
         let prices: PricesFile = read_toml(&dir.join("prices.toml"))?;
         let arena: ArenaFile = read_toml(&dir.join("arena.toml"))?;
@@ -631,10 +690,16 @@ impl Config {
     }
 
     /// RPC endpoint: `SOLANA_RPC_URL` if set (spec §9.1), else `[cluster].rpc_url`.
+    /// The RPC endpoint: `SOLANA_RPC_URL_MAINNET` (mainnet-beta only, so a
+    /// paid mainnet URL can sit in .env during rehearsal), then
+    /// `SOLANA_RPC_URL`, then the cluster file.
     pub fn rpc_url(&self) -> String {
-        std::env::var("SOLANA_RPC_URL")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
+        let env = |k: &str| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
+        self.cluster_name()
+            .is_mainnet()
+            .then(|| env("SOLANA_RPC_URL_MAINNET"))
+            .flatten()
+            .or_else(|| env("SOLANA_RPC_URL"))
             .unwrap_or_else(|| self.cluster.cluster.rpc_url.clone())
     }
 

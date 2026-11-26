@@ -234,6 +234,18 @@ async fn main() -> Result<()> {
         std::process::exit(130);
     });
 
+    // Announcer (spec §5.7): off unless enabled, credentialed and, by default,
+    // on mainnet-beta. The arena runs either way.
+    match jlbrk_announce::Announcer::from_env(cfg.clone(), log.clone(), &secrets) {
+        Ok(Some(ann)) => {
+            let sd = shutdown.clone();
+            tracing::info!("announcer on ({})", cfg.cluster_name());
+            tokio::spawn(async move { ann.run(sd).await });
+        }
+        Ok(None) => {}
+        Err(e) => tracing::error!("announcer not started: {e}"),
+    }
+
     if !args.no_arena {
         let a = arena.clone();
         let sd = shutdown.clone();

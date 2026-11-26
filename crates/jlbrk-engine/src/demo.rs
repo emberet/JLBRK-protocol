@@ -134,5 +134,7 @@ fn demo_reply(req: &LlmRequest) -> ScriptedReply {
 }
 
 pub fn demo_llm() -> ScriptedLlm {
-    ScriptedLlm::new(demo_reply).with_latency(Duration::from_millis(900))
+    ScriptedLlm::new(demo_reply)
+        .with_latency(Duration::from_millis(900))
+        .with_label("demo")
 }

@@ -757,6 +757,13 @@ pub struct AnnouncementPosted {
     pub ok: bool,
     pub post_id: Option<String>,
     pub error: Option<String>,
+    /// The epoch the post is about (announcements live on the arena stream,
+    /// so a closed epoch's chain is never extended).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_id: Option<String>,
+    /// The exact text sent (or that would have been sent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

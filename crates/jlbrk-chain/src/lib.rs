@@ -19,6 +19,7 @@ pub mod pyth;
 pub mod rpc;
 pub mod tx;
 
+pub use solana_hash::Hash;
 pub use solana_instruction::Instruction;
 pub use solana_pubkey::Pubkey;
 pub use solana_signature::Signature;
