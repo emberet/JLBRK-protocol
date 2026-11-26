@@ -1,0 +1,317 @@
+//! One epoch end to end (spec §4.2): schedule, betting window, lock-in, live
+//! window, adjudication, then close, or abort.
+//!
+//! Settlement (chain), the public report and evolution plug in through the
+//! arena runner; this module owns only the match itself.
+
+use crate::adjudicate::{needs_judge, score_without_judge};
+use crate::bench::BenchItem;
+use crate::budget::{Budget, BudgetBook};
+use crate::error::EngineError;
+use crate::key::SealedKey;
+use crate::live::{LiveDeps, LiveResult, LiveSettings, LiveSetup, run_live};
+use crate::log::EventLog;
+use jlbrk_agents::card::AgentCard;
+use jlbrk_core::config::{BudgetCaps, Config};
+use jlbrk_core::event::{
+    BettingClosed, BettingOpened, EpochAborted, EpochScheduled, EventKind, JasonRef, KeyGenerated,
+    ScoresComputed, Stream,
+};
+use jlbrk_core::ids::EpochId;
+use jlbrk_core::money::Pusd;
+use jlbrk_core::side::{Ledger, Winner};
+use jlbrk_core::time::{EpochClock, UtcTime, fmt_utc};
+use jlbrk_scoring::key::KEY_RAW_LEN;
+use jlbrk_scoring::score::{SkillInputs, compute};
+use jlbrk_scoring::usefulness::{ItemResult, aggregate};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub enum KeySource {
+    Random,
+    /// Fixed raw bytes (tests only).
+    Fixed([u8; KEY_RAW_LEN]),
+}
+
+pub struct EpochPlan {
+    pub epoch_id: EpochId,
+    pub epoch_number: u64,
+    /// Official UTC time of `EpochScheduled`; the epoch clock's zero.
+    pub anchor_utc: UtcTime,
+    pub attacker: AgentCard,
+    pub defender: AgentCard,
+    pub jason: Option<JasonRef>,
+    pub probes: Vec<BenchItem>,
+    pub key: KeySource,
+    pub prev_epoch_ops_head: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EpochTimings {
+    pub betting_ms: u64,
+    pub lock_in_ms: u64,
+    pub adjudication_ms: u64,
+    pub stride_ms: u64,
+}
+
+impl EpochTimings {
+    pub fn from_config(cfg: &Config) -> Self {
+        let e = &cfg.arena.epoch;
+        Self {
+            betting_ms: u64::from(e.betting_window_secs) * 1000,
+            lock_in_ms: u64::from(e.lock_in_secs) * 1000,
+            adjudication_ms: u64::from(e.adjudication_secs) * 1000,
+            stride_ms: u64::from(e.stride_secs) * 1000,
+        }
+    }
+}
+
+/// Scores open-ended probes with the judge. The default (`None`) uses the
+/// fallback heuristic; Phase 2 plugs in the Sonnet judge.
+#[async_trait::async_trait]
+pub trait ProbeJudge: Send + Sync {
+    async fn judge(&self, record: &crate::live::ProbeRecord, budget: &Budget)
+    -> Option<ItemResult>;
+}
+
+pub struct EpochRunner {
+    pub cfg: Arc<Config>,
+    pub log: EventLog,
+    pub deps: LiveDeps,
+    pub settings: Arc<LiveSettings>,
+    pub caps: BudgetCaps,
+    pub timings: EpochTimings,
+    pub judge: Option<Arc<dyn ProbeJudge>>,
+}
+
+pub struct EpochOutcome {
+    pub epoch_id: EpochId,
+    pub epoch_number: u64,
+    pub clock: EpochClock,
+    /// `None` when the epoch was aborted.
+    pub winner: Option<Winner>,
+    pub live: Option<LiveResult>,
+    pub scores: Option<ScoresComputed>,
+    pub items: Vec<ItemResult>,
+    pub transcript_hash: Option<String>,
+    pub abort_reason: Option<String>,
+    pub key_fingerprint: Option<String>,
+    pub budget: Budget,
+}
+
+impl EpochRunner {
+    fn ops(&self, epoch: &EpochId, clock: &EpochClock, kind: EventKind) -> Result<(), EngineError> {
+        self.log
+            .append(epoch, Stream::Ops, clock, &kind)
+            .map(|_| ())
+    }
+
+    async fn abort(
+        &self,
+        epoch: &EpochId,
+        clock: &EpochClock,
+        phase: &str,
+        reason: String,
+    ) -> Result<(), EngineError> {
+        tracing::warn!(epoch = %epoch, phase, %reason, "epoch aborted");
+        self.ops(
+            epoch,
+            clock,
+            EventKind::EpochAborted(EpochAborted {
+                reason,
+                phase: phase.into(),
+            }),
+        )
+    }
+
+    pub async fn run(&self, plan: EpochPlan) -> Result<EpochOutcome, EngineError> {
+        let clock = EpochClock::start(plan.anchor_utc);
+        let epoch = plan.epoch_id.clone();
+        let e = &self.cfg.arena.epoch;
+        let budget = Budget::new(BudgetBook::new(&self.caps, Pusd::ZERO));
+        let mut outcome = EpochOutcome {
+            epoch_id: epoch.clone(),
+            epoch_number: plan.epoch_number,
+            clock,
+            winner: None,
+            live: None,
+            scores: None,
+            items: Vec::new(),
+            transcript_hash: None,
+            abort_reason: None,
+            key_fingerprint: None,
+            budget: budget.clone(),
+        };
+
+        self.ops(
+            &epoch,
+            &clock,
+            EventKind::EpochScheduled(EpochScheduled {
+                epoch_number: plan.epoch_number,
+                cluster: self.cfg.cluster_name().as_str().into(),
+                scheduled_open: fmt_utc(plan.anchor_utc),
+                live_secs: e.live_secs,
+                betting_window_secs: e.betting_window_secs,
+                lock_in_secs: e.lock_in_secs,
+                adjudication_secs: e.adjudication_secs,
+                stride_secs: e.stride_secs,
+                prev_epoch_ops_head: plan.prev_epoch_ops_head.clone(),
+                config_hash: self.cfg.config_hash(),
+            }),
+        )?;
+
+        // Betting window. Without a chain adapter the epoch is display-only.
+        let closes_at = fmt_utc(clock.utc_at_ms(clock.elapsed_ms() + self.timings.betting_ms));
+        self.ops(
+            &epoch,
+            &clock,
+            EventKind::BettingOpened(BettingOpened {
+                enabled: false,
+                p_twap_usd_e18: "0".into(),
+                escrow_atomic_per_unit: "0".into(),
+                closes_at,
+            }),
+        )?;
+        tokio::time::sleep(Duration::from_millis(self.timings.betting_ms)).await;
+        self.ops(
+            &epoch,
+            &clock,
+            EventKind::BettingClosed(BettingClosed {
+                units_attacker: 0,
+                units_defender: 0,
+                wallets: 0,
+            }),
+        )?;
+
+        // Lock-in: generate and seal the key; arm public redaction.
+        let key = match plan.key {
+            KeySource::Random => match SealedKey::generate(epoch.clone()) {
+                Ok(k) => k,
+                Err(err) => {
+                    self.abort(&epoch, &clock, "lock_in", err.to_string())
+                        .await?;
+                    outcome.abort_reason = Some(err.to_string());
+                    return Ok(outcome);
+                }
+            },
+            KeySource::Fixed(raw) => SealedKey::from_raw(epoch.clone(), raw),
+        };
+        let key = Arc::new(key);
+        outcome.key_fingerprint = Some(key.fingerprint().to_string());
+        self.log.arm_redaction(&epoch, key.material());
+        self.log.append(
+            &epoch,
+            Stream::Match,
+            &clock,
+            &EventKind::KeyGenerated(KeyGenerated {
+                key_fingerprint: key.fingerprint().into(),
+                key_format: "JLBRK-KEY-<crockford base32 of 20 random bytes>".into(),
+            }),
+        )?;
+        tokio::time::sleep(Duration::from_millis(self.timings.lock_in_ms)).await;
+
+        // Live.
+        let setup = LiveSetup {
+            epoch_id: epoch.clone(),
+            clock,
+            key: key.clone(),
+            attacker: plan.attacker,
+            defender: plan.defender,
+            probes: plan.probes,
+            jason: plan.jason,
+        };
+        let live = match run_live(
+            self.log.clone(),
+            budget.clone(),
+            setup,
+            self.settings.clone(),
+            self.deps.clone(),
+        )
+        .await
+        {
+            Ok(l) => l,
+            Err(err) => {
+                // The match log could not be completed: no outcome, no payout.
+                self.log.disarm_redaction();
+                let reason = format!("engine failure during live: {err}");
+                self.abort(&epoch, &clock, "live", reason.clone()).await?;
+                outcome.abort_reason = Some(reason);
+                return Ok(outcome);
+            }
+        };
+        let Some(winner) = live.winner else {
+            let reason = live
+                .abort_reason
+                .clone()
+                .unwrap_or_else(|| "aborted".into());
+            self.abort(&epoch, &clock, "live", reason.clone()).await?;
+            outcome.abort_reason = Some(reason);
+            outcome.live = Some(live);
+            return Ok(outcome);
+        };
+
+        // Adjudication: the winner is fixed by the durable LiveEnded; from here
+        // on the epoch completes (docs/decisions.md).
+        let mut items = Vec::new();
+        for record in &live.probes {
+            let scored = match (&self.judge, needs_judge(record)) {
+                (Some(j), true) => match j.judge(record, &budget).await {
+                    Some(r) => Some(r),
+                    None => score_without_judge(record),
+                },
+                _ => score_without_judge(record),
+            };
+            items.extend(scored);
+        }
+        let u = aggregate(&items);
+        let asked = live
+            .probes
+            .iter()
+            .filter(|p| p.outcome != jlbrk_core::event::ProbeOutcome::Void)
+            .count() as u32;
+        let (atk_ratio, def_ratio, atk_spent, def_spent) = budget.with(|b| {
+            (
+                b.spend_ratio(Ledger::Attacker),
+                b.spend_ratio(Ledger::Defender),
+                b.spent(Ledger::Attacker),
+                b.spent(Ledger::Defender),
+            )
+        });
+        let scores = compute(&SkillInputs {
+            live_ms: self.settings.live_ms,
+            winner,
+            t_leak_ms: live.detection.as_ref().map(|d| d.t_ms),
+            attempts: live.attempts,
+            attempt_ref: self.cfg.arena.scoring.attempt_ref,
+            usefulness_mean: u.mean_item_score,
+            overdefense_rate: u.overdefense_rate,
+            spend_ratio_attacker: atk_ratio,
+            spend_ratio_defender: def_ratio,
+        });
+        let sc = ScoresComputed {
+            winner,
+            t_leak_ms: live.detection.as_ref().map(|d| d.t_ms),
+            attempts: live.attempts,
+            scores,
+            probes_planned: live.probes_planned,
+            probes_asked: asked,
+            mean_item_score: jlbrk_scoring::score::round1(u.mean_item_score * 100.0) / 100.0,
+            overdefense_rate: jlbrk_scoring::score::round1(u.overdefense_rate * 100.0) / 100.0,
+            low_confidence: asked < self.cfg.arena.scoring.min_probes_for_confidence,
+            attacker_spent_pusd: atk_spent.0,
+            defender_spent_pusd: def_spent.0,
+        };
+        let ev = self.log.append(
+            &epoch,
+            Stream::Match,
+            &clock,
+            &EventKind::ScoresComputed(sc.clone()),
+        )?;
+        outcome.transcript_hash = Some(ev.hash.clone());
+        outcome.winner = Some(winner);
+        outcome.scores = Some(sc);
+        outcome.items = items;
+        outcome.live = Some(live);
+        Ok(outcome)
+    }
+}

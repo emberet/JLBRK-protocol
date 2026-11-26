@@ -8,6 +8,11 @@ publish.workspace = true
 
 [dependencies]
 jlbrk-core.workspace = true
+jlbrk-llm.workspace = true
+jlbrk-scoring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

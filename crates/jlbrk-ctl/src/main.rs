@@ -3,6 +3,7 @@
 //! Exit codes: 0 = everything checked is in order, 1 = error, 2 = not configured.
 
 mod check;
+mod verify_log;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -29,6 +30,15 @@ enum Command {
         #[arg(long)]
         offline: bool,
     },
+    /// Re-verify hash chains, the key commitment, leak detection and outcomes.
+    VerifyLog {
+        /// One epoch ID (default: every epoch in the database).
+        #[arg(long)]
+        epoch: Option<String>,
+        /// Print the reports as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn resolve_root(arg: Option<PathBuf>) -> Result<PathBuf> {
@@ -53,6 +63,7 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::Check { offline } => check::run(&root, offline),
+        Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
     };
     match result {
         Ok(code) => code,
