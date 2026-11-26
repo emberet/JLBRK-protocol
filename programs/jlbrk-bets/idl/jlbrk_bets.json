@@ -1,0 +1,1925 @@
+{
+  "address": "8iSt9P9yy5LNHe4RozcX8NY6e9f9Ynv9KXTTzr4vNavB",
+  "metadata": {
+    "name": "jlbrk_bets",
+    "version": "0.5.0",
+    "spec": "0.1.0",
+    "description": "Bet registry, $JLBRK escrow, burn and refund, and exactly-once SOL settlement (spec §9.5)"
+  },
+  "instructions": [
+    {
+      "name": "abort_epoch",
+      "docs": [
+        "Abort an epoch before it resolves. No burn, no prize; bets are refunded",
+        "by `refund_bet`."
+      ],
+      "discriminator": [
+        183,
+        162,
+        98,
+        244,
+        0,
+        76,
+        253,
+        113
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "authorize_payout",
+      "docs": [
+        "Commit the hash of the payout list (`wallet, lamports, epoch_id,",
+        "report_hash` CSV) before any push."
+      ],
+      "discriminator": [
+        166,
+        78,
+        255,
+        176,
+        15,
+        105,
+        1,
+        51
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "payout_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_betting",
+      "docs": [
+        "End betting and commit the session key fingerprint. The live phase",
+        "starts only after this is confirmed."
+      ],
+      "discriminator": [
+        183,
+        243,
+        76,
+        1,
+        242,
+        130,
+        138,
+        58
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "key_fingerprint",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_escrow",
+      "docs": [
+        "Close an emptied escrow token account (after the burn, or after every",
+        "refund) and return its rent to ops."
+      ],
+      "discriminator": [
+        139,
+        171,
+        94,
+        146,
+        191,
+        91,
+        144,
+        50
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch"
+        },
+        {
+          "name": "escrow",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_config",
+      "docs": [
+        "Create the operator's config. Refuses a mint that could freeze, tax,",
+        "hook or claw back escrowed tokens."
+      ],
+      "discriminator": [
+        23,
+        235,
+        115,
+        232,
+        168,
+        96,
+        1,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "ConfigArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_epoch",
+      "docs": [
+        "Open betting for an epoch at a published TWAP. The escrow per unit is",
+        "computed here, with the same integer math as the API."
+      ],
+      "discriminator": [
+        75,
+        57,
+        218,
+        33,
+        173,
+        254,
+        207,
+        136
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "epoch",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  112,
+                  111,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config"
+              },
+              {
+                "kind": "arg",
+                "path": "args.number"
+              }
+            ]
+          }
+        },
+        {
+          "name": "escrow",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "token_program",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "OpenEpochArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "place_bet",
+      "docs": [
+        "Escrow `units × escrow_per_unit` $JLBRK and register the bet, in one",
+        "instruction. Needs the bettor's and the compliance co-signer's",
+        "signatures; the co-signer pays the Bet rent."
+      ],
+      "discriminator": [
+        222,
+        62,
+        67,
+        220,
+        63,
+        166,
+        126,
+        33
+      ],
+      "accounts": [
+        {
+          "name": "bettor",
+          "signer": true
+        },
+        {
+          "name": "compliance",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true
+        },
+        {
+          "name": "bet",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch"
+              },
+              {
+                "kind": "account",
+                "path": "bettor"
+              },
+              {
+                "kind": "arg",
+                "path": "side"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bettor_token",
+          "writable": true
+        },
+        {
+          "name": "escrow",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "token_program",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": {
+            "defined": {
+              "name": "Side"
+            }
+          }
+        },
+        {
+          "name": "units",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "post_outcome",
+      "docs": [
+        "Record the official outcome and burn the whole escrow. Irreversible."
+      ],
+      "discriminator": [
+        39,
+        57,
+        207,
+        38,
+        238,
+        248,
+        46,
+        248
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true
+        },
+        {
+          "name": "escrow",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "writable": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "token_program",
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "OutcomeArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_fees",
+      "docs": [
+        "Record the SOL creator fees attributed to this epoch and split them.",
+        "With no winning units the whole amount goes to the treasury."
+      ],
+      "discriminator": [
+        79,
+        84,
+        173,
+        211,
+        202,
+        157,
+        187,
+        216
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "collected_lamports",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "refund_bet",
+      "docs": [
+        "Return one bet's escrow to the bettor and close the Bet (rent back to",
+        "whoever fronted it). Anyone may crank this for an aborted epoch, or for",
+        "an unresolved one past its settle deadline."
+      ],
+      "discriminator": [
+        209,
+        182,
+        226,
+        96,
+        55,
+        121,
+        83,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "cranker",
+          "docs": [
+            "Anyone may crank a refund; they only pay the transaction fee."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true,
+          "relations": [
+            "bet"
+          ]
+        },
+        {
+          "name": "bet",
+          "writable": true
+        },
+        {
+          "name": "rent_payer",
+          "writable": true,
+          "relations": [
+            "bet"
+          ]
+        },
+        {
+          "name": "escrow",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bettor_token",
+          "writable": true
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "token_program",
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "settle_bet",
+      "docs": [
+        "Settle one Bet of a resolved epoch: a winner gets",
+        "`floor(prize × units / winning_units)` lamports from the payout wallet,",
+        "a loser gets nothing. Either way the Bet closes, so this runs once."
+      ],
+      "discriminator": [
+        115,
+        55,
+        234,
+        177,
+        227,
+        4,
+        10,
+        67
+      ],
+      "accounts": [
+        {
+          "name": "payout",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "relations": [
+            "epoch"
+          ]
+        },
+        {
+          "name": "epoch",
+          "writable": true,
+          "relations": [
+            "bet"
+          ]
+        },
+        {
+          "name": "bet",
+          "writable": true
+        },
+        {
+          "name": "wallet",
+          "writable": true,
+          "relations": [
+            "bet"
+          ]
+        },
+        {
+          "name": "rent_payer",
+          "writable": true,
+          "relations": [
+            "bet"
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "update_config",
+      "docs": [
+        "Rotate keys or change parameters for future epochs. The mint is fixed."
+      ],
+      "discriminator": [
+        29,
+        158,
+        252,
+        191,
+        10,
+        83,
+        219,
+        99
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "ConfigArgs"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Bet",
+      "discriminator": [
+        147,
+        23,
+        35,
+        59,
+        15,
+        75,
+        155,
+        32
+      ]
+    },
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "Epoch",
+      "discriminator": [
+        93,
+        83,
+        120,
+        89,
+        151,
+        138,
+        152,
+        108
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "BetEscrowed",
+      "discriminator": [
+        37,
+        148,
+        1,
+        251,
+        190,
+        97,
+        192,
+        69
+      ]
+    },
+    {
+      "name": "BetRefunded",
+      "discriminator": [
+        32,
+        234,
+        173,
+        102,
+        106,
+        4,
+        2,
+        203
+      ]
+    },
+    {
+      "name": "BetSettled",
+      "discriminator": [
+        57,
+        145,
+        224,
+        160,
+        62,
+        119,
+        227,
+        206
+      ]
+    },
+    {
+      "name": "BettingClosed",
+      "discriminator": [
+        23,
+        184,
+        157,
+        244,
+        65,
+        44,
+        152,
+        70
+      ]
+    },
+    {
+      "name": "ConfigChanged",
+      "discriminator": [
+        147,
+        25,
+        86,
+        98,
+        98,
+        77,
+        78,
+        192
+      ]
+    },
+    {
+      "name": "EpochAborted",
+      "discriminator": [
+        27,
+        93,
+        51,
+        97,
+        210,
+        91,
+        113,
+        214
+      ]
+    },
+    {
+      "name": "EpochOpened",
+      "discriminator": [
+        136,
+        166,
+        130,
+        170,
+        78,
+        145,
+        67,
+        78
+      ]
+    },
+    {
+      "name": "FeesRecorded",
+      "discriminator": [
+        143,
+        140,
+        14,
+        96,
+        125,
+        78,
+        88,
+        49
+      ]
+    },
+    {
+      "name": "OutcomePosted",
+      "discriminator": [
+        241,
+        137,
+        211,
+        239,
+        135,
+        168,
+        44,
+        39
+      ]
+    },
+    {
+      "name": "PayoutAuthorized",
+      "discriminator": [
+        30,
+        11,
+        11,
+        196,
+        134,
+        173,
+        250,
+        253
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "BadConfig",
+      "msg": "Config values are out of range, or the treasury is a signing key"
+    },
+    {
+      "code": 6001,
+      "name": "UnsafeMint",
+      "msg": "Mint has a freeze authority or an extension that could move or lock escrow"
+    },
+    {
+      "code": 6002,
+      "name": "EpochNumberNotIncreasing",
+      "msg": "Epoch numbers must increase"
+    },
+    {
+      "code": 6003,
+      "name": "BadTwap",
+      "msg": "TWAP is zero, out of order, in the future, or gives a zero escrow"
+    },
+    {
+      "code": 6004,
+      "name": "BadSchedule",
+      "msg": "Betting window or live end is out of range"
+    },
+    {
+      "code": 6005,
+      "name": "NotBetting",
+      "msg": "Epoch is not taking bets"
+    },
+    {
+      "code": 6006,
+      "name": "BettingClosed",
+      "msg": "The betting window has ended"
+    },
+    {
+      "code": 6007,
+      "name": "BadUnits",
+      "msg": "Units per bet must be between 1 and 100"
+    },
+    {
+      "code": 6008,
+      "name": "MissingCosign",
+      "msg": "place_bet needs the compliance co-signature"
+    },
+    {
+      "code": 6009,
+      "name": "NotLive",
+      "msg": "Epoch is not live"
+    },
+    {
+      "code": 6010,
+      "name": "PastDeadline",
+      "msg": "Epoch is past its settle deadline; it can only refund"
+    },
+    {
+      "code": 6011,
+      "name": "AlreadyFinal",
+      "msg": "Epoch is already resolved or aborted"
+    },
+    {
+      "code": 6012,
+      "name": "NotRefundable",
+      "msg": "Epoch is not aborted and not past its settle deadline"
+    },
+    {
+      "code": 6013,
+      "name": "NotResolved",
+      "msg": "Epoch is not resolved, or fees or payout are not recorded yet"
+    },
+    {
+      "code": 6014,
+      "name": "AlreadyRecorded",
+      "msg": "Already recorded"
+    },
+    {
+      "code": 6015,
+      "name": "WrongPayout",
+      "msg": "Signer is not the configured payout wallet"
+    },
+    {
+      "code": 6016,
+      "name": "EscrowNotEmpty",
+      "msg": "Escrow still holds tokens or bets are still open"
+    },
+    {
+      "code": 6017,
+      "name": "Overflow",
+      "msg": "Arithmetic overflow"
+    }
+  ],
+  "types": [
+    {
+      "name": "Bet",
+      "docs": [
+        "One per (epoch, wallet, side). Open = an unsettled claim: `settle_bet`",
+        "pays and closes it in one step, so a repeat fails on-chain."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "Side"
+              }
+            }
+          },
+          {
+            "name": "units",
+            "type": "u64"
+          },
+          {
+            "name": "escrowed",
+            "type": "u64"
+          },
+          {
+            "name": "rent_payer",
+            "docs": [
+              "Who fronted the rent (the compliance co-signer); it gets it back."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BetEscrowed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "Side"
+              }
+            }
+          },
+          {
+            "name": "units",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "total_units",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BetRefunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "Side"
+              }
+            }
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BetSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "Side"
+              }
+            }
+          },
+          {
+            "name": "units",
+            "type": "u64"
+          },
+          {
+            "name": "lamports",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BettingClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "units",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "escrowed",
+            "type": "u64"
+          },
+          {
+            "name": "key_fingerprint",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Config",
+      "docs": [
+        "One per operator: the PDA is `[\"config\", authority]`, so nobody else can",
+        "create or front-run the arena's config."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "docs": [
+              "Ops key: opens, closes, resolves and aborts epochs; records fees."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "compliance",
+            "docs": [
+              "Co-signs every `place_bet` after the API checked the wallet's signed",
+              "18+/Terms acceptance (decision 2). Also pays the Bet rent."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "payout",
+            "docs": [
+              "Pre-funded SOL wallet that signs `settle_bet` pushes."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "treasury",
+            "docs": [
+              "Receive-only team treasury."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "token_program",
+            "type": "pubkey"
+          },
+          {
+            "name": "decimals",
+            "type": "u8"
+          },
+          {
+            "name": "min_buy_in_micro_usd",
+            "docs": [
+              "Buy-in per unit in micro-USD (1_000_000 = $1.00)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "team_bps",
+            "docs": [
+              "Treasury share of collected fees in basis points."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "settle_timeout_secs",
+            "docs": [
+              "Seconds after the scheduled live end before anyone may crank refunds",
+              "(decision 3)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "last_epoch",
+            "docs": [
+              "Highest epoch number opened so far; numbers must increase."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "compliance",
+            "type": "pubkey"
+          },
+          {
+            "name": "payout",
+            "type": "pubkey"
+          },
+          {
+            "name": "treasury",
+            "type": "pubkey"
+          },
+          {
+            "name": "min_buy_in_micro_usd",
+            "type": "u64"
+          },
+          {
+            "name": "team_bps",
+            "type": "u16"
+          },
+          {
+            "name": "settle_timeout_secs",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "config",
+            "type": "pubkey"
+          },
+          {
+            "name": "compliance",
+            "type": "pubkey"
+          },
+          {
+            "name": "payout",
+            "type": "pubkey"
+          },
+          {
+            "name": "treasury",
+            "type": "pubkey"
+          },
+          {
+            "name": "min_buy_in_micro_usd",
+            "type": "u64"
+          },
+          {
+            "name": "team_bps",
+            "type": "u16"
+          },
+          {
+            "name": "settle_timeout_secs",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Epoch",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "config",
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "type": "u64"
+          },
+          {
+            "name": "epoch_id",
+            "docs": [
+              "The engine's epoch id (`epo_<ULID>`), ASCII, zero-padded."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "EpochStatus"
+              }
+            }
+          },
+          {
+            "name": "p_twap_usd_e18",
+            "type": "u128"
+          },
+          {
+            "name": "twap_start",
+            "type": "i64"
+          },
+          {
+            "name": "twap_end",
+            "type": "i64"
+          },
+          {
+            "name": "twap_samples_hash",
+            "docs": [
+              "blake3 of the canonical JSON sample series in the ops log."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "escrow_per_unit",
+            "docs": [
+              "`ceil($buy-in × 10^decimals / P_twap)`, computed on-chain by jlbrk-fixed."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "opened_at",
+            "type": "i64"
+          },
+          {
+            "name": "betting_end_slot",
+            "type": "u64"
+          },
+          {
+            "name": "closed_slot",
+            "type": "u64"
+          },
+          {
+            "name": "live_end_at",
+            "type": "i64"
+          },
+          {
+            "name": "settle_deadline",
+            "docs": [
+              "`live_end_at + settle_timeout_secs`. Past it the epoch can only refund."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "units",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "escrowed",
+            "type": "u64"
+          },
+          {
+            "name": "open_bets",
+            "type": "u32"
+          },
+          {
+            "name": "key_fingerprint",
+            "docs": [
+              "`blake3(\"jlbrk-key-fp\" || key)`, committed at `close_betting`."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "winner",
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "Side"
+                }
+              }
+            }
+          },
+          {
+            "name": "report_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "transcript_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "t_leak_ms",
+            "type": "u32"
+          },
+          {
+            "name": "burned",
+            "type": "u64"
+          },
+          {
+            "name": "refunded",
+            "type": "u64"
+          },
+          {
+            "name": "fees_recorded",
+            "type": "bool"
+          },
+          {
+            "name": "fees_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "team_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "prize_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "payout_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "payout_authorized",
+            "type": "bool"
+          },
+          {
+            "name": "paid_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "paid_units",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "escrow_bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EpochAborted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "expired",
+            "docs": [
+              "True when it was aborted by passing its settle deadline."
+            ],
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EpochOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "number",
+            "type": "u64"
+          },
+          {
+            "name": "p_twap_usd_e18",
+            "type": "u128"
+          },
+          {
+            "name": "escrow_per_unit",
+            "type": "u64"
+          },
+          {
+            "name": "betting_end_slot",
+            "type": "u64"
+          },
+          {
+            "name": "settle_deadline",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EpochStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Betting"
+          },
+          {
+            "name": "Live"
+          },
+          {
+            "name": "Resolved"
+          },
+          {
+            "name": "Aborted"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeesRecorded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "collected_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "team_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "prize_lamports",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OpenEpochArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "type": "u64"
+          },
+          {
+            "name": "epoch_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "p_twap_usd_e18",
+            "type": "u128"
+          },
+          {
+            "name": "twap_start",
+            "type": "i64"
+          },
+          {
+            "name": "twap_end",
+            "type": "i64"
+          },
+          {
+            "name": "twap_samples_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "betting_slots",
+            "type": "u64"
+          },
+          {
+            "name": "live_end_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutcomeArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "winner",
+            "type": {
+              "defined": {
+                "name": "Side"
+              }
+            }
+          },
+          {
+            "name": "report_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "transcript_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "t_leak_ms",
+            "type": {
+              "option": "u32"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutcomePosted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "winner",
+            "type": {
+              "defined": {
+                "name": "Side"
+              }
+            }
+          },
+          {
+            "name": "report_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "transcript_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "t_leak_ms",
+            "type": "u32"
+          },
+          {
+            "name": "burned",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PayoutAuthorized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "pubkey"
+          },
+          {
+            "name": "payout_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Side",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Attacker"
+          },
+          {
+            "name": "Defender"
+          }
+        ]
+      }
+    }
+  ]
+}
