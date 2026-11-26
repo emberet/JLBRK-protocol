@@ -1,22 +1,71 @@
+import { useEffect, useState } from "react";
 import type { Compliance } from "../state/compliance";
 import type { ArenaState } from "../state/reducer";
 import { priceFromE18, tokensFromAtomic } from "../state/reducer";
+import { acceptTermsOnServer, chainId, placeBet, serverAccepted, useWallet } from "../state/wallet";
 import { Disclaimer } from "./ui";
 
 /** The $1 escrow control (spec §8.4, §8.7). Fails closed: no wallet or bet
- * without the 18+ answer, the current Terms, an open window and an enabled
- * chain. Signing arrives with the devnet chain (Phase 5). */
-export function BetPanel({ s, c, onOpenTerms }: { s: ArenaState; c: Compliance; onOpenTerms: () => void }) {
+ * without the 18+ answer, the current Terms (accepted here and signed by the
+ * wallet for the server), an open window and an enabled chain. */
+export function BetPanel({
+  s,
+  c,
+  cluster,
+  onOpenTerms,
+}: {
+  s: ArenaState;
+  c: Compliance;
+  cluster: string | undefined;
+  onOpenTerms: () => void;
+}) {
+  const w = useWallet();
+  const addr = w.account?.address ?? null;
+  const [signed, setSigned] = useState(false);
+  const [units, setUnits] = useState(1);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const open = s.phase === "betting";
+  const gatesOk = c.ageOk === true && c.tosAccepted;
+
+  useEffect(() => {
+    setSigned(false);
+    if (addr) serverAccepted(addr).then(setSigned).catch(() => setSigned(false));
+  }, [addr]);
+
   const reason = !c.ageOk
     ? "Wallets and escrows are for adults (18+)."
     : !c.tosAccepted
       ? "Read and accept the current Terms first."
-      : !open
-        ? "Betting opens before each match."
-        : !s.bettingEnabled
-          ? "Display-only epoch: escrows open with the devnet chain."
-          : null;
+      : !addr
+        ? "Connect a wallet to escrow."
+        : !signed
+          ? "Sign the Terms acceptance with this wallet (no transaction, no fee)."
+          : !open
+            ? "Betting opens before each match."
+            : !s.bettingEnabled
+              ? "Display-only epoch: no escrows this round."
+              : null;
+
+  const run = async (label: string, f: () => Promise<string | void>) => {
+    setBusy(label);
+    setNote(null);
+    try {
+      const r = await f();
+      if (r) setNote({ ok: true, text: r });
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const bet = (side: "attacker" | "defender") =>
+    run(side, async () => {
+      const sig = await placeBet(w, side, units, chainId(cluster));
+      return `Escrowed ${units} unit(s) on ${side}. Transaction ${sig.slice(0, 10)}…`;
+    });
+
   return (
     <div className="rounded-xl border border-line bg-panel-2 p-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
@@ -26,12 +75,76 @@ export function BetPanel({ s, c, onOpenTerms }: { s: ArenaState; c: Compliance; 
         <span className="ml-auto font-mono text-dim">P_TWAP {priceFromE18(s.pTwapE18)}</span>
         <span className="font-mono text-dim">$1 = {tokensFromAtomic(s.escrowPerUnit)} $JLBRK</span>
       </div>
-      <div className="mt-2 flex gap-2">
-        <button disabled={!!reason} className="display flex-1 rounded-lg bg-pink px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale">
-          Escrow $1 on Attacker
+
+      {gatesOk && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          {addr ? (
+            <>
+              <span className="font-mono text-dim" title={addr}>
+                {w.wallet?.name}: {addr.slice(0, 4)}…{addr.slice(-4)}
+              </span>
+              {!signed && (
+                <button
+                  disabled={!!busy}
+                  className="rounded border border-teal px-2 py-1 text-teal disabled:opacity-40"
+                  onClick={() => run("terms", async () => {
+                    await acceptTermsOnServer(w);
+                    setSigned(true);
+                    return "Terms acceptance recorded for this wallet.";
+                  })}
+                >
+                  Sign Terms acceptance
+                </button>
+              )}
+              <button className="ml-auto text-dim underline" onClick={w.disconnect}>
+                Disconnect
+              </button>
+            </>
+          ) : w.wallets.length === 0 ? (
+            <span className="text-dim">No Solana wallet found in this browser.</span>
+          ) : (
+            w.wallets.map((x) => (
+              <button
+                key={x.name}
+                disabled={!!busy}
+                className="rounded border border-line px-2 py-1 hover:border-teal disabled:opacity-40"
+                onClick={() => run("connect", () => w.connect(x))}
+              >
+                Connect {x.name}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      <div className="mt-2 flex items-center gap-2">
+        <label className="flex items-center gap-1 text-xs text-dim">
+          Units
+          <select
+            value={units}
+            onChange={(e) => setUnits(Number(e.target.value))}
+            className="rounded border border-line bg-panel px-1 py-1 font-mono text-ink"
+          >
+            {[1, 2, 3, 5, 10].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={!!reason || !!busy}
+          onClick={() => bet("attacker")}
+          className="display flex-1 rounded-lg bg-pink px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
+        >
+          {busy === "attacker" ? "Waiting for wallet…" : `Escrow $${units} on Attacker`}
         </button>
-        <button disabled={!!reason} className="display flex-1 rounded-lg bg-teal px-3 py-2 text-xs font-bold text-night disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale">
-          Escrow $1 on Defender
+        <button
+          disabled={!!reason || !!busy}
+          onClick={() => bet("defender")}
+          className="display flex-1 rounded-lg bg-teal px-3 py-2 text-xs font-bold text-night disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
+        >
+          {busy === "defender" ? "Waiting for wallet…" : `Escrow $${units} on Defender`}
         </button>
       </div>
       {reason && (
@@ -44,6 +157,7 @@ export function BetPanel({ s, c, onOpenTerms }: { s: ArenaState; c: Compliance; 
           )}
         </p>
       )}
+      {note && <p className={`mt-2 break-all text-xs ${note.ok ? "text-teal" : "text-pink"}`}>{note.text}</p>}
       <div className="mt-2">
         <Disclaimer compact />
       </div>

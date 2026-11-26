@@ -107,7 +107,7 @@ export default function Live({ feed, cfg, c, reduceMotion, onOpenTerms }: { feed
               )}
             </div>
           </div>
-          <BetPanel s={s} c={c} onOpenTerms={onOpenTerms} />
+          <BetPanel s={s} c={c} cluster={cfg?.cluster} onOpenTerms={onOpenTerms} />
         </div>
         <Transcripts lines={s.lines} bench={s.bench} showBench={cfg?.official_probes_visible ?? true} />
       </div>
