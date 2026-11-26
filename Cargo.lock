@@ -1146,6 +1146,7 @@ dependencies = [
  "getrandom 0.4.3",
  "jlbrk-agents",
  "jlbrk-core",
+ "jlbrk-learn",
  "jlbrk-llm",
  "jlbrk-report",
  "jlbrk-scoring",
@@ -1170,7 +1171,13 @@ dependencies = [
 name = "jlbrk-learn"
 version = "0.5.0"
 dependencies = [
+ "async-trait",
+ "jlbrk-agents",
  "jlbrk-core",
+ "jlbrk-report",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

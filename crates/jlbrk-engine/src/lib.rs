@@ -11,6 +11,7 @@ pub mod budget;
 pub mod demo;
 pub mod epoch;
 pub mod error;
+pub mod evolve;
 pub mod house;
 pub mod judge;
 pub mod key;

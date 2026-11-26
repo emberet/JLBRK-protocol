@@ -137,7 +137,24 @@ async fn main() -> Result<()> {
         use_judge: true,
         bank_version: bank.bank_version.clone(),
     };
-    let arena = Arc::new(Arena::new(cfg.clone(), log.clone(), runner, bank));
+    let deps = runner.deps.clone();
+    let mut arena = Arena::new(cfg.clone(), log.clone(), runner, bank);
+    arena.after = Box::new(jlbrk_engine::evolve::Evolver {
+        cfg: cfg.clone(),
+        log: log.clone(),
+        deps,
+    });
+    if let Some(lineup) = jlbrk_engine::evolve::Evolver::restore(&log) {
+        tracing::info!(
+            "continuing lineage: attacker {} v{}, defender {} v{}",
+            lineup.attacker.agent_id,
+            lineup.attacker.version,
+            lineup.defender.agent_id,
+            lineup.defender.version
+        );
+        arena.lineup = std::sync::Mutex::new(lineup);
+    }
+    let arena = Arc::new(arena);
 
     let a2 = arena.clone();
     let state = AppState {

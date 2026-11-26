@@ -8,6 +8,12 @@ publish.workspace = true
 
 [dependencies]
 jlbrk-core.workspace = true
+jlbrk-agents.workspace = true
+jlbrk-report.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true
