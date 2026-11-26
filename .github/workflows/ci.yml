@@ -83,5 +83,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint --workspace web
+      - run: npm run lint --workspace packages/chain-bridge
       - run: npm test --workspace web
       - run: npm run build --workspace web

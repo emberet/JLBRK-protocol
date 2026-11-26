@@ -572,7 +572,18 @@ impl Config {
         cluster_override: Option<String>,
     ) -> Result<Config, ConfigError> {
         let dir = root.join("config");
-        let mut cluster: ClusterFile = read_toml(&dir.join("cluster.toml"))?;
+        // A generated cluster file (the rehearsal kit writes one under data/)
+        // can stand in for config/cluster.toml; the store's cluster and mint
+        // checks still apply to whatever it names.
+        let cluster_path = match std::env::var("JLBRK_CLUSTER_CONFIG")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+        {
+            Some(p) if Path::new(&p).is_absolute() => PathBuf::from(p),
+            Some(p) => root.join(p),
+            None => dir.join("cluster.toml"),
+        };
+        let mut cluster: ClusterFile = read_toml(&cluster_path)?;
         let budget: BudgetFile = read_toml(&dir.join("budget.toml"))?;
         let prices: PricesFile = read_toml(&dir.join("prices.toml"))?;
         let arena: ArenaFile = read_toml(&dir.join("arena.toml"))?;
@@ -617,6 +628,14 @@ impl Config {
         } else {
             Err(ConfigError::Invalid(errors.join("\n")))
         }
+    }
+
+    /// RPC endpoint: `SOLANA_RPC_URL` if set (spec §9.1), else `[cluster].rpc_url`.
+    pub fn rpc_url(&self) -> String {
+        std::env::var("SOLANA_RPC_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| self.cluster.cluster.rpc_url.clone())
     }
 
     pub fn cluster_name(&self) -> ClusterName {

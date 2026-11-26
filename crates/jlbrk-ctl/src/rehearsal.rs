@@ -1,0 +1,588 @@
+//! `jlbrk-ctl rehearsal`: the devnet/localnet rehearsal kit (spec §9.3). It
+//! creates a throwaway coin, generates trades so creator fees and the TWAP
+//! can be tested, initialises the bets program, and writes a cluster file
+//! under `data/<cluster>/` for the arena to run against.
+//!
+//! It refuses mainnet: the cluster flag only accepts devnet and localnet, and
+//! the RPC's genesis hash is checked before any key is loaded.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use anyhow::{Context, Result, bail};
+use jlbrk_chain::bets::{BetsClient, ConfigArgs};
+use jlbrk_chain::bridge::{Bridge, Reserves};
+use jlbrk_chain::guard::{Destinations, Guard};
+use jlbrk_chain::keys::{Role, RoleKey, write_new_keypair};
+use jlbrk_chain::programs::{self, TOKEN_2022};
+use jlbrk_chain::rpc::{Rpc, token_amount};
+use jlbrk_chain::tx::Sender;
+use jlbrk_chain::{Pubkey, pyth};
+use jlbrk_core::config::{ClusterName, Config, DEVNET_GENESIS_HASH, MAINNET_GENESIS_HASH};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+const SOL: u64 = 1_000_000_000;
+/// Wallets the kit uses. `ops` also co-signs bets (compliance).
+const WALLETS: [&str; 10] = [
+    "ops", "creator", "payout", "treasury", "trader1", "trader2", "bettor1", "bettor2", "bettor3",
+    "bettor4",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum RehearsalCluster {
+    Localnet,
+    Devnet,
+}
+
+impl RehearsalCluster {
+    fn name(self) -> ClusterName {
+        match self {
+            Self::Localnet => ClusterName::Localnet,
+            Self::Devnet => ClusterName::Devnet,
+        }
+    }
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum Action {
+    /// Create missing throwaway keys, check the cluster, fund the wallets
+    /// (localnet faucet; on devnet, from a funded ops wallet).
+    Setup,
+    /// Create the rehearsal $JLBRK coin on pump.fun (`create_v2`).
+    CreateCoin,
+    /// Buy on the bonding curve from a trader wallet.
+    Buy {
+        #[arg(long, default_value = "trader1")]
+        trader: String,
+        /// SOL to spend, fees included.
+        #[arg(long)]
+        sol: f64,
+    },
+    /// Sell a percentage of a trader's balance.
+    Sell {
+        #[arg(long, default_value = "trader1")]
+        trader: String,
+        #[arg(long, default_value_t = 50)]
+        pct: u8,
+    },
+    /// Collect creator fees (sweep buckets, then both vaults) into the creator wallet.
+    Collect,
+    /// Initialise the jlbrk-bets config for the coin.
+    InitBets,
+    /// Write data/<cluster>/cluster.toml for the arena (use JLBRK_CLUSTER_CONFIG).
+    WriteConfig,
+    /// Balances, coin state, price and pending fees.
+    Status,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct State {
+    genesis_hash: String,
+    rpc_url: String,
+    mint: Option<String>,
+}
+
+struct Kit {
+    root: PathBuf,
+    cfg: Config,
+    cluster: RehearsalCluster,
+    rpc_url: String,
+    genesis: String,
+    rpc: Rpc,
+    state_path: PathBuf,
+    state: State,
+    bets_program: Pubkey,
+}
+
+fn keys_dir(root: &Path) -> PathBuf {
+    root.join("tools/rehearsal/keys")
+}
+
+fn bets_program_id(root: &Path) -> Result<Pubkey> {
+    let idl: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+        root.join("programs/jlbrk-bets/idl/jlbrk_bets.json"),
+    )?)?;
+    Ok(Pubkey::from_str(
+        idl["address"].as_str().context("IDL address")?,
+    )?)
+}
+
+impl Kit {
+    async fn open(root: &Path, cluster: RehearsalCluster, rpc: Option<String>) -> Result<Self> {
+        let cfg = Config::load(root)?;
+        let rpc_url = match (cluster, rpc) {
+            (_, Some(u)) => u,
+            (RehearsalCluster::Localnet, None) => "http://127.0.0.1:8899".to_string(),
+            (RehearsalCluster::Devnet, None) => cfg.rpc_url(),
+        };
+        let client = Rpc::new(&rpc_url, "confirmed");
+        let genesis = client
+            .genesis_hash()
+            .await
+            .context("reading the RPC's genesis hash")?;
+        if genesis == MAINNET_GENESIS_HASH {
+            bail!(
+                "refusing: this RPC is mainnet-beta; the rehearsal kit runs on devnet or localnet only"
+            );
+        }
+        match cluster {
+            RehearsalCluster::Devnet if genesis != DEVNET_GENESIS_HASH => {
+                bail!("refusing: --cluster devnet but the RPC's genesis hash is {genesis}")
+            }
+            RehearsalCluster::Localnet => {
+                let host = rpc_url
+                    .split("://")
+                    .nth(1)
+                    .and_then(|r| r.split([':', '/']).next())
+                    .unwrap_or("");
+                if !matches!(host, "127.0.0.1" | "localhost") || genesis == DEVNET_GENESIS_HASH {
+                    bail!("refusing: --cluster localnet needs a local validator (127.0.0.1)");
+                }
+            }
+            RehearsalCluster::Devnet => {}
+        }
+        let dir = root.join("data").join(cluster.name().data_dir_name());
+        std::fs::create_dir_all(&dir)?;
+        let state_path = dir.join("rehearsal.json");
+        let mut state: State = match std::fs::read_to_string(&state_path) {
+            Ok(s) => serde_json::from_str(&s)?,
+            Err(_) => State::default(),
+        };
+        if !state.genesis_hash.is_empty() && state.genesis_hash != genesis {
+            // A fresh localnet ledger: the old coin no longer exists.
+            println!(
+                "note: new genesis {genesis} (was {}); starting a fresh rehearsal state",
+                state.genesis_hash
+            );
+            state = State::default();
+        }
+        state.genesis_hash = genesis.clone();
+        state.rpc_url = rpc_url.clone();
+        Ok(Self {
+            root: root.to_path_buf(),
+            cfg,
+            cluster,
+            rpc_url,
+            genesis,
+            rpc: client,
+            state_path,
+            state,
+            bets_program: bets_program_id(root)?,
+        })
+    }
+
+    fn save(&self) -> Result<()> {
+        std::fs::write(
+            &self.state_path,
+            serde_json::to_string_pretty(&self.state)? + "\n",
+        )?;
+        Ok(())
+    }
+
+    fn key(&self, name: &str) -> Result<RoleKey> {
+        let role = match name {
+            "ops" => Role::Ops,
+            "creator" => Role::Creator,
+            "payout" => Role::Payout,
+            other => Role::Rehearsal(other.to_string()),
+        };
+        Ok(RoleKey::load(
+            role,
+            &keys_dir(&self.root).join(format!("{name}.json")),
+        )?)
+    }
+
+    fn pubkey(&self, name: &str) -> Result<Pubkey> {
+        Ok(self.key(name)?.pubkey())
+    }
+
+    fn mint(&self) -> Result<Pubkey> {
+        let m = self
+            .state
+            .mint
+            .as_deref()
+            .context("no rehearsal coin yet: run `rehearsal create-coin`")?;
+        Ok(Pubkey::from_str(m)?)
+    }
+
+    fn sender(&self) -> Result<Sender> {
+        let mut d = Destinations::default();
+        for w in WALLETS {
+            if w != "ops" && w != "treasury" {
+                d.ops.insert(self.pubkey(w)?);
+            }
+        }
+        d.creator
+            .extend([self.pubkey("treasury")?, self.pubkey("payout")?]);
+        d.payout.insert(self.pubkey("treasury")?);
+        let guard = Guard {
+            bets_program: self.bets_program,
+            destinations: d,
+            allow_rehearsal: true,
+        };
+        Ok(Sender::new(self.rpc.clone(), guard))
+    }
+
+    async fn bridge(&self) -> Result<Bridge> {
+        Ok(Bridge::spawn(
+            &self.root.join("packages/chain-bridge"),
+            &self.rpc_url,
+            &self.genesis,
+        )
+        .await?)
+    }
+
+    fn bets(&self) -> Result<BetsClient> {
+        Ok(BetsClient {
+            program: self.bets_program,
+            authority: self.pubkey("ops")?,
+            mint: self.mint()?,
+            token_program: TOKEN_2022,
+        })
+    }
+
+    async fn sol_usd_e8(&self) -> Result<u64> {
+        let o = &self.cfg.cluster.oracle;
+        if self.cluster == RehearsalCluster::Localnet {
+            // The cloned Pyth account is a frozen snapshot; use a pinned price.
+            return Ok(if o.sol_usd_override > 0.0 {
+                (o.sol_usd_override * 1e8) as u64
+            } else {
+                150_0000_0000
+            });
+        }
+        let account = Pubkey::from_str(&o.pyth_sol_usd_account)?;
+        let feed = pyth::feed_id_from_hex(&o.pyth_sol_usd_feed_id).context("pyth feed id")?;
+        let now = chrono::Utc::now().timestamp();
+        let (v, _) = pyth::sol_usd_e8(
+            &self.rpc,
+            &account,
+            &feed,
+            now,
+            i64::from(o.max_staleness_secs),
+        )
+        .await?;
+        Ok(v)
+    }
+
+    async fn setup(&mut self) -> Result<()> {
+        let dir = keys_dir(&self.root);
+        std::fs::create_dir_all(&dir)?;
+        for w in WALLETS {
+            let p = dir.join(format!("{w}.json"));
+            if !p.exists() {
+                write_new_keypair(&p)?;
+                println!("created throwaway key {w}");
+            }
+        }
+        let ops = self.key("ops")?;
+        // Every wallet but the treasury gets working SOL; the creator only a rent floor.
+        let want: Vec<(&str, u64)> = WALLETS
+            .iter()
+            .filter(|w| **w != "ops" && **w != "treasury")
+            .map(|w| (*w, if *w == "creator" { SOL / 100 } else { 2 * SOL }))
+            .collect();
+        match self.cluster {
+            RehearsalCluster::Localnet => {
+                for (name, amount) in std::iter::once(("ops", 50 * SOL)).chain(want.iter().copied())
+                {
+                    let k = self.pubkey(name)?;
+                    if self.rpc.balance(&k).await? < amount / 2 {
+                        let sig = self.rpc.request_airdrop(&k, amount).await?;
+                        self.rpc.wait_confirmed(&sig, 30).await?;
+                    }
+                }
+            }
+            RehearsalCluster::Devnet => {
+                let bal = self.rpc.balance(&ops.pubkey()).await?;
+                let need: u64 = want.iter().map(|(_, a)| a).sum::<u64>() + 6 * SOL;
+                if bal < need {
+                    bail!(
+                        "ops wallet {} has {:.3} SOL; the devnet rehearsal needs about {:.1} SOL \
+                         (program deploy, coin, trades). The devnet RPC faucet is closed: request SOL \
+                         for this address at https://faucet.solana.com, then run setup again.",
+                        ops.pubkey(),
+                        bal as f64 / SOL as f64,
+                        need as f64 / SOL as f64
+                    );
+                }
+                let sender = self.sender()?;
+                for (name, amount) in &want {
+                    let k = self.pubkey(name)?;
+                    let have = self.rpc.balance(&k).await?;
+                    if have < amount / 2 {
+                        let ix = programs::transfer(&ops.pubkey(), &k, amount - have);
+                        sender
+                            .send(&[ix], &ops, &[], &[(ops.pubkey(), amount + SOL / 100)])
+                            .await?;
+                    }
+                }
+            }
+        }
+        self.save()?;
+        self.status().await
+    }
+
+    async fn create_coin(&mut self) -> Result<()> {
+        if let Some(m) = &self.state.mint {
+            println!("rehearsal coin already exists: {m}");
+            return Ok(());
+        }
+        let mint_path =
+            keys_dir(&self.root).join(format!("mint-{}.json", self.cluster.name().data_dir_name()));
+        if !mint_path.exists() {
+            write_new_keypair(&mint_path)?;
+        }
+        let mint = RoleKey::load(Role::Rehearsal("mint".into()), &mint_path)?;
+        let ops = self.key("ops")?;
+        let creator = self.pubkey("creator")?;
+        let bridge = self.bridge().await?;
+        let (ixs, _) = bridge
+            .instructions(
+                "pump.create",
+                json!({"mint": mint.pubkey().to_string(), "creator": creator.to_string(), "user": ops.pubkey().to_string(),
+                       "name": "Jailbreak", "symbol": "JLBRK",
+                       "uri": "https://jlbrk.invalid/rehearsal.json"}),
+            )
+            .await?;
+        let landed = self
+            .sender()?
+            .send(&ixs, &ops, &[&mint], &[(ops.pubkey(), SOL / 10)])
+            .await?;
+        println!(
+            "created rehearsal coin {} in {}",
+            mint.pubkey(),
+            landed.signature
+        );
+        self.state.mint = Some(mint.pubkey().to_string());
+        self.save()?;
+        let facts = bridge
+            .call(
+                "pump.inspect",
+                json!({"mint": mint.pubkey().to_string(), "creator": creator.to_string()}),
+            )
+            .await?;
+        println!("mint checks: {}", serde_json::to_string_pretty(&facts)?);
+        Ok(())
+    }
+
+    async fn trade(
+        &self,
+        trader: &str,
+        buy_lamports: Option<u64>,
+        sell_pct: Option<u8>,
+    ) -> Result<()> {
+        if !trader.starts_with("trader") && !trader.starts_with("bettor") {
+            bail!("trades come from trader or bettor wallets");
+        }
+        let t = self.key(trader)?;
+        let mint = self.mint()?;
+        let bridge = self.bridge().await?;
+        let (method, params, cap) = if let Some(l) = buy_lamports {
+            (
+                "pump.buy",
+                json!({"mint": mint.to_string(), "user": t.pubkey().to_string(), "quote_lamports": l.to_string()}),
+                l + SOL / 20,
+            )
+        } else {
+            let ata = programs::associated_token_address(&t.pubkey(), &mint, &TOKEN_2022);
+            let held = self
+                .rpc
+                .account(&ata)
+                .await?
+                .and_then(|a| token_amount(&a.data))
+                .unwrap_or(0);
+            let amount = held / 100 * u64::from(sell_pct.unwrap_or(50).min(100));
+            if amount == 0 {
+                bail!("{trader} holds no $JLBRK to sell");
+            }
+            (
+                "pump.sell",
+                json!({"mint": mint.to_string(), "user": t.pubkey().to_string(), "token_amount": amount.to_string()}),
+                SOL / 50,
+            )
+        };
+        let (ixs, meta) = bridge.instructions(method, params).await?;
+        let landed = self
+            .sender()?
+            .send(&ixs, &t, &[], &[(t.pubkey(), cap)])
+            .await?;
+        let expected = meta
+            .get("expected_tokens")
+            .or(meta.get("expected_lamports"))
+            .cloned()
+            .unwrap_or_default();
+        println!(
+            "{trader} {method} landed in {} (expected {expected})",
+            landed.signature
+        );
+        Ok(())
+    }
+
+    async fn collect(&self) -> Result<()> {
+        let ops = self.key("ops")?;
+        let creator = self.pubkey("creator")?;
+        let mint = self.mint()?;
+        let bridge = self.bridge().await?;
+        let pending = bridge
+            .call(
+                "pump.pending_fees",
+                json!({"mint": mint.to_string(), "creator": creator.to_string()}),
+            )
+            .await?;
+        println!("pending before collect: {pending}");
+        let (ixs, _) = bridge
+            .instructions("pump.collect", json!({"mint": mint.to_string(), "creator": creator.to_string(), "payer": ops.pubkey().to_string()}))
+            .await?;
+        let before = self.rpc.balance(&creator).await?;
+        let landed = self
+            .sender()?
+            .send(&ixs, &ops, &[], &[(ops.pubkey(), SOL / 20), (creator, 0)])
+            .await?;
+        let deltas = self
+            .rpc
+            .transaction_deltas(&landed.signature, &[creator])
+            .await?;
+        let after = self.rpc.balance(&creator).await?;
+        println!(
+            "collected in {}: creator +{} lamports (balance {before} -> {after}); the creator paid nothing",
+            landed.signature, deltas[0]
+        );
+        Ok(())
+    }
+
+    async fn init_bets(&self) -> Result<()> {
+        let ops = self.key("ops")?;
+        let c = self.bets()?;
+        if self.rpc.account(&c.config()).await?.is_some() {
+            println!("bets config already exists: {}", c.config());
+            return Ok(());
+        }
+        let b = &self.cfg.cluster.bets;
+        let args = ConfigArgs {
+            compliance: ops.pubkey(),
+            payout: self.pubkey("payout")?,
+            treasury: self.pubkey("treasury")?,
+            min_buy_in_micro_usd: (b.min_buy_in_usd * 1e6).round() as u64,
+            team_bps: self.cfg.cluster.fees.team_treasury_bps,
+            settle_timeout_secs: i64::from(b.settle_timeout_secs),
+        };
+        let landed = self
+            .sender()?
+            .send(
+                &[c.init_config(&args)],
+                &ops,
+                &[],
+                &[(ops.pubkey(), SOL / 50)],
+            )
+            .await?;
+        println!("bets config {} created in {}", c.config(), landed.signature);
+        Ok(())
+    }
+
+    fn write_config(&self) -> Result<()> {
+        let mut file = self.cfg.cluster.clone();
+        let name = self.cluster.name();
+        file.cluster.name = name;
+        file.cluster.rpc_url = self.rpc_url.clone();
+        file.cluster.ws_url = self
+            .rpc_url
+            .replacen("http", "ws", 1)
+            .replace(":8899", ":8900");
+        file.cluster.paths.data_dir = format!("data/{}", name.data_dir_name());
+        file.token.mint = self.mint()?.to_string();
+        file.wallets.ops_public = self.pubkey("ops")?.to_string();
+        file.wallets.creator_public = self.pubkey("creator")?.to_string();
+        file.wallets.payout_public = self.pubkey("payout")?.to_string();
+        file.wallets.team_treasury_public = self.pubkey("treasury")?.to_string();
+        file.bets.program_id = self.bets_program.to_string();
+        if self.cluster == RehearsalCluster::Localnet {
+            file.oracle.sol_usd_source = jlbrk_core::config::SolUsdSource::Override;
+            if file.oracle.sol_usd_override <= 0.0 {
+                file.oracle.sol_usd_override = 150.0;
+            }
+        }
+        let path = self
+            .root
+            .join(&file.cluster.paths.data_dir)
+            .join("cluster.toml");
+        let body = format!(
+            "# Generated by `jlbrk-ctl rehearsal write-config` for the {name} rehearsal.\n\
+             # Throwaway wallets only. Use with JLBRK_CLUSTER_CONFIG={}.\n\n{}",
+            path.strip_prefix(&self.root).unwrap_or(&path).display(),
+            toml::to_string(&file)?
+        );
+        std::fs::write(&path, body)?;
+        println!("wrote {}", path.display());
+        println!(
+            "keys: JLBRK_OPS_KEYPAIR=tools/rehearsal/keys/ops.json JLBRK_PAYOUT_KEYPAIR=tools/rehearsal/keys/payout.json JLBRK_CREATOR_KEYPAIR=tools/rehearsal/keys/creator.json"
+        );
+        Ok(())
+    }
+
+    async fn status(&self) -> Result<()> {
+        println!("cluster {} (genesis {})", self.cluster.name(), self.genesis);
+        let mut rows = BTreeMap::new();
+        for w in WALLETS {
+            let k = self.pubkey(w)?;
+            rows.insert(w, (k, self.rpc.balance(&k).await?));
+        }
+        for (w, (k, l)) in &rows {
+            println!("  {w:<9} {k}  {:>12.6} SOL", *l as f64 / SOL as f64);
+        }
+        if let Some(m) = &self.state.mint {
+            let bridge = self.bridge().await?;
+            let r: Reserves =
+                serde_json::from_value(bridge.call("pump.price", json!({"mint": m})).await?)?;
+            let sol = self.sol_usd_e8().await?;
+            let p = r.price_usd_e18(sol).unwrap_or(0);
+            let creator = self.pubkey("creator")?;
+            let pending = bridge
+                .call(
+                    "pump.pending_fees",
+                    json!({"mint": m, "creator": creator.to_string()}),
+                )
+                .await?;
+            println!(
+                "coin {m}: {} phase, ${:.10} per token at SOL ${:.2}",
+                r.phase,
+                p as f64 / 1e18,
+                sol as f64 / 1e8
+            );
+            println!(
+                "  escrow per $1 unit: {:?} atomic",
+                jlbrk_fixed::escrow_atomic(1_000_000, r.decimals, p)
+            );
+            println!("  pending creator fees: {pending}");
+        }
+        Ok(())
+    }
+}
+
+pub fn run(
+    root: &Path,
+    cluster: RehearsalCluster,
+    rpc: Option<String>,
+    action: Action,
+) -> Result<std::process::ExitCode> {
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async {
+        let mut kit = Kit::open(root, cluster, rpc).await?;
+        match action {
+            Action::Setup => kit.setup().await?,
+            Action::CreateCoin => kit.create_coin().await?,
+            Action::Buy { trader, sol } => {
+                kit.trade(&trader, Some((sol * SOL as f64) as u64), None)
+                    .await?
+            }
+            Action::Sell { trader, pct } => kit.trade(&trader, None, Some(pct)).await?,
+            Action::Collect => kit.collect().await?,
+            Action::InitBets => kit.init_bets().await?,
+            Action::WriteConfig => kit.write_config()?,
+            Action::Status => kit.status().await?,
+        }
+        Ok(std::process::ExitCode::SUCCESS)
+    })
+}

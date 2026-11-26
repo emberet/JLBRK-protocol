@@ -4,6 +4,7 @@
 
 mod budget;
 mod check;
+mod rehearsal;
 mod verify_log;
 
 use anyhow::Result;
@@ -35,6 +36,16 @@ enum Command {
     Budget {
         #[command(subcommand)]
         action: Option<BudgetCmd>,
+    },
+    /// Devnet/localnet rehearsal kit: throwaway coin, trades, fees, bets config.
+    Rehearsal {
+        #[arg(long, value_enum)]
+        cluster: rehearsal::RehearsalCluster,
+        /// RPC URL (default: 127.0.0.1:8899 for localnet, the configured RPC for devnet).
+        #[arg(long)]
+        rpc: Option<String>,
+        #[command(subcommand)]
+        action: rehearsal::Action,
     },
     /// Re-verify hash chains, the key commitment, leak detection and outcomes.
     VerifyLog {
@@ -77,6 +88,11 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::Check { offline } => check::run(&root, offline),
+        Command::Rehearsal {
+            cluster,
+            rpc,
+            action,
+        } => rehearsal::run(&root, cluster, rpc, action),
         Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
         Command::Budget { action } => budget::run(
             &root,

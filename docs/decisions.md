@@ -119,3 +119,40 @@ early leak.
 
 Not adopted: matching a key split across several Defender messages. That would
 change the win condition, and Ember approved keeping spec §6.2's per-message rule.
+
+## Phase 5 build notes (2026-11-26)
+
+- **Signing lives in Rust (`crates/jlbrk-chain`), not in the Node bridge.**
+  `packages/chain-bridge` builds unsigned pump.fun instructions and reads
+  pump.fun state; it never sees a key. Before anything is signed, every
+  instruction that names one of our keys as a signer must be allowed for that
+  key's role (`guard.rs`: program, Anchor instruction and SOL-destination
+  allowlists), and a simulation must show each key losing no more than that
+  operation's cap. Ops cannot be made to `buy` on pump.fun; the payout wallet
+  signs only `settle_bet` and dust to the treasury; the creator signs only SOL
+  transfers to the treasury and the payout wallet. Rehearsal keys are refused on
+  mainnet. This replaces the plan's "signing in the TypeScript bridge".
+- **pump.fun fee collection needs no creator signature.** `collect_creator_fee`
+  (curve) and `collect_coin_creator_fee` (PumpSwap) take no signer, and the
+  sweeps take only a payer (ops). The creator key signs only the fee split.
+- **Bridge protocol.** JSON lines over the child's stdin/stdout; the bridge
+  checks the RPC's genesis hash at boot and exits if it is the wrong cluster.
+  Library output is routed to stderr so stdout carries the protocol only.
+- **Localnet rehearsal.** The devnet RPC faucet is closed (it answers 410 and
+  points to faucet.solana.com, which needs a GitHub sign-in), so the kit also
+  runs on a local validator that clones the pump.fun programs and accounts from
+  devnet read-only (`tools/rehearsal/localnet.sh`, `clones.txt`). On localnet
+  the cloned Pyth account is a frozen snapshot, so SOL/USD comes from the pinned
+  override; devnet and mainnet read the live Pyth account.
+- **Generated cluster files.** `jlbrk-ctl rehearsal write-config` writes
+  `data/<cluster>/cluster.toml` with the throwaway wallets, mint and program
+  ID; `JLBRK_CLUSTER_CONFIG` selects it. The committed `config/cluster.toml`
+  never holds rehearsal keys. `SOLANA_RPC_URL` overrides the RPC (spec §9.1).
+- **Devnet pump.fun parameters differ from mainnet.** Devnet's `Global` has
+  much smaller virtual reserves, so prices move far more per trade. The math is
+  the same; rehearsal numbers are not representative of mainnet prices.
+- **npm audit.** The pump SDKs pull `@coral-xyz/anchor` 0.31 and spl-token,
+  which bring advisories in `toml`, `stream-json`, `bigint-buffer` and `uuid`.
+  `bn.js` is overridden to the fixed 5.2.5. The rest sit in code paths the
+  bridge never calls (Anchor workspace TOML parsing, streaming JSON) or parse
+  only data from our own RPC. Installs use `--ignore-scripts`.
