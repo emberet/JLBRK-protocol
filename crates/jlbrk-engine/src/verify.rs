@@ -61,6 +61,7 @@ pub fn verify_epoch(
         &[Stream::Match, Stream::Ops]
     };
     let mut match_events = Vec::new();
+    let mut aborted = false;
     for &stream in streams {
         let events = store.events(epoch_id, stream)?;
         let result = verify_chain(&events);
@@ -71,6 +72,9 @@ pub fn verify_epoch(
             ok: result.is_ok(),
             error: result.err().map(|e| e.to_string()),
         });
+        if stream == Stream::Ops {
+            aborted = events.iter().any(|e| e.event_type == "EpochAborted");
+        }
         if stream == Stream::Match {
             match_events = events;
         }
@@ -106,6 +110,8 @@ pub fn verify_epoch(
                 None
             }
         },
+        // An epoch aborted mid-match never reveals its key (and pays nothing).
+        (Some(_), None) if aborted => None,
         (Some(_), None) => {
             report.problems.push("the key was never revealed".into());
             None
@@ -189,6 +195,14 @@ pub fn verify_epoch(
                 report
                     .problems
                     .push("ScoresComputed winner does not follow from LiveEnded".into());
+            }
+        }
+        None if aborted => {
+            report.outcome = Some("aborted".into());
+            if scored.is_some() {
+                report
+                    .problems
+                    .push("an aborted epoch has ScoresComputed".into());
             }
         }
         None => report.problems.push("match stream has no LiveEnded".into()),

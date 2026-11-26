@@ -912,9 +912,12 @@ impl Market for ChainMarket {
             twap_start: start,
             twap_end: end,
             twap_samples_hash: ledger::hex32(&twap.samples_hash).ok_or("samples hash")?,
-            // Slots are about 400 ms; allow a quarter more so the on-chain gate
-            // never closes before the engine does.
-            betting_slots: (betting_ms / 400 * 5 / 4).clamp(1, 600),
+            // A backstop only: close_betting, confirmed before the live phase,
+            // is the real cutoff. Opening can take many seconds on a busy RPC,
+            // and the slot window starts when open_epoch executes, so allow the
+            // engine's window plus 90 s (slots are about 400 ms), capped by the
+            // program at 600 slots.
+            betting_slots: ((betting_ms + 90_000) / 400).clamp(1, 600),
             live_end_at: live_end_unix,
         };
         let sig = self

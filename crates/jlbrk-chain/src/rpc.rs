@@ -89,7 +89,25 @@ impl Rpc {
         }
     }
 
+    /// One JSON-RPC call, retried with backoff when the endpoint rate-limits
+    /// (public devnet does) or the connection drops. `sendTransaction` is safe
+    /// to retry: a duplicate is refused by signature.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let mut wait = Duration::from_millis(500);
+        for attempt in 0..6 {
+            match self.call_once(method, params.clone()).await {
+                Err(e) if attempt < 5 && is_retryable(&e) => {
+                    tracing::debug!(method, "rpc retry after {e}");
+                    tokio::time::sleep(wait).await;
+                    wait *= 2;
+                }
+                r => return r,
+            }
+        }
+        unreachable!("the loop returns on its last attempt")
+    }
+
+    async fn call_once(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let resp = self
             .http
@@ -99,6 +117,9 @@ impl Rpc {
             .await
             .map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
         let status = resp.status();
+        if status.as_u16() == 429 || status.is_server_error() {
+            return Err(RpcError::Transport(format!("http {status}")));
+        }
         let v: Value = resp
             .json()
             .await
@@ -372,6 +393,16 @@ pub fn token_amount(data: &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(data.get(64..72)?.try_into().ok()?))
 }
 
+fn is_retryable(e: &RpcError) -> bool {
+    match e {
+        RpcError::Transport(_) => true,
+        RpcError::Server { code, message, .. } => {
+            *code == 429 || *code == -32429 || message.contains("rate limit")
+        }
+        RpcError::Decode(_) => false,
+    }
+}
+
 fn str_of(v: Value) -> Result<String, RpcError> {
     v.as_str()
         .map(String::from)
@@ -407,6 +438,22 @@ fn decode_account(v: &Value) -> Result<Option<AccountData>, RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_limits_and_dropped_connections_are_retried_but_errors_are_not() {
+        assert!(is_retryable(&RpcError::Transport("http 429".into())));
+        assert!(is_retryable(&RpcError::Server {
+            code: 429,
+            message: String::new(),
+            data: None
+        }));
+        assert!(!is_retryable(&RpcError::Server {
+            code: -32002,
+            message: "simulation failed".into(),
+            data: None
+        }));
+        assert!(!is_retryable(&RpcError::Decode("x".into())));
+    }
 
     #[test]
     fn debug_hides_the_url_path_and_query() {

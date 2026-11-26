@@ -138,7 +138,9 @@ impl Sender {
                     });
                 }
             }
-            let expired = self.rpc.block_height().await? > p.last_valid_block_height;
+            // Check expiry every few polls: public RPCs rate-limit hard.
+            let expired =
+                resend % 4 == 3 && self.rpc.block_height().await? > p.last_valid_block_height;
             if expired {
                 // It may have landed in the final valid block and still be
                 // confirming; only a signature the cluster has never seen is
@@ -151,7 +153,7 @@ impl Sender {
                     return Err(TxError::Expired(p.signature));
                 }
             }
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            tokio::time::sleep(Duration::from_millis(700)).await;
             resend += 1;
             if !expired && resend.is_multiple_of(5) {
                 let _ = self.rpc.send(&p.wire).await;

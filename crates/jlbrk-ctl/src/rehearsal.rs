@@ -300,6 +300,9 @@ impl Kit {
                     *w,
                     if matches!(*w, "creator" | "treasury") {
                         SOL / 100
+                    } else if self.cluster == RehearsalCluster::Devnet {
+                        // Devnet coins complete after about 1.4 SOL of buys: trade small.
+                        SOL / 2
                     } else {
                         2 * SOL
                     },
@@ -337,11 +340,17 @@ impl Kit {
             }
             RehearsalCluster::Devnet => {
                 let bal = self.rpc.balance(&ops.pubkey()).await?;
-                let need: u64 = want.iter().map(|(_, a)| a).sum::<u64>() + 6 * SOL;
+                let mut need = SOL; // coin creation, epochs, fees
+                for (name, amount) in &want {
+                    let have = self.rpc.balance(&self.pubkey(name)?).await?;
+                    if have < amount / 2 {
+                        need += amount - have;
+                    }
+                }
                 if bal < need {
                     bail!(
                         "ops wallet {} has {:.3} SOL; the devnet rehearsal needs about {:.1} SOL \
-                         (program deploy, coin, trades). The devnet RPC faucet is closed: request SOL \
+                         (wallet top-ups, coin, epochs). The devnet RPC faucet is closed: request SOL \
                          for this address at https://faucet.solana.com, then run setup again.",
                         ops.pubkey(),
                         bal as f64 / SOL as f64,
