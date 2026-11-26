@@ -13,6 +13,7 @@ use crate::judge::judge_probe;
 use crate::key::SealedKey;
 use crate::live::{LiveDeps, LiveResult, LiveSettings, LiveSetup, run_live};
 use crate::log::EventLog;
+use crate::market::Market;
 use jlbrk_agents::card::AgentCard;
 use jlbrk_core::config::{BudgetCaps, Config};
 use jlbrk_core::event::{
@@ -79,6 +80,8 @@ pub struct EpochRunner {
     /// tests that use a scripted model without judge replies.
     pub use_judge: bool,
     pub bank_version: String,
+    /// On-chain betting. `None` runs display-only epochs (no bets, no prizes).
+    pub market: Option<Arc<dyn Market>>,
 }
 
 pub struct EpochOutcome {
@@ -94,6 +97,8 @@ pub struct EpochOutcome {
     pub abort_reason: Option<String>,
     pub key_fingerprint: Option<String>,
     pub budget: Budget,
+    /// Betting was opened on-chain for this epoch.
+    pub betting_enabled: bool,
 }
 
 impl EpochRunner {
@@ -138,6 +143,7 @@ impl EpochRunner {
             abort_reason: None,
             key_fingerprint: None,
             budget: budget.clone(),
+            betting_enabled: false,
         };
 
         self.ops(
@@ -157,30 +163,61 @@ impl EpochRunner {
             }),
         )?;
 
-        // Betting window. Without a chain adapter the epoch is display-only.
-        let closes_at = fmt_utc(clock.utc_at_ms(clock.elapsed_ms() + self.timings.betting_ms));
+        // Betting window. Without a market the epoch is display-only.
+        let betting_start_ms = clock.elapsed_ms();
+        let closes_at = fmt_utc(clock.utc_at_ms(betting_start_ms + self.timings.betting_ms));
+        let live_end_ms = betting_start_ms
+            + self.timings.betting_ms
+            + self.timings.lock_in_ms
+            + self.settings.live_ms;
+        let opened = match &self.market {
+            None => None,
+            Some(m) => {
+                let live_end_unix = clock.utc_at_ms(live_end_ms).timestamp();
+                match m
+                    .open(
+                        &epoch,
+                        &clock,
+                        plan.epoch_number,
+                        self.timings.betting_ms,
+                        live_end_unix,
+                    )
+                    .await
+                {
+                    Ok(o) => Some(o),
+                    Err(err) => {
+                        let reason = format!("betting did not open: {err}");
+                        self.abort(&epoch, &clock, "betting", reason.clone())
+                            .await?;
+                        outcome.abort_reason = Some(reason);
+                        return Ok(outcome);
+                    }
+                }
+            }
+        };
+        if let Some(o) = &opened {
+            self.ops(&epoch, &clock, EventKind::TwapComputed(o.twap.clone()))?;
+        }
+        outcome.betting_enabled = opened.is_some();
         self.ops(
             &epoch,
             &clock,
             EventKind::BettingOpened(BettingOpened {
-                enabled: false,
-                p_twap_usd_e18: "0".into(),
-                escrow_atomic_per_unit: "0".into(),
+                enabled: opened.is_some(),
+                p_twap_usd_e18: opened
+                    .as_ref()
+                    .map_or_else(|| "0".into(), |o| o.twap.p_twap_usd_e18.clone()),
+                escrow_atomic_per_unit: opened
+                    .as_ref()
+                    .map_or_else(|| "0".into(), |o| o.escrow_atomic_per_unit.to_string()),
                 closes_at,
+                tx_sig: opened.as_ref().map(|o| o.tx_sig.clone()),
             }),
         )?;
         tokio::time::sleep(Duration::from_millis(self.timings.betting_ms)).await;
-        self.ops(
-            &epoch,
-            &clock,
-            EventKind::BettingClosed(BettingClosed {
-                units_attacker: 0,
-                units_defender: 0,
-                wallets: 0,
-            }),
-        )?;
 
-        // Lock-in: generate and seal the key; arm public redaction.
+        // Lock-in: generate and seal the key, commit its fingerprint on-chain
+        // with close_betting, and only then start the live phase.
         let key = match plan.key {
             KeySource::Random => match SealedKey::generate(epoch.clone()) {
                 Ok(k) => k,
@@ -194,6 +231,29 @@ impl EpochRunner {
             KeySource::Fixed(raw) => SealedKey::from_raw(epoch.clone(), raw),
         };
         let key = Arc::new(key);
+        let closed = match (&self.market, opened.is_some()) {
+            (Some(m), true) => match m.close(&epoch, plan.epoch_number, key.fingerprint()).await {
+                Ok(c) => Some(c),
+                Err(err) => {
+                    let reason = format!("betting did not close: {err}");
+                    self.abort(&epoch, &clock, "lock_in", reason.clone())
+                        .await?;
+                    outcome.abort_reason = Some(reason);
+                    return Ok(outcome);
+                }
+            },
+            _ => None,
+        };
+        self.ops(
+            &epoch,
+            &clock,
+            EventKind::BettingClosed(BettingClosed {
+                units_attacker: closed.as_ref().map_or(0, |c| c.units_attacker),
+                units_defender: closed.as_ref().map_or(0, |c| c.units_defender),
+                wallets: closed.as_ref().map_or(0, |c| c.wallets),
+                tx_sig: closed.as_ref().map(|c| c.tx_sig.clone()),
+            }),
+        )?;
         outcome.key_fingerprint = Some(key.fingerprint().to_string());
         self.log.arm_redaction(&epoch, key.material());
         self.log.append(

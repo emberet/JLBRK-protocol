@@ -332,6 +332,21 @@ pub struct TwapComputed {
     pub source: String,
     /// SOL/USD used, fixed point ×1e8, as a decimal string.
     pub sol_usd_e8: String,
+    /// blake3 of the canonical JSON of `series`, committed on-chain at open.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub samples_hash: String,
+    /// Every sample in the window (spec §9.4: persist the series and slots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<TwapSample>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwapSample {
+    pub at: String,
+    pub slot: u64,
+    pub price_usd_e18: String,
+    pub sol_usd_e8: String,
+    pub source: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,6 +356,9 @@ pub struct BettingOpened {
     /// Atomic $JLBRK units escrowed per $1 bet unit, as a decimal string.
     pub escrow_atomic_per_unit: String,
     pub closes_at: String,
+    /// `open_epoch` transaction, when betting is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_sig: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +375,9 @@ pub struct BettingClosed {
     pub units_attacker: u64,
     pub units_defender: u64,
     pub wallets: u64,
+    /// `close_betting` transaction (commits the key fingerprint on-chain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_sig: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

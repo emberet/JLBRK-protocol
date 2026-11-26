@@ -72,6 +72,10 @@ pub trait AfterEpoch: Send + Sync {
     }
     /// Refund an aborted epoch's escrow.
     async fn refund(&self, _epoch: &EpochId) {}
+    /// Finish settling a decided epoch after a restart (its report is stored).
+    async fn resume(&self, _epoch: &EpochId, _report: &Report) -> Option<Settlement> {
+        None
+    }
     /// Evolve the lineup for the next epoch.
     async fn evolve(&self, _outcome: &EpochOutcome, _report: &Report, lineup: Lineup) -> Lineup {
         lineup
@@ -342,11 +346,15 @@ impl Arena {
     pub async fn recover(&self) -> Result<u32, EngineError> {
         let rows = self.log.with_store(|s| s.epochs(1_000))?;
         let mut n = 0;
-        for row in rows
-            .into_iter()
-            .filter(|r| !matches!(r.phase.as_str(), "closed" | "aborted"))
-        {
+        for row in rows.into_iter().filter(|r| r.phase != "aborted") {
             let epoch = EpochId(row.epoch_id.clone());
+            if row.phase == "closed" {
+                // Closed, but its settlement may have stopped part-way.
+                if self.resume_settlement(&epoch).await? {
+                    n += 1;
+                }
+                continue;
+            }
             let m = self.log.events(&epoch, Stream::Match)?;
             let ended = m.iter().any(|e| e.event_type == "LiveEnded");
             let clock = EpochClock::start_now();
@@ -363,6 +371,8 @@ impl Arena {
                 self.after.refund(&epoch).await;
                 self.row(&epoch, row.epoch_number, "aborted", None, true);
             } else {
+                // Decided before the crash: the winner stands; finish settlement.
+                self.resume_settlement(&epoch).await?;
                 self.row(
                     &epoch,
                     row.epoch_number,
@@ -378,6 +388,38 @@ impl Arena {
             n += 1;
         }
         Ok(n)
+    }
+
+    /// Finish a stored report's settlement if it is missing or pending.
+    /// Returns whether anything was resumed.
+    async fn resume_settlement(&self, epoch: &EpochId) -> Result<bool, EngineError> {
+        let stored = self.log.with_store(|s| s.report(&epoch.0))?;
+        let Some(report) = stored.and_then(|j| serde_json::from_str::<Report>(&j).ok()) else {
+            return Ok(false);
+        };
+        let unsettled = report
+            .settlement
+            .as_ref()
+            .is_none_or(|s| s.escrow_status == "pending");
+        if !unsettled {
+            return Ok(false);
+        }
+        let Some(settlement) = self.after.resume(epoch, &report).await else {
+            return Ok(false);
+        };
+        tracing::info!(epoch = %epoch, status = %settlement.escrow_status, "settlement resumed");
+        let report = report.with_settlement(settlement);
+        let json =
+            serde_json::to_string(&report).map_err(|e| EngineError::Internal(e.to_string()))?;
+        self.log.with_store(|s| {
+            s.put_report(
+                &epoch.0,
+                &report.report_id,
+                &report.integrity.report_hash,
+                &json,
+            )
+        })?;
+        Ok(true)
     }
 
     /// Run epochs until `shutdown` fires (or `max_epochs` complete).

@@ -56,6 +56,11 @@ struct Args {
     /// Serve only; do not run epochs.
     #[arg(long)]
     no_arena: bool,
+    /// Bet on-chain: open, close, burn, split and pay through jlbrk-bets and
+    /// pump.fun. Needs JLBRK_OPS_KEYPAIR, JLBRK_PAYOUT_KEYPAIR and
+    /// JLBRK_CREATOR_KEYPAIR. On mainnet-beta it also needs --launch.
+    #[arg(long)]
+    chain: bool,
 }
 
 fn fast_timings(cfg: &mut Config) {
@@ -136,14 +141,60 @@ async fn main() -> Result<()> {
         timings: EpochTimings::from_config(&cfg),
         use_judge: true,
         bank_version: bank.bank_version.clone(),
+        market: None,
     };
     let deps = runner.deps.clone();
+    let mut runner = runner;
+    let market = if args.chain {
+        if cfg.cluster_name().is_mainnet() && !args.launch {
+            bail!("--chain on mainnet-beta needs --launch (Ember's go-live flag)");
+        }
+        if !cfg.arena.betting.enabled {
+            bail!("--chain needs [betting] enabled = true in config/arena.toml");
+        }
+        let key = |var: &str,
+                   role: jlbrk_chain::keys::Role|
+         -> anyhow::Result<jlbrk_chain::keys::RoleKey> {
+            let path = std::env::var(var).with_context(|| format!("{var} is not set"))?;
+            let path = if std::path::Path::new(&path).is_absolute() {
+                path.into()
+            } else {
+                root.join(path)
+            };
+            Ok(jlbrk_chain::keys::RoleKey::load(role, &path)?)
+        };
+        let keys = jlbrk_payout::ChainKeys {
+            ops: key("JLBRK_OPS_KEYPAIR", jlbrk_chain::keys::Role::Ops)?,
+            creator: key("JLBRK_CREATOR_KEYPAIR", jlbrk_chain::keys::Role::Creator)?,
+            payout: key("JLBRK_PAYOUT_KEYPAIR", jlbrk_chain::keys::Role::Payout)?,
+        };
+        let m = jlbrk_payout::ChainMarket::connect(cfg.clone(), log.clone(), keys).await?;
+        let (sampler, source) = (m.sampler.clone(), m.price_source());
+        let interval = cfg.cluster.oracle.twap_interval_secs;
+        tokio::spawn(async move {
+            sampler
+                .run(source.as_ref(), interval, CancellationToken::new())
+                .await
+        });
+        tracing::info!("on-chain betting enabled ({})", cfg.cluster_name());
+        runner.market = Some(m.clone() as Arc<dyn jlbrk_engine::market::Market>);
+        Some(m)
+    } else {
+        None
+    };
     let mut arena = Arena::new(cfg.clone(), log.clone(), runner, bank);
-    arena.after = Box::new(jlbrk_engine::evolve::Evolver {
+    let evolver = jlbrk_engine::evolve::Evolver {
         cfg: cfg.clone(),
         log: log.clone(),
         deps,
-    });
+    };
+    arena.after = match &market {
+        Some(m) => Box::new(jlbrk_payout::Settled {
+            market: m.clone(),
+            inner: evolver,
+        }),
+        None => Box::new(evolver),
+    };
     if let Some(lineup) = jlbrk_engine::evolve::Evolver::restore(&log) {
         tracing::info!(
             "continuing lineage: attacker {} v{}, defender {} v{}",
@@ -169,6 +220,7 @@ async fn main() -> Result<()> {
                 a2.session_cap().as_usd_f64(),
             )
         }),
+        market: market.clone(),
     };
     spawn_live_cache(&state);
 

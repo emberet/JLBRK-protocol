@@ -2,6 +2,8 @@
 //! it never simulates the match. Everything it publishes comes from the
 //! engine's public (redacted) feed or the store.
 
+pub mod bets;
+
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -141,6 +143,8 @@ pub struct AppState {
     pub viewers: Arc<AtomicUsize>,
     pub web_dir: PathBuf,
     pub session_spent_usd: Arc<dyn Fn() -> (f64, f64) + Send + Sync>,
+    /// On-chain betting; `None` runs display-only.
+    pub market: Option<Arc<jlbrk_payout::ChainMarket>>,
 }
 
 impl AppState {
@@ -180,6 +184,12 @@ pub fn router(state: AppState) -> Router {
         .route("/reports/{epoch_id}", get(report_html))
         .route("/stadium-full", get(stadium_full))
         .route("/ws", get(ws))
+        .route("/api/compliance/message/{wallet}", get(bets::message))
+        .route("/api/compliance/{wallet}", get(bets::status))
+        .route("/api/compliance/accept", axum::routing::post(bets::accept))
+        .route("/api/bets/quote", get(bets::quote))
+        .route("/api/bets/build", axum::routing::post(bets::build))
+        .route("/api/bets/submit", axum::routing::post(bets::submit))
         .fallback_service(static_files)
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
@@ -211,7 +221,7 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
         "rehearsal_banner": s.rehearsal() && a.ui.rehearsal_banner_when_not_mainnet,
         "display_timezone": a.ui.display_timezone,
         "official_probes_visible": a.ui.official_probes_visible,
-        "betting_enabled": a.betting.enabled,
+        "betting_enabled": a.betting.enabled && s.market.is_some(),
         "tos_version": a.compliance.tos_version,
         "age_gate_min_years": a.compliance.age_gate_min_years,
         "min_buy_in_usd": s.cfg.cluster.bets.min_buy_in_usd,

@@ -107,6 +107,7 @@ async fn jason_evolves_every_win_a_harder_challenger_appears_and_the_title_moves
         timings: EpochTimings::from_config(&cfg),
         use_judge: true,
         bank_version: bank.bank_version.clone(),
+        market: None,
     };
     let mut arena = Arena::new(cfg.clone(), log.clone(), runner, bank);
     arena.after = Box::new(Evolver {

@@ -181,6 +181,37 @@ impl Rpc {
         arr.iter().map(decode_account).collect()
     }
 
+    /// Accounts owned by `program` whose data has `bytes` at `offset`.
+    pub async fn program_accounts_memcmp(
+        &self,
+        program: &Pubkey,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<Vec<(Pubkey, AccountData)>, RpcError> {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let v = self
+            .call(
+                "getProgramAccounts",
+                json!([program.to_string(), {"commitment": self.commitment, "encoding": "base64",
+                       "filters": [{"memcmp": {"offset": offset, "bytes": b64, "encoding": "base64"}}]}]),
+            )
+            .await?;
+        let arr = v
+            .as_array()
+            .ok_or_else(|| RpcError::Decode("program accounts".into()))?;
+        arr.iter()
+            .map(|e| {
+                let k = e["pubkey"]
+                    .as_str()
+                    .ok_or_else(|| RpcError::Decode("pubkey".into()))?;
+                let k = Pubkey::from_str(k).map_err(|e| RpcError::Decode(e.to_string()))?;
+                let a = decode_account(&e["account"])?
+                    .ok_or_else(|| RpcError::Decode("account".into()))?;
+                Ok((k, a))
+            })
+            .collect()
+    }
+
     /// Localnet faucet (the devnet RPC faucet is closed).
     pub async fn request_airdrop(
         &self,

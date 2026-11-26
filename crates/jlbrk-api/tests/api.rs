@@ -54,6 +54,7 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
         timings: EpochTimings::from_config(&cfg),
         use_judge: true,
         bank_version: bank.bank_version.clone(),
+        market: None,
     };
     let arena = Arc::new(Arena::new(cfg.clone(), log.clone(), runner, bank));
     let a2 = arena.clone();
@@ -69,6 +70,7 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
                 a2.session_cap().as_usd_f64(),
             )
         }),
+        market: None,
     };
     spawn_live_cache(&state);
     let app = router(state.clone());

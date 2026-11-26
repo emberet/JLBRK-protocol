@@ -147,7 +147,18 @@ export class Pump {
     }
     const poolKey = canonicalPumpPoolPda(mint);
     const poolInfo = await this.conn.getAccountInfo(poolKey);
-    if (!poolInfo) throw new BadRequest("curve is complete but the PumpSwap pool does not exist yet");
+    if (!poolInfo) {
+      // Complete but not migrated yet (minutes at most on mainnet): the final
+      // curve reserves are the last traded price.
+      return {
+        phase: "curve_complete",
+        source: `pump_curve_final:${curveKey.toBase58()}`,
+        quote_reserve: curve.virtualQuoteReserves.toString(),
+        base_reserve: curve.virtualTokenReserves.toString(),
+        decimals,
+        slot: context.slot,
+      };
+    }
     const pool = PUMP_AMM_SDK.decodePool(poolInfo);
     const res = await this.conn.getMultipleParsedAccounts([pool.poolBaseTokenAccount, pool.poolQuoteTokenAccount]);
     const bal = (i: number): bigint => {
@@ -207,6 +218,17 @@ export class Pump {
       creator: curve.creator.toBase58(),
       complete: curve.complete,
     };
+  }
+
+  /** Every fee recipient the pump.fun Global lists (a local validator funds them). */
+  async feeRecipients() {
+    const g = await this.online.fetchGlobal();
+    const out = new Set<string>();
+    for (const [k, v] of Object.entries(g)) {
+      if (!/recipient/i.test(k)) continue;
+      for (const x of [v].flat()) if (x instanceof PublicKey && !x.equals(PublicKey.default)) out.add(x.toBase58());
+    }
+    return { recipients: [...out] };
   }
 
   /** Creator fees waiting for `creator`: the vaults plus un-swept buckets on the coin. */

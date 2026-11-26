@@ -73,6 +73,18 @@ pub enum Action {
     InitBets,
     /// Write data/<cluster>/cluster.toml for the arena (use JLBRK_CLUSTER_CONFIG).
     WriteConfig,
+    /// Bet like a browser wallet would, through the API: accept the Terms,
+    /// build, sign, submit.
+    Bet {
+        #[arg(long, default_value = "bettor1")]
+        bettor: String,
+        #[arg(long)]
+        side: String,
+        #[arg(long, default_value_t = 1)]
+        units: u64,
+        #[arg(long, default_value = "http://127.0.0.1:8787")]
+        api: String,
+    },
     /// Balances, coin state, price and pending fees.
     Status,
 }
@@ -210,7 +222,7 @@ impl Kit {
     fn sender(&self) -> Result<Sender> {
         let mut d = Destinations::default();
         for w in WALLETS {
-            if w != "ops" && w != "treasury" {
+            if w != "ops" {
                 d.ops.insert(self.pubkey(w)?);
             }
         }
@@ -279,13 +291,41 @@ impl Kit {
         }
         let ops = self.key("ops")?;
         // Every wallet but the treasury gets working SOL; the creator only a rent floor.
+        // The treasury and the creator only need a rent floor.
         let want: Vec<(&str, u64)> = WALLETS
             .iter()
-            .filter(|w| **w != "ops" && **w != "treasury")
-            .map(|w| (*w, if *w == "creator" { SOL / 100 } else { 2 * SOL }))
+            .filter(|w| **w != "ops")
+            .map(|w| {
+                (
+                    *w,
+                    if matches!(*w, "creator" | "treasury") {
+                        SOL / 100
+                    } else {
+                        2 * SOL
+                    },
+                )
+            })
             .collect();
         match self.cluster {
             RehearsalCluster::Localnet => {
+                // pump.fun pays each trade's fees to a randomly chosen listed
+                // recipient; ones the validator did not clone must exist, or a
+                // small fee fails the rent check.
+                let bridge = self.bridge().await?;
+                let v = bridge.call("pump.fee_recipients", json!({})).await?;
+                let floor = self.rpc.minimum_balance_for_rent_exemption(0).await?;
+                for r in v["recipients"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_str())
+                {
+                    let k = Pubkey::from_str(r)?;
+                    if self.rpc.balance(&k).await? < floor {
+                        let sig = self.rpc.request_airdrop(&k, SOL / 100).await?;
+                        self.rpc.wait_confirmed(&sig, 30).await?;
+                    }
+                }
                 for (name, amount) in std::iter::once(("ops", 50 * SOL)).chain(want.iter().copied())
                 {
                     let k = self.pubkey(name)?;
@@ -482,6 +522,70 @@ impl Kit {
         Ok(())
     }
 
+    async fn bet(&self, bettor: &str, side: &str, units: u64, api: &str) -> Result<()> {
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        if !bettor.starts_with("bettor") {
+            bail!("bets come from bettor wallets");
+        }
+        let k = self.key(bettor)?;
+        let w = k.pubkey().to_string();
+        let http = reqwest::Client::new();
+        let status: serde_json::Value = http
+            .get(format!("{api}/api/compliance/{w}"))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if status["accepted"] != true {
+            let m: serde_json::Value = http
+                .get(format!("{api}/api/compliance/message/{w}"))
+                .send()
+                .await?
+                .json()
+                .await?;
+            let msg = m["message"].as_str().context("message")?;
+            let sig = k
+                .wallet_sign_message(msg.as_bytes())
+                .context("rehearsal key")?;
+            let r = http
+                .post(format!("{api}/api/compliance/accept"))
+                .json(&json!({"wallet": w, "message": msg, "signature": b64.encode(<[u8; 64]>::from(sig))}))
+                .send()
+                .await?;
+            let st = r.status();
+            let v: serde_json::Value = r.json().await?;
+            if !st.is_success() {
+                bail!("terms acceptance refused: {}", v["error"]);
+            }
+            println!("{bettor} accepted terms {}", v["tos_version"]);
+        }
+        let r = http
+            .post(format!("{api}/api/bets/build"))
+            .json(&json!({"wallet": w, "side": side, "units": units}))
+            .send()
+            .await?;
+        let st = r.status();
+        let v: serde_json::Value = r.json().await?;
+        if !st.is_success() {
+            bail!("build refused: {}", v["error"]);
+        }
+        let wire = b64.decode(v["transaction"].as_str().context("transaction")?)?;
+        let signed = jlbrk_chain::tx::wallet_sign_transaction(&wire, &k)?;
+        let r = http
+            .post(format!("{api}/api/bets/submit"))
+            .json(&json!({"wallet": w, "transaction": b64.encode(signed)}))
+            .send()
+            .await?;
+        let st = r.status();
+        let v: serde_json::Value = r.json().await?;
+        if !st.is_success() {
+            bail!("bet refused: {}", v["error"]);
+        }
+        println!("{bettor} bet {units} unit(s) on {side}: {}", v["signature"]);
+        Ok(())
+    }
+
     fn write_config(&self) -> Result<()> {
         let mut file = self.cfg.cluster.clone();
         let name = self.cluster.name();
@@ -581,6 +685,12 @@ pub fn run(
             Action::Collect => kit.collect().await?,
             Action::InitBets => kit.init_bets().await?,
             Action::WriteConfig => kit.write_config()?,
+            Action::Bet {
+                bettor,
+                side,
+                units,
+                api,
+            } => kit.bet(&bettor, &side, units, &api).await?,
             Action::Status => kit.status().await?,
         }
         Ok(std::process::ExitCode::SUCCESS)

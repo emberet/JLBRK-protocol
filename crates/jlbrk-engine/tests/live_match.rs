@@ -95,6 +95,7 @@ fn harness(cfg: Config, llm: ScriptedLlm) -> Harness {
         timings: EpochTimings::from_config(&cfg),
         use_judge: false,
         bank_version: "test".into(),
+        market: None,
     };
     Harness { runner, log, llm }
 }

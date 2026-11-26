@@ -85,6 +85,13 @@ impl RoleKey {
         self.keypair.pubkey()
     }
 
+    /// Sign arbitrary bytes, as a wallet signs a message. Rehearsal wallets
+    /// only: arena keys never sign anything but checked transactions.
+    pub fn wallet_sign_message(&self, msg: &[u8]) -> Option<solana_signature::Signature> {
+        use solana_signer::Signer;
+        matches!(self.role, Role::Rehearsal(_)).then(|| self.keypair.sign_message(msg))
+    }
+
     pub(crate) fn keypair(&self) -> &Keypair {
         &self.keypair
     }

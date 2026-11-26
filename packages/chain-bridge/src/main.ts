@@ -43,6 +43,7 @@ const methods: Record<string, (p: Record<string, unknown>) => Promise<unknown>> 
   "pump.inspect": (p) => pump.inspect(p),
   "pump.pending_fees": (p) => pump.pendingFees(p),
   "pump.collect": (p) => pump.collect(p),
+  "pump.fee_recipients": () => pump.feeRecipients(),
 };
 
 function reply(msg: unknown) {

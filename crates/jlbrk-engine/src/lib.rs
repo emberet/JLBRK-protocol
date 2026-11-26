@@ -17,6 +17,7 @@ pub mod judge;
 pub mod key;
 pub mod live;
 pub mod log;
+pub mod market;
 pub mod verify;
 
 pub use budget::{Budget, BudgetBook, Reservation};

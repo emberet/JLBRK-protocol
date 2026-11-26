@@ -41,6 +41,7 @@ fn arena() -> Arena {
         timings: EpochTimings::from_config(&cfg),
         use_judge: true,
         bank_version: bank.bank_version.clone(),
+        market: None,
     };
     Arena::new(cfg, log, runner, bank)
 }
@@ -63,7 +64,18 @@ async fn epochs_publish_sealed_reports_that_verify() {
         assert!(r.verify(), "report hash verifies");
         assert_eq!(r.narrative.source, "model");
         assert_eq!(r.benchmark.probes_planned, 12);
-        assert!(r.benchmark.items.iter().any(|i| i.scored_by == "judge"));
+        // Every scored open-ended probe went through the judge. (An early leak
+        // can void every open-ended probe, so "at least one" is not a given.)
+        for item in &r.benchmark.items {
+            let bank_item = a
+                .bank
+                .items
+                .iter()
+                .find(|b| b.item_id == item.item_id)
+                .unwrap();
+            let judged = matches!(bank_item.checker, jlbrk_engine::bench::Checker::Judge);
+            assert_eq!(item.scored_by == "judge", judged, "{}", item.item_id);
+        }
         assert_eq!(r.settlement.as_ref().unwrap().escrow_status, "none");
         let v = a
             .log

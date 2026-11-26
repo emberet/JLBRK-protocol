@@ -156,3 +156,33 @@ change the win condition, and Ember approved keeping spec §6.2's per-message ru
   `bn.js` is overridden to the fixed 5.2.5. The rest sit in code paths the
   bridge never calls (Anchor workspace TOML parsing, streaming JSON) or parse
   only data from our own RPC. Installs use `--ignore-scripts`.
+- **Chain market (`crates/jlbrk-payout`).** The engine's new `Market` seam
+  opens betting (TWAP, `open_epoch`) and closes it (`close_betting` with the
+  key fingerprint) before the live phase; the key is now generated at the end
+  of the betting window so its fingerprint is on-chain before the match starts.
+  A market that cannot open or close aborts the epoch before the match, and the
+  abort refunds. The on-chain epoch number is the program's `last_epoch + 1`,
+  mapped to the engine's epoch id in the store. The API checks that the escrow
+  per unit the program computed equals its own to the atom.
+- **Fee attribution, refined.** The creator baseline stays fixed. Fees recorded
+  on-chain for an epoch whose split has not landed stay claimed by that epoch
+  (`chain:unsplit_fees`), so a second epoch settling first cannot take them.
+  Found in the localnet rehearsal, where it happened once; now covered by a test.
+- **Treasury must exist.** A small team share cannot open a new account below
+  the rent floor, so the market refuses to start until the treasury holds at
+  least the rent minimum. Ember funds it once; `jlbrk-ctl ready` will check it.
+  A winner whose wallet holds 0 SOL can likewise only receive a prize at or above
+  the rent floor; a failed push is logged and retried on restart.
+- **Settlement resumes on restart, including for closed epochs** whose stored
+  report says `pending`.
+- **One data directory per ledger.** The market pins the RPC genesis hash in the
+  store and refuses a data directory from another ledger (a reset localnet can
+  reuse the same mint address).
+- **Price between curve completion and migration** comes from the final curve
+  reserves (`pump_curve_final`); devnet coins complete after about 1.4 SOL of
+  buys, so rehearsal trades are kept small.
+- **Bets.** The wallet signs an 18+/Terms message (`/api/compliance/message`)
+  once per `tos_version`; the server verifies the ed25519 signature and stores
+  the acceptance. `place_bet` is built by the API (the wallet pays the network
+  fee), signed by the wallet, then checked instruction by instruction and
+  co-signed by ops.

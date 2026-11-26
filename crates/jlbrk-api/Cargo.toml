@@ -15,12 +15,15 @@ path = "src/lib.rs"
 
 [dependencies]
 jlbrk-core.workspace = true
+jlbrk-chain.workspace = true
+jlbrk-payout.workspace = true
 jlbrk-engine.workspace = true
 jlbrk-llm.workspace = true
 jlbrk-report.workspace = true
 jlbrk-store.workspace = true
 anyhow.workspace = true
 axum.workspace = true
+base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
