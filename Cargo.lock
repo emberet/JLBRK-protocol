@@ -1164,7 +1164,7 @@ dependencies = [
 name = "jlbrk-fixed"
 version = "0.5.0"
 dependencies = [
- "jlbrk-core",
+ "serde_json",
 ]
 
 [[package]]
