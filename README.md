@@ -67,5 +67,7 @@ licence (spec §11.1).
 
 Credits: JailbreakArena (Mithilesh Kumar Lala, MIT) is conceptual prior art for
 attacker/defender prompt testing; this is an independent Rust implementation and
-not affiliated with it. The visual direction is an original vice-night look and
-uses no game assets, logos or audio.
+not affiliated with it. The visual direction is an original noir look (a round
+table under one bare bulb) and uses no game assets, logos or audio. The table
+mascots are CC0 VRM avatars from Polygonal Mind's 100Avatars series, listed with
+their sources in `web/public/models/catalog.json`.

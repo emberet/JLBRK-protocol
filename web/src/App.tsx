@@ -4,12 +4,12 @@ import { Banner } from "./components/ui";
 import { useCompliance } from "./state/compliance";
 import { useArenaFeed, usePublicConfig } from "./state/feed";
 import Live from "./pages/Live";
-import { History, Landing, Leaderboard, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
+import { History, Leaderboard, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
 
 const NAV: [string, string][] = [
-  ["/live", "Live"],
-  ["/history", "Reports"],
-  ["/leaderboard", "Leaderboard"],
+  ["/live", "The room"],
+  ["/history", "Case files"],
+  ["/leaderboard", "Records"],
   ["/rules", "Rules"],
   ["/legal/terms", "Terms"],
 ];
@@ -52,13 +52,18 @@ export default function App() {
   );
   const [highContrast, setHighContrast] = useState(() => readPref("jlbrk.high_contrast", false));
 
+  const stage = (mode: "live" | "landing") => (
+    <Live feed={feed} cfg={cfg} c={c} reduceMotion={reduceMotion} onOpenTerms={() => go("/legal/terms")} mode={mode} go={go} />
+  );
+  const onStage = path === "/" || path === "/live" || !["/history", "/leaderboard", "/rules", "/legal/terms", "/systems", "/stadium-full"].includes(path);
+
   const page = (() => {
     if (feed.stadiumFull && path === "/live") return <StadiumFull />;
     switch (path) {
       case "/":
-        return <Landing cfg={cfg} go={go} />;
+        return stage("landing");
       case "/live":
-        return <Live feed={feed} cfg={cfg} c={c} reduceMotion={reduceMotion} onOpenTerms={() => go("/legal/terms")} />;
+        return stage("live");
       case "/history":
         return <History />;
       case "/leaderboard":
@@ -72,43 +77,85 @@ export default function App() {
       case "/stadium-full":
         return <StadiumFull />;
       default:
-        return <Landing cfg={cfg} go={go} />;
+        return stage("landing");
     }
   })();
 
+  const link = (href: string, label: string, cls: string) => (
+    <a
+      key={`${href}:${label}`}
+      href={href}
+      onClick={(e) => {
+        e.preventDefault();
+        go(href);
+      }}
+      className={cls}
+    >
+      {label}
+    </a>
+  );
+
   return (
-    <div className={`min-h-full ${highContrast ? "hc" : ""} ${reduceMotion ? "reduce-motion" : ""}`}>
+    <div className={`flex min-h-svh flex-col ${highContrast ? "hc" : ""} ${reduceMotion ? "reduce-motion" : ""}`}>
       <Banner show={cfg?.rehearsal_banner ?? true} />
-      <nav className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line bg-night/95 px-4 py-2">
-        <a href="/" onClick={(e) => { e.preventDefault(); go("/"); }} className="display chrome-text text-xl font-bold">
-          JLBRK
+      {/* The filing cabinet: each section is a folder tab on the rail. */}
+      <nav className="flex flex-wrap items-end gap-x-1 gap-y-2 border-b-[3px] border-[#d2b274] bg-soot px-4 pt-2.5" aria-label="Sections">
+        <a
+          href="/"
+          aria-label="JLBRK, home"
+          onClick={(e) => {
+            e.preventDefault();
+            go("/");
+          }}
+          className="logo-label mr-5 mb-2 self-center"
+        >
+          <span className="ink-stamp ink-red" style={{ transform: "rotate(-2deg)" }}>
+            JLBRK
+          </span>
         </a>
         {NAV.map(([href, label]) => (
           <a
             key={href}
             href={href}
-            onClick={(e) => { e.preventDefault(); go(href); }}
-            className={`display text-xs ${path === href ? "text-pink" : "text-dim hover:text-ink"}`}
+            aria-current={path === href ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              go(href);
+            }}
+            className="nav-tab"
           >
             {label}
           </a>
         ))}
-        <div className="ml-auto flex items-center gap-3 text-[11px] text-dim">
-          <label className="flex items-center gap-1">
-            <input type="checkbox" checked={reduceMotion} onChange={(e) => { setReduceMotion(e.target.checked); writePref("jlbrk.reduce_motion", e.target.checked); }} />
+        <div className="form-strip mb-2 ml-auto self-center">
+          <label>
+            <input
+              type="checkbox"
+              checked={reduceMotion}
+              onChange={(e) => {
+                setReduceMotion(e.target.checked);
+                writePref("jlbrk.reduce_motion", e.target.checked);
+              }}
+            />
             Reduce motion
           </label>
-          <label className="flex items-center gap-1">
-            <input type="checkbox" checked={highContrast} onChange={(e) => { setHighContrast(e.target.checked); writePref("jlbrk.high_contrast", e.target.checked); }} />
+          <label>
+            <input
+              type="checkbox"
+              checked={highContrast}
+              onChange={(e) => {
+                setHighContrast(e.target.checked);
+                writePref("jlbrk.high_contrast", e.target.checked);
+              }}
+            />
             High contrast
           </label>
         </div>
       </nav>
-      <main>{page}</main>
-      <footer className="border-t border-line px-4 py-4 text-[11px] text-dim">
-        <a className="underline" href="/legal/terms" onClick={(e) => { e.preventDefault(); go("/legal/terms"); }}>Terms</a> ·{" "}
-        <a className="underline" href="/rules" onClick={(e) => { e.preventDefault(); go("/rules"); }}>Rules & disclaimer</a> · Official times are UTC.
-        Original vice-night design; no affiliation with any game or studio.
+      <main className={`flex flex-1 flex-col ${onStage ? "" : "desk"}`}>{page}</main>
+      <footer className="folder-foot px-4 py-3 text-[11px]">
+        {link("/legal/terms", "Terms", "underline")} · {link("/rules", "Rules & disclaimer", "underline")} · Official times are UTC. Original noir
+        design; mascots are CC0 avatars by Polygonal Mind (100Avatars). No affiliation with any game or studio.
       </footer>
       <AgeGate c={c} minYears={cfg?.age_gate_min_years ?? 18} />
     </div>

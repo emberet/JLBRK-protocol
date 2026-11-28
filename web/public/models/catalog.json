@@ -1,4 +1,87 @@
 {
-  "description": "3D model catalog (spec §8.3). The v0.5 scene is fully procedural: no external models, textures or audio. Any model added later must be original or permissively licensed (CC0 or similar) and listed here with author, license and source URL.",
-  "models": []
+  "description": "3D model catalog (spec §8.3). The room, table, chairs and props are procedural. The only external models are the table mascots below: VRM avatars from Polygonal Mind's 100Avatars series, released CC0 and listed as CC0 by the Open Source Avatars registry. Each file's embedded VRM meta also says CC0 (checked 2026-11-29). Any model added later must be original or permissively licensed (CC0 or similar) and listed here with author, license and source URL.",
+  "registry": "https://github.com/ToxSam/open-source-avatars (data/projects.json)",
+  "models": [
+    {
+      "file": "vrm/mafiossini.vrm",
+      "name": "Mafiossini",
+      "number": "R1-046",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/MRYB-qSnrV11_Sa6BwMOqTEpH7n_bczN_pNY_1q7DOs",
+      "bytes": 1388144
+    },
+    {
+      "file": "vrm/polybot.vrm",
+      "name": "Polybot",
+      "number": "R1-051",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/DUR8v-IugXppdMBxPdE1rDO2dZCJJ7ZgBTXSRgPJFNo",
+      "bytes": 997048
+    },
+    {
+      "file": "vrm/oldmoustache.vrm",
+      "name": "Old Moustache",
+      "number": "R1-004",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/li-q3WXvBik3A1aYyp7azx7Mwce3taHx6OSOE1pHdKk",
+      "bytes": 1264888
+    },
+    {
+      "file": "vrm/kate.vrm",
+      "name": "Kate",
+      "number": "R1-038",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/1q4IQwLQXJVS0JGSpeXlRdazmZYdwJbmLbTv7o0s5Y8",
+      "bytes": 1402180
+    },
+    {
+      "file": "vrm/robert.vrm",
+      "name": "Robert",
+      "number": "R1-070",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/gwG7w4bY-A5c3R6A6GOz3xBCgbPvkFQmqPIDtvnNsYI",
+      "bytes": 1656464
+    },
+    {
+      "file": "vrm/bizdude.vrm",
+      "name": "Bizdude",
+      "number": "R2-102",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/k-_vw28ADGy2jPwnq02Tc98wC0Ey10Ia3JVYQ8qiaxM",
+      "bytes": 2220768
+    },
+    {
+      "file": "vrm/badbot.vrm",
+      "name": "Bad Bot",
+      "number": "R3-203",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/ssQPFGxKhSLVlXndDSfdwYo-lcgMT8rLXd-2hJgK5RI",
+      "bytes": 2847584
+    },
+    {
+      "file": "vrm/cyberpal.vrm",
+      "name": "Cyberpal",
+      "number": "R3-208",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/zNTLqtifNdl38MpdNXACcvSMFVu6-s7d6pJQDm7E7Us",
+      "bytes": 5194392
+    },
+    {
+      "file": "vrm/cosmicbot.vrm",
+      "name": "Cosmic Bot",
+      "number": "R3-237",
+      "author": "Polygonal Mind",
+      "license": "CC0",
+      "source": "https://arweave.net/F5RSSZzaf0eOfZYNSbnBT91MT9n6ojTMq5uWSIMkcTU",
+      "bytes": 3482579
+    }
+  ]
 }

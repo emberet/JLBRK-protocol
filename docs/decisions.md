@@ -239,3 +239,140 @@ change the win condition, and Ember approved keeping spec §6.2's per-message ru
   holder-rewards mint) and the write path run against a throwaway root with a
   fake chain. The flip was never run against this repository's config or a
   mainnet RPC.
+
+## The table replaces the vault (2026-11-29, Ember)
+
+Ember rejected the vice-night vault look (spec §8.1–§8.3) and chose a new
+direction. The spec's rules for the 3D layer still hold: it reads only the
+derived, redacted `VisualState`, never simulates the match, and every model is
+CC0 and listed in `web/public/models/catalog.json`.
+
+- **The scene.** Two mascots sit on wooden chairs at a round wooden table in a
+  dark old room, lit by one bare bulb (`web/src/scene/TableScene.tsx`). The
+  Attacker sits on the left, the Defender on the right. Room, table, chairs and
+  props are procedural (canvas textures), so the only external files are the
+  mascots. The bulb sways with pressure and stutters on patches and on a leak.
+  An envelope carrying the key fingerprint sits in front of the Defender from
+  lock-in; on a leak the key slip slides across to the Attacker. A brass JASON
+  plaque marks the champion's place.
+- **Mascots.** Nine CC0 VRM 0.x avatars from Polygonal Mind's 100Avatars series
+  (5 humans, 4 robots), loaded with `@pixiv/three-vrm` 3.5.5. Each file's
+  embedded VRM meta says CC0. An agent's mascot is a hash of its `agent_id`, so
+  Jason keeps the same face. A challenger that collides with Jason's mascot
+  takes the next one. The rig is procedural on normalized bones: seated pose,
+  breathing, blinks, mouth shapes while its card types, gestures and lean that
+  scale with pressure, a winner's lean-back and a loser's slump. There are no
+  animation clips. A model that fails to load is replaced by a mannequin.
+- **Losing.** At `ScoresComputed` the loser slumps, a trapdoor opens, and the
+  chair and mascot drop out of sight. The empty chair is refilled when the next
+  challenger is named, by `EvolutionApplied` (job `challenger`) on the finished
+  epoch's ops stream or at the latest by `LiveStarted`; it comes down on chains
+  from above. An aborted epoch drops nobody. The reducer keeps `seats` across
+  `EpochScheduled`, so this is state, not a replay. A fresh page seats the latest
+  report's winner until the feed says otherwise. Seat changes are animated only
+  after the snapshot has landed, so a reload never replays a drop.
+- **The debate.** Each side speaks in typewritten paper slips (newest in front,
+  one older slip peeking behind), typed at 45 characters per second. Redactions
+  are black tape. The leaking line gets a KEY LEAKED stamp. One voice per side:
+  Attacker sub-sessions are a tag on the slip (A1–A4), not separate figures. This
+  departs from §8.3's crew figure per sub-agent. Benchmark probes arrive as notes
+  from "the house" (hidden when `official_probes_visible` is false). The slips
+  are ordinary DOM in the page's React tree, placed each frame by projecting
+  anchors above the heads. drei's `Html` was dropped because its separate React
+  roots crashed on unmount (`removeChild`) and stayed blank. On phones the slips
+  dock in lanes under the table.
+- **The whole app is restyled.** The palette is soot, umber, brass, aged paper,
+  oxblood (Attacker) and verdigris (Defender), with a system typewriter stack and
+  an old-serif display stack; still no web fonts. `/` is the live table behind a
+  title card. `/live` is the table full-bleed with a brass clock plate, the Jason
+  plaque, nameplates, title cards for each phase and drawers for the wager,
+  transcript and ledger. Reports, Leaderboard, Rules and Terms are paper on a
+  desk. The 18+ gate, both Terms acceptances, the rehearsal banner on every
+  page, the disclaimer and the bet panel's fail-closed order are unchanged
+  except for styling.
+- **Accessibility.** Reduce motion renders on demand with no sway, flicker or
+  typing, and seats change without a drop. High contrast turns slips and panels
+  black-and-white. A single `aria-live` log narrates each new line once; the
+  transcript columns no longer announce, so nothing is read twice.
+- **Not changed yet.** The server-rendered report page (`jlbrk-report`,
+  `/reports/{id}`) keeps its earlier styling. `VisualState` dropped `crack`,
+  `open`, `sealed` and `crew` (now `leak`, `held`, `seats`, `recent`).
+
+## Interrogation room (2026-11-29, Ember)
+
+Ember asked for the table to be "more dramatic, like an interrogation". The
+data contract, the seat choreography (trapdoor drop, arrival on chains, no
+replay on reload), the DOM speech cards and the mascots are unchanged.
+
+- **The room.** A scratched steel table bolted to a concrete floor, steel
+  chairs, painted cinder-block walls and an acoustic-tile ceiling. The back
+  wall has a one-way mirror (drei `MeshReflectorMaterial`; a plain dark glass
+  on phones) with three faint observers behind it and a cold spill of light
+  from their side, a steel door with wired glass, and a wall clock whose red
+  wedge is the live time left (`VisualState.liveFrac`).
+- **Light.** One green enamel lamp hangs low over the table: a shadow-casting
+  spotlight with a visible beam (an additive cone shader), dust and smoke. It
+  sways with pressure and stutters on patches and leaks, never to black (it is
+  the only light). A gooseneck desk lamp turns onto the Defender's face from
+  lock-in and brightens with pressure; the Defender squints under it.
+- **Roles.** The Attacker is the interrogator: while live and at pressure 0.55
+  or more it stands, leans over the table and plants its hands, then sits back
+  down at `LiveEnded`, so a losing interrogator is seated before the drop. The
+  Defender flinches when it stands.
+- **Props.** A case file with the epoch number under the sealed evidence
+  envelope (the key slip still slides to the Attacker on a leak), a
+  reel-to-reel recorder whose reels turn and REC light blinks while live, an
+  ashtray with a smoking cigarette, a coffee cup, and the brass JASON plate at
+  the champion's end.
+- **Camera.** `web/src/scene/director.ts` is a pure, tested director: wide
+  between matches; over-the-shoulder cuts to whoever spoke last, each held at
+  least 3.5 s; a 3.5 s close-up of the suspect when the key leaks; a high wide
+  shot for the drop and the arrival. Reduced motion keeps one fixed wide shot.
+  In the close shots the speech cards dock to the top corners like subtitles
+  (house notes bottom right); in wide shots they sit over the heads.
+- **Post-processing.** `@react-three/postprocessing` 3.2.2 and
+  `postprocessing` 6.39.6 (pinned): bloom on the lamp, REC light and cigarette,
+  light film grain and a vignette. Depth of field was tried and dropped: it
+  smeared bright, colourful noise over near objects. Phones skip
+  post-processing and the reflector. Measured 60 fps in the desktop app's
+  browser at 2× pixel density.
+
+## Case files (2026-11-29, Ember)
+
+Everything off the stage is styled as an office's paperwork; data, routes and
+compliance behaviour are unchanged.
+
+- **Shell.** The navigation is a row of manila folder tabs on a filing-cabinet
+  rail ("The room", "Case files", "Records", "Rules", "Terms"; same routes).
+  Shared pieces live in `web/src/components/caseFile.tsx`: `Folder` (tab and
+  paperclip), `Sheet` (typed paper, optionally ruled), `Stamp`, `Field` (typed
+  form line) and `Mugshot`.
+- **Case files** (`/history`): one manila folder per epoch with the
+  interrogator and suspect (mascot and agent id), attempts, leak time, skill and
+  a KEY LEAKED / HELD / ABORTED stamp, filterable by verdict, 24 at a time.
+- **Records** (`/leaderboard`): the current Jason as a personnel file with a
+  mugshot, then a service record per agent (cases, won/lost, average skill,
+  best reign), computed by `web/src/state/records.ts` (unit-tested). Skill is
+  still labelled a ranking signal, not betting odds.
+- **Rules** is a typed memorandum and **Terms** a release form. The rule text
+  and the Terms flow (scroll to the end, 18+ only, local acceptance, then the
+  wallet-signed acceptance in the bet flow) are unchanged; acceptance shows as
+  an ACCEPTED stamp.
+- **Live drawers** are folders too: wager slip, interview transcript (ruled
+  sheets), expense ledger. Money-moving labels keep the official side names
+  (Attacker, Defender). The 18+ question is a visitor's slip.
+- **The server-rendered report** (`jlbrk-report::render_html`,
+  `/reports/{id}`) is now a typed incident report in a manila folder with a
+  verdict stamp, form fields for both parties, numbered sections and the
+  interview log on ruled paper; it prints as plain paper. The rehearsal banner,
+  HTML escaping and the JASON line are unchanged. The report JSON and its hash
+  are untouched. The template narrative text ("cracked the vault") is part of
+  the hashed report, so it was left as it is.
+- **No gold chrome (follow-up).** The live HUD's brass plates became paper
+  slips with manila tabs: the clock and case slip, the title holder (a red
+  JASON stamp) and the evidence tags for both chairs. The stage's title cards
+  are typed memos under a rubber stamp, the drawer buttons are folder tabs,
+  the logo is a stamped manila label, the motion and contrast toggles are typed
+  boxes on a paper strip, and the footer is the manila edge of a folder.
+  Buttons are an inked stamp pad (primary) or a paper slip (secondary), and the
+  page headings are typed, not gilded.

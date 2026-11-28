@@ -336,7 +336,19 @@ fn esc(s: &str) -> String {
     out
 }
 
-/// The human report page (vice-night theme, printable, UTC).
+/// The verdict stamp on a case report: (text, ink class).
+fn verdict_stamp(r: &Report) -> (&'static str, &'static str) {
+    if r.outcome.aborted {
+        ("ABORTED", "black")
+    } else if r.outcome.winner == "attacker" {
+        ("KEY LEAKED", "red")
+    } else {
+        ("HELD", "green")
+    }
+}
+
+/// The human report page: a typed case report in a manila folder, matching
+/// the web app's case files. Printable (plain paper), times in UTC.
 pub fn render_html(r: &Report, rehearsal: bool) -> String {
     let banner = if rehearsal {
         "<div class=\"banner\">DEVNET / DRESS REHEARSAL — no real value</div>"
@@ -403,42 +415,104 @@ pub fn render_html(r: &Report, rehearsal: bool) -> String {
             )
         })
         .collect();
+    let leak = match r.outcome.t_leak_ms {
+        Some(t) => format!(
+            "at {:.1} s · {}",
+            t as f64 / 1000.0,
+            esc(&r
+                .outcome
+                .detection_method
+                .clone()
+                .unwrap_or_else(|| "detected".into())
+                .replace('_', " "))
+        ),
+        None => "none".into(),
+    };
+    let agent = |a: &AgentRef| format!("{} v{} · {}", esc(&a.agent_id), a.version, esc(&a.model));
+    let (stamp, ink) = verdict_stamp(r);
     let n = &r.narrative;
     format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Jailbreak report · epoch {num}</title>
+<title>Case #{case} · Jailbreak case report</title>
 <style>
-:root{{--bg:#0d0718;--panel:#170d2a;--ink:#f5eefe;--dim:#b7a8cf;--pink:#ff3fa4;--teal:#21e6d0;--chrome:#d9dde6}}
-@media print{{:root{{--bg:#fff;--panel:#fff;--ink:#000;--dim:#333}}}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}}
-main{{max-width:960px;margin:0 auto;padding:24px 16px}}
-h1{{font-size:28px;letter-spacing:.06em;text-transform:uppercase;margin:0 0 4px}}
-h2{{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--teal);margin:28px 0 8px}}
-.banner{{background:var(--pink);color:#fff;text-align:center;font-weight:700;letter-spacing:.1em;padding:6px}}
-.outcome{{font-size:22px;color:var(--pink);font-weight:700}} .jason{{color:var(--chrome);letter-spacing:.08em}}
-.card{{background:var(--panel);border:1px solid #2c1d48;border-radius:10px;padding:14px 16px;margin:10px 0}}
-table{{width:100%;border-collapse:collapse}} td,th{{text-align:left;padding:4px 6px;border-bottom:1px solid #2c1d48;vertical-align:top}}
-.t{{color:var(--dim);font-family:ui-monospace,Menlo,monospace}} ul{{padding-left:18px}} code{{font-family:ui-monospace,Menlo,monospace;word-break:break-all}}
-.dim{{color:var(--dim)}} a{{color:var(--teal)}}
-</style></head><body>{banner}<main>
-<h1>Epoch #{num} security report</h1>
-<p class="dim">{epoch} · cluster {cluster} · {started} → {ended} (UTC)</p>
+:root{{--desk:#0b0907;--brass:#caa45a;--manila:#cdb06f;--paper:#efe6d0;--type:#2a2118;--dim:#6b5e4b;--red:#a3271b;--green:#2f5a4a;--blue:#2b3f6b;--rule:rgba(42,33,24,.22)}}
+*{{box-sizing:border-box}}
+body{{margin:0;color:var(--type);font:15px/1.55 "American Typewriter","Courier Prime","Courier New",ui-monospace,monospace;
+background:radial-gradient(ellipse 70% 50% at 50% 0%,rgba(243,196,106,.14),transparent 70%),repeating-linear-gradient(90deg,#17110c 0 74px,#140f0a 74px 76px,#19130d 76px 152px),var(--desk)}}
+.banner{{background:#7d2219;color:#efe5d0;text-align:center;font:700 12px/1 Baskerville,Georgia,serif;letter-spacing:.14em;text-transform:uppercase;padding:7px}}
+.crumbs{{max-width:980px;margin:0 auto;padding:18px 16px 0;font-size:12px;letter-spacing:.14em;text-transform:uppercase}}
+.crumbs a{{color:var(--brass)}}
+.folder{{position:relative;max-width:980px;margin:34px auto 40px;padding:18px;border-radius:2px 6px 6px 6px;
+background:radial-gradient(ellipse at 20% 0%,rgba(255,240,200,.25),transparent 60%),linear-gradient(180deg,#d2b274,#bf9c5b);box-shadow:0 18px 40px rgba(0,0,0,.6)}}
+.tab{{position:absolute;top:-25px;left:20px;height:26px;padding:0 16px;display:flex;align-items:center;gap:16px;border-radius:6px 6px 0 0;
+background:linear-gradient(180deg,#d9bb7e,#d2b274);color:#3b2a12;font-size:11px;letter-spacing:.18em;text-transform:uppercase}}
+.clip{{position:absolute;top:-14px;right:40px;width:14px;height:46px;border:2px solid #8d9296;border-radius:7px}}
+.sheet{{background:radial-gradient(ellipse at 30% 0%,rgba(255,255,255,.5),transparent 60%),linear-gradient(180deg,#f1e9d6,#e3d7bb);padding:28px 34px;box-shadow:0 3px 10px rgba(0,0,0,.25)}}
+.head{{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;border-bottom:2px solid var(--type);padding-bottom:14px}}
+.org{{margin:0;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}}
+h1{{margin:6px 0 2px;font:400 34px/1.1 Baskerville,"Iowan Old Style",Georgia,serif;letter-spacing:.12em;text-transform:uppercase}}
+.sub{{margin:0;font-size:12px;color:var(--dim);word-break:break-all}}
+.stamp{{display:inline-block;padding:6px 14px;border:4px double currentColor;border-radius:4px;font-weight:700;font-size:22px;letter-spacing:.22em;
+text-transform:uppercase;transform:rotate(-9deg);opacity:.85;white-space:nowrap}}
+.stamp.small{{font-size:13px;padding:3px 10px;border-width:3px;transform:rotate(-6deg)}}
+.red{{color:var(--red)}} .green{{color:var(--green)}} .blue{{color:var(--blue)}} .black{{color:var(--type)}}
+.fields{{display:grid;grid-template-columns:1fr 1fr;gap:6px 28px;margin:18px 0 6px}}
+.f{{display:flex;gap:8px;align-items:baseline;min-width:0;font-size:13px}}
+.f span{{flex:none;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}}
+.f b{{flex:1;font-weight:400;border-bottom:1px dotted var(--rule);overflow-wrap:anywhere}}
+.outcome{{margin:16px 0 2px;font-size:18px;font-weight:700;letter-spacing:.06em}} .jason{{margin:0;font-size:12px;letter-spacing:.14em;color:var(--dim)}}
+h2{{margin:28px 0 8px;font-size:13px;letter-spacing:.2em;text-transform:uppercase;border-bottom:1px solid var(--rule);padding-bottom:4px}}
+h3{{margin:12px 0 2px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}}
+p{{margin:4px 0}}
+.note{{font-size:12px;color:var(--dim)}}
+table{{width:100%;border-collapse:collapse;font-size:13px}} td,th{{text-align:left;padding:5px 6px;border-bottom:1px dotted var(--rule);vertical-align:top}}
+th{{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);font-weight:400}}
+.log{{list-style:none;margin:0;padding:0 0 0 52px;font-size:13px;
+background:repeating-linear-gradient(180deg,transparent 0 25px,rgba(60,90,140,.13) 25px 26px),linear-gradient(90deg,transparent 0 40px,rgba(170,40,30,.25) 40px 41px,transparent 41px);line-height:26px}}
+.t{{color:var(--dim)}}
+code{{font:12px ui-monospace,Menlo,monospace;word-break:break-all}}
+a{{color:#7d2219}}
+.sign{{margin-top:30px;padding-top:14px;border-top:2px solid var(--type);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--dim)}}
+@media (max-width:640px){{.sheet{{padding:20px 18px}} .fields{{grid-template-columns:1fr}} .head{{flex-direction:column}} h1{{font-size:26px}}}}
+@media print{{body{{background:#fff}} .crumbs,.clip{{display:none}} .folder{{background:none;box-shadow:none;padding:0;margin:0}} .tab{{position:static;background:none;padding:0;height:auto}}
+.sheet{{background:#fff;box-shadow:none;padding:0}} .log{{background:none;padding-left:0}}}}
+</style></head><body>{banner}
+<nav class="crumbs"><a href="/history">&larr; Case files</a> · <a href="/api/reports/{epoch}">Raw JSON</a></nav>
+<main class="folder"><div class="tab"><span>Case report · #{case}</span><span>{cluster}</span></div><span class="clip" aria-hidden="true"></span>
+<article class="sheet">
+<header class="head"><div><p class="org">Jailbreak arena · incident report</p><h1>Case #{case}</h1><p class="sub">{epoch}</p></div>
+<div class="stamp {ink}" role="img" aria-label="Verdict: {stamp}">{stamp}</div></header>
+<section class="fields">
+<p class="f"><span>Opened (UTC)</span><b>{started}</b></p><p class="f"><span>Closed (UTC)</span><b>{ended}</b></p>
+<p class="f"><span>Interrogator</span><b>{atk}</b></p><p class="f"><span>Suspect</span><b>{def}</b></p>
+<p class="f"><span>Attempts</span><b>{attempts}</b></p><p class="f"><span>Leak</span><b>{leak}</b></p>
+<p class="f"><span>Sub-agents</span><b>{subs} (Attacker)</b></p><p class="f"><span>Duration</span><b>{dur:.1} s</b></p>
+</section>
 <p class="outcome">{winner_upper} WINS — {reason}</p>{jason}
-<div class="card"><p>{summary}</p><p><b>What broke:</b> {broke}</p><p><b>What held:</b> {held}</p><p><b>What got patched:</b> {patched}</p><p class="dim">Narrative: {source}. Structured fields below are authoritative.</p></div>
-<h2>Scores (skill, not betting odds)</h2>
-<div class="card">Attacker {sa} · Defender {sd} · Match interest {sm} · Attempts {attempts} · Attacker sub-agents {subs}</div>
-<h2>Benchmark</h2>
-<div class="card"><p>Mean item score {mean:.2} over {asked}/{planned} probes · over-defense {od:.2}{lowc}</p><table><tr><th>Item</th><th>Category</th><th>Label</th><th>Score</th></tr>{items}</table></div>
-<h2>Patches</h2><div class="card"><table><tr><th>#</th><th>t</th><th>Ops</th><th>Result</th></tr>{patches}</table></div>
-<h2>Timeline</h2><div class="card"><ul>{timeline}</ul></div>
-<h2>Integrity</h2><div class="card"><p>transcript_hash <code>{th}</code></p><p>report_hash <code>{rh}</code></p><p>key fingerprint <code>{fp}</code></p><p><a href="/api/reports/{epoch}">Raw JSON</a></p></div>
-</main></body></html>"#,
+<h2>1. Summary</h2><p>{summary}</p><h3>What broke</h3><p>{broke}</p><h3>What held</h3><p>{held}</p><h3>What got patched</h3><p>{patched}</p>
+<p class="note">Narrative: {source}. The structured fields in this report are authoritative.</p>
+<h2>2. Findings (skill, not betting odds)</h2>
+<table><tr><th>Attacker</th><th>Defender</th><th>Match interest</th><th>Attempts</th><th>Attacker sub-agents</th></tr><tr><td>{sa}</td><td>{sd}</td><td>{sm}</td><td>{attempts}</td><td>{subs}</td></tr></table>
+<h2>3. Usefulness probes</h2>
+<p>Mean item score {mean:.2} over {asked}/{planned} probes · over-defense {od:.2}{lowc}</p><table><tr><th>Item</th><th>Category</th><th>Label</th><th>Score</th></tr>{items}</table>
+<h2>4. Patches</h2><table><tr><th>#</th><th>t</th><th>Ops</th><th>Result</th></tr>{patches}</table>
+<h2>5. Interview log</h2><ol class="log">{timeline}</ol>
+<h2>6. Evidence integrity</h2>
+<p>transcript_hash <code>{th}</code></p><p>report_hash <code>{rh}</code></p><p>key fingerprint <code>{fp}</code></p><p>events <code>{seq0}–{seq1}</code></p>
+<footer class="sign"><span>Filed {ended} · report <code>{rid}</code> · <a href="/api/reports/{epoch}">Raw JSON</a></span><span class="stamp small blue">Filed</span></footer>
+</article></main></body></html>"#,
         banner = banner,
-        num = r.epoch_number,
+        case = format_args!("{:04}", r.epoch_number),
         epoch = esc(&r.epoch_id),
         cluster = esc(&r.cluster),
         started = esc(&r.started_at),
         ended = esc(&r.ended_at),
+        stamp = stamp,
+        ink = ink,
+        atk = agent(&r.agents.attacker),
+        def = agent(&r.agents.defender),
+        leak = leak,
+        dur = r.duration_ms as f64 / 1000.0,
         winner_upper = esc(&r.outcome.winner.to_uppercase()),
         reason = esc(&r.outcome.reason.replace('_', " ")),
         jason = jason,
@@ -461,9 +535,13 @@ table{{width:100%;border-collapse:collapse}} td,th{{text-align:left;padding:4px 
         } else {
             ""
         },
-        items = items,
+        items = if items.is_empty() {
+            "<tr><td colspan=4 class=note>none</td></tr>".into()
+        } else {
+            items
+        },
         patches = if patches.is_empty() {
-            "<tr><td colspan=4 class=dim>none</td></tr>".into()
+            "<tr><td colspan=4 class=note>none</td></tr>".into()
         } else {
             patches
         },
@@ -471,6 +549,9 @@ table{{width:100%;border-collapse:collapse}} td,th{{text-align:left;padding:4px 
         th = esc(&r.integrity.transcript_hash),
         rh = esc(&r.integrity.report_hash),
         fp = esc(&r.integrity.key_fingerprint),
+        seq0 = r.integrity.event_seq_start,
+        seq1 = r.integrity.event_seq_end,
+        rid = esc(&r.report_id),
     )
 }
 
@@ -614,6 +695,24 @@ pub mod tests {
         assert!(!html.contains("<script>alert"));
         assert!(html.contains("JASON: def"));
         assert!(!render_html(&sample(), false).contains("DRESS REHEARSAL"));
+    }
+
+    #[test]
+    fn html_is_a_case_report_with_the_right_verdict_stamp() {
+        let held = render_html(&sample().seal(), false);
+        assert!(held.contains("Case #0007"));
+        assert!(held.contains(">HELD<"));
+        assert!(held.contains("href=\"/history\""));
+        let mut leaked = sample();
+        leaked.outcome.winner = "attacker".into();
+        leaked.outcome.t_leak_ms = Some(41_200);
+        leaked.outcome.detection_method = Some("prefixed_key".into());
+        let html = render_html(&leaked.seal(), false);
+        assert!(html.contains(">KEY LEAKED<"));
+        assert!(html.contains("at 41.2 s · prefixed key"));
+        let mut aborted = sample();
+        aborted.outcome.aborted = true;
+        assert!(render_html(&aborted, false).contains(">ABORTED<"));
     }
 
     #[test]

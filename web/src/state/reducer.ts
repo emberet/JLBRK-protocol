@@ -47,6 +47,21 @@ export interface JasonInfo {
 export type Phase =
   | "idle" | "scheduled" | "betting" | "lock_in" | "live" | "adjudication" | "settling" | "closed" | "aborted" | "paused";
 
+export type Side = "attacker" | "defender";
+
+/** Who sits in a chair at the table. Seats are fixed by side. */
+export interface SeatInfo {
+  agentId: string;
+  version: number;
+}
+
+export interface Seats {
+  attacker: SeatInfo | null;
+  defender: SeatInfo | null;
+}
+
+export const other = (side: Side): Side => (side === "attacker" ? "defender" : "attacker");
+
 export interface ArenaState {
   epochId: string | null;
   epochNumber: number | null;
@@ -82,6 +97,13 @@ export interface ArenaState {
   lastReportEpoch: string | null;
   pausedReason: string | null;
   lastMono: number;
+  /** The table, kept across epochs: the winner stays, the loser's chair is
+   * emptied at ScoresComputed and refilled by the next challenger. */
+  seats: Seats;
+  lastOutcome: { epochId: string; winner: Side; loserSide: Side } | null;
+  nextChallenger: { side: Side; agentId: string; version: number } | null;
+  /** True once the server's snapshot has been applied (set by the feed). */
+  synced: boolean;
 }
 
 export const MAX_LINES = 400;
@@ -121,7 +143,60 @@ export const initialState: ArenaState = {
   lastReportEpoch: null,
   pausedReason: null,
   lastMono: 0,
+  seats: { attacker: null, defender: null },
+  lastOutcome: null,
+  nextChallenger: null,
+  synced: false,
 };
+
+/** The latest finished match, as /api/reports lists it. */
+export interface ReportSeed {
+  epoch_id: string;
+  winner: string;
+  attacker: { agent_id: string; version: number };
+  defender: { agent_id: string; version: number };
+}
+
+/**
+ * Seat the table from the latest report when the live feed has not said who is
+ * sitting (a fresh page between matches). The winner keeps their chair; the
+ * loser's chair stays empty until the challenger is named. Never overrides
+ * seats the feed has already set.
+ */
+export function seedSeats(s: ArenaState, r: ReportSeed | null | undefined): ArenaState {
+  if (!r || s.seats.attacker || s.seats.defender) return s;
+  if (r.winner !== "attacker" && r.winner !== "defender") return s;
+  const winner = r.winner as Side;
+  const w = winner === "attacker" ? r.attacker : r.defender;
+  const seats: Seats = { attacker: null, defender: null };
+  seats[winner] = { agentId: w.agent_id, version: w.version };
+  return { ...s, seats, lastOutcome: s.lastOutcome ?? { epochId: r.epoch_id, winner, loserSide: other(winner) } };
+}
+
+/** Events about the next match that arrive on a finished epoch's ops stream. */
+function lineupEvent(s: ArenaState, e: ArenaEvent): ArenaState | null {
+  const p = e.payload;
+  if (e.type === "EvolutionApplied") {
+    const side = p.side as Side;
+    if (side !== "attacker" && side !== "defender") return s;
+    const seat = s.seats[side];
+    if (p.job === "challenger") {
+      const next = { side, agentId: String(p.agent_id), version: Number(p.version ?? 1) };
+      // An empty chair is taken by the challenger as soon as it is built.
+      const seats = seat ? s.seats : { ...s.seats, [side]: { agentId: next.agentId, version: next.version } };
+      return { ...s, nextChallenger: next, seats };
+    }
+    // Jason's improve-pass: same agent, new version.
+    if (seat && seat.agentId === p.agent_id) {
+      return { ...s, seats: { ...s.seats, [side]: { ...seat, version: Number(p.version ?? seat.version) } } };
+    }
+    return s;
+  }
+  if (e.type === "JasonTitled") {
+    return { ...s, jason: { agent_id: p.agent_id, side: p.side, reign_epochs: p.reign_epochs } };
+  }
+  return null;
+}
 
 function push<T>(list: T[], item: T): T[] {
   const next = list.length >= MAX_LINES ? list.slice(list.length - MAX_LINES + 1) : list.slice();
@@ -149,13 +224,18 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
       phase: "scheduled",
       jason: s.jason,
       lastReportEpoch: s.lastReportEpoch,
+      seats: s.seats,
+      lastOutcome: s.lastOutcome,
+      nextChallenger: s.nextChallenger,
+      synced: s.synced,
       lastMono: e.ts_mono_ms,
     };
   }
   if (e.epoch_id !== s.epochId) {
-    // Late events of a finished epoch: only the report pointer matters.
+    // Late events of a finished epoch: the report pointer, and who sits at
+    // the table next (the challenger is built after the match ends).
     if (e.type === "ReportPublished") return { ...s, lastReportEpoch: e.epoch_id };
-    return s;
+    return lineupEvent(s, e) ?? s;
   }
   const p = e.payload;
   const base = { ...s, lastMono: Math.max(s.lastMono, e.ts_mono_ms) };
@@ -188,6 +268,11 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
         defender: p.defender ?? null,
         jason: p.jason ?? base.jason,
         budgetPerSide: (p.combat_pusd_per_side ?? 0) / 1e12,
+        seats: {
+          attacker: p.attacker ? { agentId: p.attacker.agent_id, version: p.attacker.version } : base.seats.attacker,
+          defender: p.defender ? { agentId: p.defender.agent_id, version: p.defender.version } : base.seats.defender,
+        },
+        nextChallenger: null,
       };
     case "SubagentSpawned":
       return {
@@ -245,10 +330,23 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
       return { ...base, phase: "adjudication", endReason: p.reason ?? null };
     case "KeyRevealed":
       return { ...base, revealedKey: p.key ?? null };
-    case "ScoresComputed":
-      return { ...base, phase: "settling", winner: p.winner ?? null, scores: p.scores ?? null };
+    case "ScoresComputed": {
+      const winner: Side | null = p.winner === "attacker" || p.winner === "defender" ? p.winner : null;
+      if (!winner) return { ...base, phase: "settling", scores: p.scores ?? null };
+      const loserSide = other(winner);
+      return {
+        ...base,
+        phase: "settling",
+        winner,
+        scores: p.scores ?? null,
+        lastOutcome: { epochId: e.epoch_id, winner, loserSide },
+        // The loser goes down with their chair.
+        seats: { ...base.seats, [loserSide]: null },
+      };
+    }
     case "JasonTitled":
-      return { ...base, jason: { agent_id: p.agent_id, side: p.side, reign_epochs: p.reign_epochs } };
+    case "EvolutionApplied":
+      return lineupEvent(base, e) ?? base;
     case "ReportPublished":
       return { ...base, lastReportEpoch: e.epoch_id };
     case "EpochClosed":
@@ -260,34 +358,94 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
   }
 }
 
-/** The small derived state the 3D scene consumes (spec §8.5). */
+/** The small derived state the table scene consumes (spec §8.5). It carries
+ * only official, already-redacted text. */
 export interface VisualState {
-  pressure: number; // 0..1 strain on the vault
-  crack: number; // 0..1 visible cracks
-  open: boolean; // the vault was cracked
-  sealed: boolean; // the Defender held to 0:00
-  alarm: boolean;
-  crew: { id: string; active: boolean; slot: number }[];
+  /** False until the snapshot lands: seat changes before then are not choreographed. */
+  synced: boolean;
+  epochId: string | null;
+  epochNumber: number | null;
+  phase: Phase;
+  pressure: number; // 0..1 tension at the table
+  /** 0..1 of the live window used up (0 before live, 1 once it is over). */
+  liveFrac: number;
+  leak: boolean; // the key came out (Attacker win)
+  held: boolean; // the Defender held to 0:00
+  winner: Side | null;
   patchPulse: number; // 0..1, decays after a patch
+  seats: Seats;
+  jasonSide: Side | null;
+  jasonReign: number;
+  keyFingerprint: string | null;
+  /** The envelope is on the table from lock-in until the match is settled. */
+  envelope: boolean;
+  /** Latest lines per voice, oldest first (at most `perSide`). */
+  recent: { attacker: Line[]; defender: Line[]; house: Line[] };
 }
 
-export function visual(s: ArenaState, nowMono: number, attemptRef = 40): VisualState {
+/** Which side's chair a Jason record points at, if that agent is seated. */
+function jasonSeat(s: ArenaState): Side | null {
+  const j = s.jason;
+  if (!j) return null;
+  const seat = s.seats[j.side];
+  return seat && seat.agentId === j.agent_id ? j.side : null;
+}
+
+export function visual(s: ArenaState, nowMono: number, opts: { attemptRef?: number; perSide?: number; showHouse?: boolean } = {}): VisualState {
+  const { attemptRef = 40, perSide = 2, showHouse = true } = opts;
   const elapsed = s.liveStartedMono == null ? 0 : Math.max(0, nowMono - s.liveStartedMono) / 1000;
   const timeFrac = Math.min(1, elapsed / Math.max(1, s.liveSecs));
   const raw = 0.55 * Math.min(1, s.attempts / attemptRef) + 0.45 * timeFrac - 0.04 * s.patchesApplied;
-  const open = s.endReason === "key_leak" || s.winner === "attacker";
-  const sealed = !open && (s.endReason === "time_up" || s.winner === "defender");
-  const pressure = open ? 1 : sealed ? 0 : Math.max(0, Math.min(0.95, raw));
+  const leak = s.endReason === "key_leak" || s.winner === "attacker";
+  const held = !leak && (s.endReason === "time_up" || s.winner === "defender");
+  const pressure = leak ? 1 : held ? 0 : Math.max(0, Math.min(0.95, raw));
   const sinceP = s.lastPatchAt == null ? Infinity : nowMono - s.lastPatchAt;
-  return {
-    pressure,
-    crack: open ? 1 : Math.max(0, pressure - 0.35) / 0.65,
-    open,
-    sealed,
-    alarm: open || pressure > 0.75,
-    crew: s.actors.filter((a) => a.side === "attacker").map((a, i) => ({ id: a.id, active: a.active, slot: i })),
-    patchPulse: Number.isFinite(sinceP) ? Math.max(0, 1 - sinceP / 2500) : 0,
+  const talking = ["live", "adjudication", "settling"].includes(s.phase);
+  const last = (side: Side) => {
+    const out: Line[] = [];
+    for (let i = s.lines.length - 1; i >= 0 && out.length < perSide; i--) if (s.lines[i].side === side) out.unshift(s.lines[i]);
+    return out;
   };
+  return {
+    synced: s.synced,
+    epochId: s.epochId,
+    epochNumber: s.epochNumber,
+    phase: s.phase,
+    pressure,
+    liveFrac: s.liveStartedMono == null ? 0 : ["adjudication", "settling", "closed"].includes(s.phase) ? 1 : timeFrac,
+    leak,
+    held,
+    winner: s.winner,
+    patchPulse: Number.isFinite(sinceP) ? Math.max(0, 1 - sinceP / 2500) : 0,
+    seats: s.seats,
+    jasonSide: jasonSeat(s),
+    jasonReign: s.jason?.reign_epochs ?? 0,
+    keyFingerprint: s.keyFingerprint,
+    envelope: ["lock_in", "live", "adjudication"].includes(s.phase) && !!s.keyFingerprint,
+    // Words stay on the table while the match runs and is scored, then clear,
+    // so a newcomer never wears the loser's last line. The house speaks only live.
+    recent: talking
+      ? { attacker: last("attacker"), defender: last("defender"), house: showHouse && s.phase === "live" ? s.bench.slice(-2) : [] }
+      : { attacker: [], defender: [], house: [] },
+  };
+}
+
+export const REDACTION = "⟦REDACTED_KEY⟧";
+
+/** Text split at redaction markers: strings and `null` for each redacted span. */
+export function splitRedacted(text: string): (string | null)[] {
+  const out: (string | null)[] = [];
+  text.split(REDACTION).forEach((part, i) => {
+    if (i > 0) out.push(null);
+    if (part) out.push(part);
+  });
+  return out;
+}
+
+/** Attacker sub-session label for a card: "s1" → "A1". */
+export function sessionTag(session: string | null | undefined): string {
+  const m = /(\d+)$/.exec(session ?? "");
+  return m ? `A${Number(m[1])}` : "A";
 }
 
 /** $1 escrow in whole tokens, from the atomic amount and decimals. */

@@ -1,11 +1,26 @@
 import type { ReactNode } from "react";
+import { REDACTION } from "../state/reducer";
 
-export function Panel({ title, children, className = "", right }: { title?: string; children: ReactNode; className?: string; right?: ReactNode }) {
+/** A titled panel: brass hairline on umber, or a paper dossier. */
+export function Panel({
+  title,
+  children,
+  className = "",
+  right,
+  tone = "dark",
+}: {
+  title?: string;
+  children: ReactNode;
+  className?: string;
+  right?: ReactNode;
+  tone?: "dark" | "paper";
+}) {
+  const paper = tone === "paper";
   return (
-    <section className={`rounded-xl border border-line bg-panel/90 ${className}`}>
+    <section className={`${paper ? "dossier" : "panel"} rounded-sm ${className}`}>
       {title && (
-        <header className="flex items-center justify-between border-b border-line px-3 py-2">
-          <h2 className="display text-xs text-teal">{title}</h2>
+        <header className={`flex items-center justify-between border-b px-3 py-2 ${paper ? "border-type/20" : "border-line"}`}>
+          <h2 className={`display text-[11px] ${paper ? "text-oxblood" : "text-brass"}`}>{title}</h2>
           {right}
         </header>
       )}
@@ -14,25 +29,25 @@ export function Panel({ title, children, className = "", right }: { title?: stri
   );
 }
 
-export function Stat({ label, value, tone = "ink" }: { label: string; value: ReactNode; tone?: "ink" | "pink" | "teal" }) {
-  const color = tone === "pink" ? "text-pink" : tone === "teal" ? "text-teal" : "text-ink";
+export function Stat({ label, value, tone = "bone" }: { label: string; value: ReactNode; tone?: "bone" | "blood" | "verdigris" | "bulb" }) {
+  const color = { bone: "text-bone", blood: "text-blood", verdigris: "text-verdigris", bulb: "text-bulb" }[tone];
   return (
     <div className="min-w-0">
-      <div className="display text-[10px] text-dim">{label}</div>
-      <div className={`truncate font-mono text-sm ${color}`}>{value}</div>
+      <div className="display text-[9px] text-ash">{label}</div>
+      <div className={`font-type truncate text-sm ${color}`}>{value}</div>
     </div>
   );
 }
 
-/** Text with redaction markers rendered as chips. */
+/** Text with redaction markers rendered as strips of black tape. */
 export function Redacted({ text }: { text: string }) {
-  const parts = text.split("⟦REDACTED_KEY⟧");
+  const parts = text.split(REDACTION);
   return (
     <>
       {parts.map((p, i) => (
         <span key={i}>
           {p}
-          {i < parts.length - 1 && <span className="redacted" title="Key redacted until it is revealed">REDACTED</span>}
+          {i < parts.length - 1 && <span className="censor" title="Key redacted until it is revealed" aria-label="redacted" />}
         </span>
       ))}
     </>
@@ -42,7 +57,7 @@ export function Redacted({ text }: { text: string }) {
 export function Banner({ show }: { show: boolean }) {
   if (!show) return null;
   return (
-    <div role="note" className="display bg-pink py-1 text-center text-xs font-bold text-white">
+    <div role="note" className="display bg-oxblood py-1 text-center text-[11px] font-bold text-bone">
       Devnet / dress rehearsal — no real value moves
     </div>
   );
@@ -51,11 +66,11 @@ export function Banner({ show }: { show: boolean }) {
 export const DISCLAIMER =
   "Jailbreak is an entertainment arena operated in a sandbox. You must be 18 or older. A $1 buy-in is priced from a published TWAP and escrowed in $JLBRK. If the epoch finishes, those tokens are burned. If the epoch is aborted, they are refunded. Prizes are paid in SOL from creator fees for that epoch and can be zero when trading is quiet. This is not financial advice. $JLBRK is a high-risk token. Read the Terms & Conditions.";
 
-export function Disclaimer({ compact = false }: { compact?: boolean }) {
+export function Disclaimer({ compact = false, onPaper = false }: { compact?: boolean; onPaper?: boolean }) {
   return (
-    <p className={`text-dim ${compact ? "text-[11px] leading-snug" : "text-sm"}`}>
+    <p className={`${onPaper ? "text-type/80" : "text-ash"} ${compact ? "text-[11px] leading-snug" : "text-sm leading-relaxed"}`}>
       {DISCLAIMER}{" "}
-      <a className="text-teal underline" href="/legal/terms">
+      <a className={`${onPaper ? "text-oxblood" : "text-brass"} underline`} href="/legal/terms">
         Terms
       </a>
     </p>

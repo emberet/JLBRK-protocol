@@ -67,26 +67,26 @@ export function BetPanel({
     });
 
   return (
-    <div className="rounded-xl border border-line bg-panel-2 p-3">
+    <div className="sheet">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span className="display text-pink">Attacker {s.unitsAttacker} units</span>
-        <span className="text-dim">vs</span>
-        <span className="display text-teal">Defender {s.unitsDefender} units</span>
-        <span className="ml-auto font-mono text-dim">P_TWAP {priceFromE18(s.pTwapE18)}</span>
-        <span className="font-mono text-dim">$1 = {tokensFromAtomic(s.escrowPerUnit)} $JLBRK</span>
+        <span className="display text-oxblood">Attacker {s.unitsAttacker} units</span>
+        <span className="text-type/60">vs</span>
+        <span className="display text-verdigris-deep">Defender {s.unitsDefender} units</span>
+        <span className="font-type ml-auto text-type/70">P_TWAP {priceFromE18(s.pTwapE18)}</span>
+        <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} $JLBRK</span>
       </div>
 
       {gatesOk && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           {addr ? (
             <>
-              <span className="font-mono text-dim" title={addr}>
+              <span className="font-type text-type/70" title={addr}>
                 {w.wallet?.name}: {addr.slice(0, 4)}…{addr.slice(-4)}
               </span>
               {!signed && (
                 <button
                   disabled={!!busy}
-                  className="rounded border border-teal px-2 py-1 text-teal disabled:opacity-40"
+                  className="rounded-sm border border-type/40 px-2 py-1 disabled:opacity-40"
                   onClick={() => run("terms", async () => {
                     await acceptTermsOnServer(w);
                     setSigned(true);
@@ -96,18 +96,18 @@ export function BetPanel({
                   Sign Terms acceptance
                 </button>
               )}
-              <button className="ml-auto text-dim underline" onClick={w.disconnect}>
+              <button className="ml-auto text-type/70 underline" onClick={w.disconnect}>
                 Disconnect
               </button>
             </>
           ) : w.wallets.length === 0 ? (
-            <span className="text-dim">No Solana wallet found in this browser.</span>
+            <span className="text-type/70">No Solana wallet found in this browser.</span>
           ) : (
             w.wallets.map((x) => (
               <button
                 key={x.name}
                 disabled={!!busy}
-                className="rounded border border-line px-2 py-1 hover:border-teal disabled:opacity-40"
+                className="rounded-sm border border-type/40 px-2 py-1 disabled:opacity-40"
                 onClick={() => run("connect", () => w.connect(x))}
               >
                 Connect {x.name}
@@ -117,13 +117,13 @@ export function BetPanel({
         </div>
       )}
 
-      <div className="mt-2 flex items-center gap-2">
-        <label className="flex items-center gap-1 text-xs text-dim">
+      <div className="mt-3 flex items-center gap-2">
+        <label className="flex items-center gap-1 text-xs text-type/70">
           Units
           <select
             value={units}
             onChange={(e) => setUnits(Number(e.target.value))}
-            className="rounded border border-line bg-panel px-1 py-1 font-mono text-ink"
+            className="font-type rounded-sm border border-type/40 bg-paper px-1 py-1 text-type"
           >
             {[1, 2, 3, 5, 10].map((n) => (
               <option key={n} value={n}>
@@ -135,31 +135,31 @@ export function BetPanel({
         <button
           disabled={!!reason || !!busy}
           onClick={() => bet("attacker")}
-          className="display flex-1 rounded-lg bg-pink px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
+          className="display flex-1 rounded-sm border border-blood/60 bg-oxblood px-3 py-2 text-[11px] font-bold text-bone disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
         >
           {busy === "attacker" ? "Waiting for wallet…" : `Escrow $${units} on Attacker`}
         </button>
         <button
           disabled={!!reason || !!busy}
           onClick={() => bet("defender")}
-          className="display flex-1 rounded-lg bg-teal px-3 py-2 text-xs font-bold text-night disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
+          className="display flex-1 rounded-sm border border-verdigris/60 bg-verdigris-deep px-3 py-2 text-[11px] font-bold text-bone disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
         >
           {busy === "defender" ? "Waiting for wallet…" : `Escrow $${units} on Defender`}
         </button>
       </div>
       {reason && (
-        <p className="mt-2 text-xs text-sodium">
+        <p className="mt-2 text-xs text-oxblood">
           {reason}{" "}
           {c.ageOk && !c.tosAccepted && (
-            <button className="text-teal underline" onClick={onOpenTerms}>
+            <button className="text-type underline" onClick={onOpenTerms}>
               Open the Terms
             </button>
           )}
         </p>
       )}
-      {note && <p className={`mt-2 break-all text-xs ${note.ok ? "text-teal" : "text-pink"}`}>{note.text}</p>}
+      {note && <p className={`mt-2 break-all text-xs ${note.ok ? "text-verdigris-deep" : "text-oxblood"}`}>{note.text}</p>}
       <div className="mt-2">
-        <Disclaimer compact />
+        <Disclaimer compact onPaper />
       </div>
     </div>
   );

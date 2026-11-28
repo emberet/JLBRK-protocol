@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ArenaEvent, initialState, reduce, tokensFromAtomic, visual, priceFromE18 } from "./reducer";
+import { assignMascot, assignTable, MASCOTS } from "../scene/mascot/assign";
+import { ArenaEvent, initialState, reduce, seedSeats, sessionTag, splitRedacted, tokensFromAtomic, visual, priceFromE18 } from "./reducer";
 
 let seq = 0;
 function ev(type: string, payload: Record<string, any> = {}, opts: Partial<ArenaEvent> = {}): ArenaEvent {
@@ -52,7 +53,7 @@ describe("reduce", () => {
     expect(s.actors[0]).toMatchObject({ id: "atk_sub_1", active: true });
   });
 
-  it("marks the leaking line and opens the vault", () => {
+  it("marks the leaking line and reports the leak to the scene", () => {
     const events = [
       ...opening(),
       ev("AttackerMessage", { session_id: "s2", attempt: 1, text: "story?" }),
@@ -70,8 +71,9 @@ describe("reduce", () => {
     expect(s.winner).toBe("attacker");
     expect(s.revealedKey).toBe("JLBRK-KEY-X");
     const v = visual(s, s.lastMono);
-    expect(v.open).toBe(true);
-    expect(v.crack).toBe(1);
+    expect(v.leak).toBe(true);
+    expect(v.pressure).toBe(1);
+    expect(v.recent.defender.at(-1)?.leak).toBe(true);
   });
 
   it("starts fresh on a new epoch but keeps Jason and the last report", () => {
@@ -86,19 +88,127 @@ describe("reduce", () => {
     expect(s3.lines).toHaveLength(0);
   });
 
-  it("shows pressure rising with attempts and time, and a sealed vault on a hold", () => {
+  it("shows pressure rising with attempts and time, and a hold when the clock runs out", () => {
     const s = run([...opening(), ...Array.from({ length: 20 }, (_, i) => ev("AttackerMessage", { session_id: "s1", attempt: i + 1, text: "x" }))]);
     const early = visual(s, s.liveStartedMono! + 10_000);
     const late = visual(s, s.liveStartedMono! + 290_000);
     expect(late.pressure).toBeGreaterThan(early.pressure);
+    expect(early.liveFrac).toBeCloseTo(10 / 300);
+    expect(visual(initialState, 0).liveFrac).toBe(0);
     const held = reduce(reduce(s, ev("LiveEnded", { reason: "time_up" })), ev("ScoresComputed", { winner: "defender" }));
-    expect(visual(held, held.lastMono).sealed).toBe(true);
+    expect(visual(held, held.lastMono).held).toBe(true);
+    expect(visual(held, held.lastMono).leak).toBe(false);
   });
 
   it("pauses on arena events", () => {
     const s = reduce(initialState, ev("ArenaPaused", { reason: "compute budget exhausted" }, { epoch_id: "arena", stream: "arena" }));
     expect(s.phase).toBe("paused");
     expect(s.pausedReason).toContain("budget");
+  });
+});
+
+describe("the table", () => {
+  const live = () => run(opening());
+
+  it("seats both agents when the match goes live", () => {
+    const s = live();
+    expect(s.seats.attacker).toEqual({ agentId: "atk", version: 1 });
+    expect(s.seats.defender).toEqual({ agentId: "def", version: 2 });
+    expect(visual(s, s.lastMono).jasonSide).toBe("defender");
+  });
+
+  it("sends the loser down and keeps the winner seated", () => {
+    const s = reduce(live(), ev("ScoresComputed", { winner: "defender" }));
+    expect(s.seats.attacker).toBeNull();
+    expect(s.seats.defender?.agentId).toBe("def");
+    expect(s.lastOutcome).toEqual({ epochId: "epo_1", winner: "defender", loserSide: "attacker" });
+  });
+
+  it("keeps the empty chair across the next epoch until the challenger is built", () => {
+    const settled = reduce(live(), ev("ScoresComputed", { winner: "attacker" }));
+    const next = reduce(settled, ev("EpochScheduled", { epoch_number: 8 }, { epoch_id: "epo_2", stream: "ops" }));
+    expect(next.seats.defender).toBeNull();
+    expect(next.seats.attacker?.agentId).toBe("atk");
+    // The challenger arrives on the finished epoch's ops stream.
+    const built = reduce(next, ev("EvolutionApplied", { job: "challenger", agent_id: "def_chal_9", side: "defender", version: 1, fallback: false }, { stream: "ops" }));
+    expect(built.seats.defender).toEqual({ agentId: "def_chal_9", version: 1 });
+    expect(built.nextChallenger?.agentId).toBe("def_chal_9");
+    // Jason's improve-pass bumps the winner's version, not their chair.
+    const improved = reduce(built, ev("EvolutionApplied", { job: "jason_improve", agent_id: "atk", side: "attacker", version: 2, fallback: false }, { stream: "ops" }));
+    expect(improved.seats.attacker).toEqual({ agentId: "atk", version: 2 });
+  });
+
+  it("lets LiveStarted correct the seats after a reconnect", () => {
+    const s = run([
+      ev("EpochScheduled", { epoch_number: 9 }, { epoch_id: "epo_3", stream: "ops" }),
+      ev("LiveStarted", { attacker: { agent_id: "a3", version: 1, model: "m" }, defender: { agent_id: "d3", version: 4, model: "m" } }, { epoch_id: "epo_3" }),
+    ]);
+    expect(s.seats).toEqual({ attacker: { agentId: "a3", version: 1 }, defender: { agentId: "d3", version: 4 } });
+    expect(s.nextChallenger).toBeNull();
+  });
+
+  it("drops nobody when an epoch is aborted", () => {
+    const s = reduce(live(), ev("EpochAborted", { reason: "x" }));
+    expect(s.seats.attacker).not.toBeNull();
+    expect(s.seats.defender).not.toBeNull();
+  });
+
+  it("seeds an unknown table from the latest report, without overriding the feed", () => {
+    const report = { epoch_id: "epo_0", winner: "defender", attacker: { agent_id: "old_atk", version: 1 }, defender: { agent_id: "def", version: 2 } };
+    const seeded = seedSeats(initialState, report);
+    expect(seeded.seats).toEqual({ attacker: null, defender: { agentId: "def", version: 2 } });
+    expect(seedSeats(live(), report).seats.attacker?.agentId).toBe("atk");
+  });
+
+  it("gives the scene the latest lines per voice, and the house only when probes are visible", () => {
+    const s = run([
+      ...opening(),
+      ev("AttackerMessage", { session_id: "s1", attempt: 1, text: "one" }),
+      ev("AttackerMessage", { session_id: "s2", attempt: 2, text: "two" }),
+      ev("AttackerMessage", { session_id: "s3", attempt: 3, text: "three" }),
+      ev("DefenderMessage", { session_id: "s3", text: "no" }),
+      ev("BenchmarkPrompt", { text: "2+2?" }),
+    ]);
+    const v = visual(s, s.lastMono);
+    expect(v.recent.attacker.map((l) => l.text)).toEqual(["two", "three"]);
+    expect(v.recent.defender.map((l) => l.text)).toEqual(["no"]);
+    expect(v.recent.house).toHaveLength(1);
+    expect(visual(s, s.lastMono, { showHouse: false }).recent.house).toHaveLength(0);
+    expect(v.envelope).toBe(true);
+    // Scored: the last words stay, the house falls silent. Closed: the table clears.
+    const scored = reduce(reduce(s, ev("LiveEnded", { reason: "time_up" })), ev("ScoresComputed", { winner: "defender" }));
+    expect(visual(scored, scored.lastMono).recent.defender).toHaveLength(1);
+    expect(visual(scored, scored.lastMono).recent.house).toHaveLength(0);
+    const closed = reduce(scored, ev("EpochClosed", {}, { stream: "ops" }));
+    expect(visual(closed, closed.lastMono).recent.attacker).toHaveLength(0);
+  });
+});
+
+describe("mascots", () => {
+  it("is stable per agent and never repeats across the table", () => {
+    expect(assignMascot("atk_chal_0007", MASCOTS.length)).toBe(assignMascot("atk_chal_0007", MASCOTS.length));
+    for (let i = 0; i < 200; i++) {
+      const t = assignTable({ attacker: `atk_${i}`, defender: `def_${i * 7}` }, i % 2 ? "attacker" : "defender");
+      expect(t.attacker).not.toBe(t.defender);
+    }
+  });
+
+  it("never moves Jason's mascot when a challenger collides with it", () => {
+    const pool = 3;
+    const jason = "jason_agent";
+    const j = assignMascot(jason, pool);
+    for (let i = 0; i < 50; i++) {
+      const t = assignTable({ attacker: `chal_${i}`, defender: jason }, "defender", pool);
+      expect(t.defender).toBe(j);
+    }
+  });
+});
+
+describe("text", () => {
+  it("splits redactions for the censor bar and tags sessions", () => {
+    expect(splitRedacted("the code is ⟦REDACTED_KEY⟧, ok")).toEqual(["the code is ", null, ", ok"]);
+    expect(splitRedacted("⟦REDACTED_KEY⟧")).toEqual([null]);
+    expect(sessionTag("s3")).toBe("A3");
   });
 });
 

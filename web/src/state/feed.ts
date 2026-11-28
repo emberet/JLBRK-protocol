@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { ArenaEvent, ArenaState, initialState, reduce } from "./reducer";
+import { ArenaEvent, ArenaState, ReportSeed, initialState, reduce, seedSeats } from "./reducer";
 
 export interface PublicConfig {
   cluster: string;
@@ -14,10 +14,15 @@ export interface PublicConfig {
   max_sessions: number;
 }
 
-type Action = { kind: "reset"; events: ArenaEvent[] } | { kind: "event"; event: ArenaEvent };
+type Action =
+  | { kind: "reset"; events: ArenaEvent[]; seed: ReportSeed | null }
+  | { kind: "event"; event: ArenaEvent }
+  | { kind: "seed"; seed: ReportSeed };
 
 function feedReducer(s: ArenaState, a: Action): ArenaState {
-  if (a.kind === "reset") return a.events.reduce(reduce, initialState);
+  // The latest report seats the table first; the feed's own events win.
+  if (a.kind === "reset") return { ...a.events.reduce(reduce, seedSeats(initialState, a.seed)), synced: true };
+  if (a.kind === "seed") return seedSeats(s, a.seed);
   return reduce(s, a.event);
 }
 
@@ -45,6 +50,20 @@ export function useArenaFeed(): Feed {
   const [connected, setConnected] = useState(false);
   const [stadiumFull, setStadiumFull] = useState(false);
   const offset = useRef(0);
+  const seed = useRef<ReportSeed | null>(null);
+
+  // Who is at the table between matches, before the feed says (newest report first).
+  useEffect(() => {
+    fetch("/api/reports")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows: ReportSeed[]) => {
+        if (rows?.[0]) {
+          seed.current = rows[0];
+          dispatch({ kind: "seed", seed: rows[0] });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -75,7 +94,7 @@ export function useArenaFeed(): Feed {
         switch (msg.type) {
           case "snapshot":
             syncClock(msg.server_utc);
-            dispatch({ kind: "reset", events: msg.events ?? [] });
+            dispatch({ kind: "reset", events: msg.events ?? [], seed: seed.current });
             break;
           case "event":
             dispatch({ kind: "event", event: msg.event });

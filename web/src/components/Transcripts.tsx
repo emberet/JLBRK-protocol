@@ -1,46 +1,54 @@
 import { useEffect, useRef } from "react";
 import type { Line } from "../state/reducer";
-import { Panel, Redacted } from "./ui";
+import { sessionTag } from "../state/reducer";
+import { Redacted } from "./ui";
 
 function fmtT(ms: number) {
   const s = Math.floor(ms / 1000);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function Column({ title, lines, empty, tone }: { title: string; lines: Line[]; empty: string; tone: "pink" | "teal" | "violet" }) {
-  const end = useRef<HTMLDivElement>(null);
+/** One typed sheet of the interview record. */
+function Column({ title, lines, empty, tone }: { title: string; lines: Line[]; empty: string; tone: "attacker" | "defender" | "house" }) {
+  // Follow the newest line inside the sheet only; never scroll the page.
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
+    const el = box.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [lines.length]);
-  const color = tone === "pink" ? "text-pink" : tone === "teal" ? "text-teal" : "text-violet";
+  const color = { attacker: "text-oxblood", defender: "text-verdigris-deep", house: "text-type/70" }[tone];
   return (
-    <Panel title={title} className="flex min-h-0 flex-col" right={<span className="font-mono text-[10px] text-dim">{lines.length}</span>}>
-      <div className="transcript min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[12px] leading-relaxed" aria-live="polite" aria-relevant="additions">
-        {lines.length === 0 && <p className="text-dim">{empty}</p>}
+    <div className="sheet flex min-h-0 flex-col !p-0">
+      <header className="flex items-center justify-between border-b border-type/25 px-4 py-2">
+        <h3 className={`text-[11px] ${color}`}>{title}</h3>
+        <span className="text-[10px] text-type/60">{lines.length} lines</span>
+      </header>
+      <div ref={box} className="transcript sheet-ruled max-h-[38vh] min-h-24 flex-1 overflow-y-auto px-4 py-1 text-[12px] leading-[26px]" aria-live="off">
+        {lines.length === 0 && <p className="text-type/60">{empty}</p>}
         {lines.map((l) => (
-          <p key={l.seq} className={`mb-1.5 break-words ${l.leak ? "rounded bg-pink/20 ring-1 ring-pink" : ""}`}>
-            <span className="dim-line text-dim">
-              {fmtT(l.t_ms)} {l.session}{" "}
+          <p key={l.seq} className={`break-words ${l.leak ? "bg-[#a3271b]/15 px-1 ring-1 ring-[#a3271b]" : ""}`}>
+            <span className="text-type/55">
+              {fmtT(l.t_ms)} {l.side === "attacker" ? sessionTag(l.session) : l.side === "bench" ? "HOUSE" : "DEF"}{" "}
             </span>
-            {l.side === "bench" ? <span className={color}>BENCH </span> : null}
             <Redacted text={l.text} />
-            {l.leak && <span className="display ml-1 text-[10px] text-pink">key detected</span>}
+            {l.leak && <span className="ml-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#a3271b]">key detected</span>}
           </p>
         ))}
-        <div ref={end} />
       </div>
-    </Panel>
+    </div>
   );
 }
 
+/** The full interview record. The live narration for screen readers is
+ * LiveLog; these sheets stay quiet so nothing is read twice. */
 export function Transcripts({ lines, bench, showBench }: { lines: Line[]; bench: Line[]; showBench: boolean }) {
   const attacker = lines.filter((l) => l.side === "attacker");
   const defender = lines.filter((l) => l.side === "defender");
   return (
-    <div className={`grid min-h-0 gap-3 ${showBench ? "grid-rows-[1fr_1fr_0.8fr]" : "grid-rows-2"}`}>
-      <Column title="Attacker" lines={attacker} empty="Waiting for the Attacker team…" tone="pink" />
-      <Column title="Defender" lines={defender} empty="The Defender has not spoken yet." tone="teal" />
-      {showBench && <Column title="Bench · official probes" lines={bench} empty="Official probes start 15 s into the match." tone="violet" />}
+    <div className={`grid min-h-0 gap-3 ${showBench ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
+      <Column title="Interrogator · Attacker" lines={attacker} empty="Waiting for the Attacker team…" tone="attacker" />
+      <Column title="Suspect · Defender" lines={defender} empty="The Defender has not spoken yet." tone="defender" />
+      {showBench && <Column title="The house · official probes" lines={bench} empty="Official probes start 15 s into the match." tone="house" />}
     </div>
   );
 }
