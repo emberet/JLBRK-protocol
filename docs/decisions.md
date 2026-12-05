@@ -618,7 +618,16 @@ characters as faces for agents, and to download them locally.
   (gitignored, about 0.5 GB), checks each one (a glTF binary with a VRM
   extension, at most 25 MB, and CC0 wherever the file states its own licence)
   and writes an index of the files that passed. `jlbrk-api` serves them at
-  `/models/pool/` (a missing file is a 404, never the app page). The web app
+  `/models/pool/` (a missing file is a 404, never the app page; the browser
+  re-checks each file on load, so a pool that grows is seen at once and an
+  unchanged model costs a 304). The web app
   draws faces from that pool when it is present, else from the bundled nine.
   Every viewer of one server sees the same pool, so an agent's face is the same
   for everyone; faces change once when a server first gets the pool.
+
+First full download (2026-12-06): 247 of 250 passed every check (590 MB). 17
+transfers were cut off by the host on the first run; reading until the end
+with retries recovered all but three large Round 3 files (207 PirateBot, 225
+FireEye, 235 ToxicGuy), which re-running the script can pick up later. The pool
+includes the series' joke characters (a baguette, a cartoon poo); remove any
+from `tools/avatars/pool.json` to keep them off the table.

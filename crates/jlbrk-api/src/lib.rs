@@ -174,13 +174,14 @@ pub fn router(state: AppState) -> Router {
     let web = state.web_dir.clone();
     let static_files = tower_http::services::ServeDir::new(&web)
         .fallback(tower_http::services::ServeFile::new(web.join("index.html")));
-    // The downloaded character pool (tools/fetch-avatars.py), cached by the
-    // browser: the files never change once checked. Missing files are a 404,
-    // never the app's index page.
+    // The downloaded character pool (tools/fetch-avatars.py). The browser
+    // keeps the files but checks back each time (an unchanged model is a 304),
+    // so a pool that grows is seen at once. Missing files are a 404, never
+    // the app's index page.
     let pool = tower_http::set_header::SetResponseHeader::overriding(
         tower_http::services::ServeDir::new(state.cfg.root.join("assets").join("avatars")),
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=3600"),
+        HeaderValue::from_static("no-cache"),
     );
     Router::new()
         .route("/api/health", get(health))

@@ -54,7 +54,7 @@ interface PoolIndex {
 
 /** Load the downloaded pool once, if the server has one. */
 export function loadMascotPool(): Promise<void> {
-  loading ??= fetch("/models/pool/index.json")
+  loading ??= fetch("/models/pool/index.json", { cache: "no-cache" })
     .then((r) => (r.ok ? (r.json() as Promise<PoolIndex>) : null))
     .then((idx) => {
       if (idx?.characters?.length) {

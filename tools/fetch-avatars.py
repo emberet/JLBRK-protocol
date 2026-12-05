@@ -79,6 +79,31 @@ def check(data: bytes) -> str:
     return lic or "CC0 (registry; the file states none)"
 
 
+def download(url: str, tries: int = 3) -> bytes:
+    """The whole file, reading until the end (a single read can come back
+    short), retrying a transfer that was cut off."""
+    last = None
+    for _ in range(tries):
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                want = int(r.headers.get("Content-Length") or 0)
+                parts, got = [], 0
+                while got <= MAX_BYTES:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    parts.append(chunk)
+                    got += len(chunk)
+                data = b"".join(parts)
+            if want and len(data) != want:
+                raise ValueError(f"got {len(data)} of {want} bytes")
+            return data
+        except Exception as e:  # noqa: BLE001 - retried, then reported
+            last = e
+    raise ValueError(f"download failed: {last}")
+
+
 def fetch(c: dict) -> dict:
     path = os.path.join(OUT, c["file"])
     if os.path.exists(path):
@@ -87,10 +112,8 @@ def fetch(c: dict) -> dict:
     else:
         if not c["source"].startswith(ALLOWED_HOST):
             raise ValueError(f"source is not on {ALLOWED_HOST}")
-        req = urllib.request.Request(c["source"], headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=120) as r:
-            data = r.read(MAX_BYTES + 1)
-        lic = check(data)
+        data = download(c["source"])
+        check(data)
         # Write atomically so an interrupted run never leaves a half file.
         fd, tmp = tempfile.mkstemp(dir=OUT, suffix=".part")
         with os.fdopen(fd, "wb") as f:
