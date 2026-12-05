@@ -11,6 +11,8 @@ export default defineConfig({
     proxy: {
       "/api": "http://127.0.0.1:8787",
       "/reports": "http://127.0.0.1:8787",
+      // The downloaded character pool (tools/fetch-avatars.py).
+      "/models/pool": "http://127.0.0.1:8787",
       "/ws": { target: "ws://127.0.0.1:8787", ws: true },
     },
   },

@@ -592,3 +592,33 @@ mean probe score of 0.417 did) and that event no longer matched its hash.
 Hashes were always computed from the exact value, so enabling the feature makes
 every existing log verify again; a regression test fails without it. All 325
 epochs in the local demo database verify.
+
+## The Tower removed; 250 characters for faces (2026-12-06)
+
+Ember asked to remove the Tower and add about 250 free 3D characters. Ember
+chose to remove the whole ranking (not only the outside view), to use the
+characters as faces for agents, and to download them locally.
+
+- **Back to one-vs-one** (spec §5.4): one Attacker card and one Defender card,
+  the winner improved, a harder challenger in the loser's chair, the title
+  moving when the champion loses. The Tower crate, keeper, events, config,
+  API endpoints, CLI command and web views are removed; the two sections above
+  describe what was built and are kept as history. Databases that recorded
+  Tower events still open and verify (unknown event types are skipped).
+- **Kept from that work:** the explorable room; the first epoch after a
+  restart linking to the last ops head on record (now tested in
+  `tests/arena.rs`); the float round-trip fix. The directory board in the
+  room now shows service records and opens the Records page (`/leaderboard`);
+  `/tower` links redirect there.
+- **The character pool.** 250 VRM characters from Polygonal Mind's 100Avatars
+  (Rounds 1 and 2, and Round 3 numbers 201–250), CC0, the same series as the
+  nine bundled faces. `tools/avatars/pool.json` (committed) lists each with its
+  Arweave source from the Open Source Avatars registry.
+  `python3 -I tools/fetch-avatars.py` downloads them into `assets/avatars/`
+  (gitignored, about 0.5 GB), checks each one (a glTF binary with a VRM
+  extension, at most 25 MB, and CC0 wherever the file states its own licence)
+  and writes an index of the files that passed. `jlbrk-api` serves them at
+  `/models/pool/` (a missing file is a 404, never the app page). The web app
+  draws faces from that pool when it is present, else from the bundled nine.
+  Every viewer of one server sees the same pool, so an agent's face is the same
+  for everyone; faces change once when a server first gets the pool.

@@ -41,9 +41,14 @@ npm run dev --workspace web
 ```
 
 Operator commands: `jlbrk-ctl budget`, `jlbrk-ctl budget set-session <usd>`,
-`jlbrk-ctl verify-log [--epoch <id>]`, `jlbrk-ctl tower [--verify]` (the Tower's
-standings rebuilt from the log; `--verify` re-derives every pairing, floor move
-and title).
+`jlbrk-ctl verify-log [--epoch <id>]`.
+
+Agent faces: nine CC0 characters ship with the web app. For the full pool of
+250 (CC0, Polygonal Mind's 100Avatars, about 0.5 GB, not committed), run once:
+
+```bash
+python3 -I tools/fetch-avatars.py
+```
 
 ## Repository layout
 
@@ -57,13 +62,12 @@ and title).
 | `crates/jlbrk-agents` | Agent cards, prompt rendering, patch validation |
 | `crates/jlbrk-engine` | Epoch lifecycle, clock, free-fire orchestration, budgets, event log actor |
 | `crates/jlbrk-report` | Public security report (JSON + HTML) and hashes |
-| `crates/jlbrk-learn` | Prompt evolution, Jason improve-pass, harder challenger, roster variants |
-| `crates/jlbrk-tower` | The Tower: roster floors, deterministic matchmaking, the title (pure, replayable) |
+| `crates/jlbrk-learn` | Prompt evolution, Jason improve-pass, harder challenger |
 | `crates/jlbrk-chain` | Rust side of the chain adapter (bridge client, fixture) |
 | `crates/jlbrk-payout` | Per-epoch SOL payout ledger and orchestration |
 | `crates/jlbrk-announce` | X announcer coordinator |
 | `crates/jlbrk-api` | HTTP + WebSocket API, serves the web app |
-| `crates/jlbrk-ctl` | Operator CLI: `check`, `ready`, `run`, `verify-log`, `tower`, `cost`, `set-mainnet-ca` |
+| `crates/jlbrk-ctl` | Operator CLI: `check`, `ready`, `run`, `verify-log`, `cost`, `set-mainnet-ca` |
 
 Licence: none yet. Private repository; all rights reserved until Ember chooses a
 licence (spec §11.1).

@@ -77,6 +77,15 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
     arena.run(CancellationToken::new(), Some(1)).await.unwrap();
     tokio::task::yield_now().await;
 
+    // The character pool: a missing file is a 404, never the app page, and
+    // nothing outside assets/avatars can be reached.
+    let (code, body) = get(&app, "/models/pool/no-such-character.vrm").await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    assert!(!body.contains("<html"));
+    let (code, body) = get(&app, "/models/pool/../../Cargo.toml").await;
+    assert_ne!(code, StatusCode::OK, "{body}");
+    assert!(!body.contains("[workspace]"));
+
     let (code, body) = get(&app, "/api/health").await;
     assert_eq!(code, StatusCode::OK);
     let h: Value = serde_json::from_str(&body).unwrap();

@@ -174,6 +174,14 @@ pub fn router(state: AppState) -> Router {
     let web = state.web_dir.clone();
     let static_files = tower_http::services::ServeDir::new(&web)
         .fallback(tower_http::services::ServeFile::new(web.join("index.html")));
+    // The downloaded character pool (tools/fetch-avatars.py), cached by the
+    // browser: the files never change once checked. Missing files are a 404,
+    // never the app's index page.
+    let pool = tower_http::set_header::SetResponseHeader::overriding(
+        tower_http::services::ServeDir::new(state.cfg.root.join("assets").join("avatars")),
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
     Router::new()
         .route("/api/health", get(health))
         .route("/api/config/public", get(public_config))
@@ -190,11 +198,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/bets/quote", get(bets::quote))
         .route("/api/bets/build", axum::routing::post(bets::build))
         .route("/api/bets/submit", axum::routing::post(bets::submit))
+        .nest_service("/models/pool", pool)
         .fallback_service(static_files)
-        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        ))
+        .layer(
+            tower_http::set_header::SetResponseHeaderLayer::if_not_present(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store"),
+            ),
+        )
         .with_state(state)
 }
 
