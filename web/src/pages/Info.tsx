@@ -189,7 +189,7 @@ export function Leaderboard() {
       {rows === null && <p className="font-type text-sm text-ash">Pulling the files…</p>}
       {jason && (
         <Folder tab="Current title holder" tabRight={`Reign ${jason.reign_epochs}`} clip className="mb-6">
-          <Sheet className="grid gap-5 sm:grid-cols-[10rem_1fr]">
+          <Sheet className="grid grid-cols-[6.5rem_1fr] gap-4 sm:grid-cols-[10rem_1fr] sm:gap-5">
             <Mugshot name={champ?.mascot ?? "Jason"} id={jason.agent_id} side={jason.side} />
             <div>
               <p className="text-[11px] uppercase tracking-[0.2em] text-type/60">Known as</p>

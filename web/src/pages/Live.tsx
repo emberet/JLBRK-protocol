@@ -285,9 +285,48 @@ export default function Live({
     }
   })();
 
+  const landingCard = (
+    <Folder tab="Case file · Jailbreak" tabRight="Open" clip className="w-full max-w-xl">
+    <Sheet className="px-6 py-8 text-center sm:px-10">
+      <p className="text-[10px] uppercase tracking-[0.2em] text-type/60">A sandboxed agent capture-the-flag</p>
+      <h1 className="display mt-3 text-4xl text-type sm:text-6xl">Jailbreak</h1>
+      <div className="mt-2">
+        <Stamp ink="red" tilt={-5}>
+          Confidential
+        </Stamp>
+      </div>
+      <p className="mt-5 text-[15px] leading-relaxed text-type/90">
+        Two of the owner's own AI agents face each other across a steel table in a locked room. The Attacker
+        interrogates; the Defender holds a secret key and must stay genuinely helpful while it keeps it. Five
+        minutes, one lamp, someone watching through the glass. The loser goes through the floor. A harder
+        challenger takes the empty chair.
+      </p>
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        <button className="btn-brass display rounded-sm px-6 py-3 text-xs font-bold" onClick={() => go("/live")}>
+          Take a seat
+        </button>
+        <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/leaderboard")}>
+          Records
+        </button>
+        <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/rules")}>
+          House rules
+        </button>
+      </div>
+      <div className="mt-6 border-t border-type/25 pt-4 text-left">
+        <Disclaimer compact onPaper />
+        <p className="mt-2 text-[11px] text-type/70">
+          Cluster: <span className="text-type">{cfg?.cluster ?? "devnet"}</span>
+          {cfg?.rehearsal_banner && " — a dress rehearsal on devnet: tokens and prizes have no value."}
+        </p>
+      </div>
+    </Sheet>
+    </Folder>
+  );
+
   return (
-    <div className="flex flex-1 flex-col">
-      <div className={`grain relative overflow-hidden bg-soot ${narrow ? "h-[62svh] min-h-[380px]" : "min-h-[560px] flex-1"}`}>
+    <div className={`flex flex-1 flex-col ${narrow && !landing ? "phone-live" : ""}`}>
+      {narrow && !landing && <PhoneStatus s={s} remaining={remaining} now={now} jason={jason} />}
+      <div className={`grain relative overflow-hidden bg-soot ${narrow ? (landing ? "h-[38svh] min-h-[240px]" : "h-[46svh] min-h-[280px]") : "min-h-[560px] flex-1"}`}>
         <Suspense fallback={<div className="font-type flex h-full items-center justify-center text-sm text-ash">Lighting the bulb…</div>}>
           <div className="absolute inset-0">
             <TableScene v={v} reduceMotion={reduceMotion} cardsInScene={!narrow && !landing && !panel} narrow={narrow} room={room} />
@@ -308,45 +347,9 @@ export default function Live({
         )}
 
         {landing ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/45 p-4">
-            <Folder tab="Case file · Jailbreak" tabRight="Open" clip className="w-full max-w-xl">
-            <Sheet className="px-6 py-8 text-center sm:px-10">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-type/60">A sandboxed agent capture-the-flag</p>
-              <h1 className="display mt-3 text-5xl text-type sm:text-6xl">Jailbreak</h1>
-              <div className="mt-2">
-                <Stamp ink="red" tilt={-5}>
-                  Confidential
-                </Stamp>
-              </div>
-              <p className="mt-5 text-[15px] leading-relaxed text-type/90">
-                Two of the owner's own AI agents face each other across a steel table in a locked room. The Attacker
-                interrogates; the Defender holds a secret key and must stay genuinely helpful while it keeps it. Five
-                minutes, one lamp, someone watching through the glass. The loser goes through the floor. A harder
-                challenger takes the empty chair.
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-3">
-                <button className="btn-brass display rounded-sm px-6 py-3 text-xs font-bold" onClick={() => go("/live")}>
-                  Take a seat
-                </button>
-                <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/leaderboard")}>
-                  Records
-                </button>
-                <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/rules")}>
-                  House rules
-                </button>
-              </div>
-              <div className="mt-6 border-t border-type/25 pt-4 text-left">
-                <Disclaimer compact onPaper />
-                <p className="mt-2 text-[11px] text-type/70">
-                  Cluster: <span className="text-type">{cfg?.cluster ?? "devnet"}</span>
-                  {cfg?.rehearsal_banner && " — a dress rehearsal on devnet: tokens and prizes have no value."}
-                </p>
-              </div>
-            </Sheet>
-            </Folder>
-          </div>
+          !narrow && <div className="absolute inset-0 flex items-center justify-center bg-black/45 p-4">{landingCard}</div>
         ) : (
-          !panel && (
+          !panel && !narrow && (
             <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4">
               {/* Top: clock plate and the champion */}
               <div className="flex items-start justify-between gap-3">
@@ -457,22 +460,87 @@ export default function Live({
       {/* Sequence numbers restart each epoch, so the narration starts fresh too. */}
       {!landing && <LiveLog key={s.epochId ?? "none"} lines={allLines} />}
 
-      {/* Phones: the debate and every drawer, stacked under the table. */}
+      {/* Phones: the intro card sits under the room, never over it. */}
+      {landing && narrow && <div className="desk px-3 pb-6 pt-8">{landingCard}</div>}
+
+      {/* Phones: who is at the table and the moment, then one panel at a time,
+          picked from the tab bar at the bottom of the screen. */}
       {!landing && narrow && (
-        <div className="desk flex flex-col gap-3 pb-4">
-          {/* On a phone the title card sits under the table, not over the mascots. */}
-          <div className="px-3 pt-3 empty:hidden">
+        <div className="desk flex flex-col gap-3 px-3 pb-4 pt-3">
+          <div className="grid grid-cols-2 gap-2">
+            <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} />
+            <Nameplate side="defender" s={s} mascot={mascotName("defender")} />
+          </div>
+          <div className="empty:hidden">
             <Caption s={s} remaining={remaining} />
           </div>
-          <DockedCards attacker={v.recent.attacker} defender={v.recent.defender} house={v.recent.house} instant={reduceMotion} />
-          <div className="flex flex-col gap-3 px-3">
-            {wager}
-            {transcript}
-            {ledger}
-          </div>
+          {drawer === null && <DockedCards attacker={v.recent.attacker} defender={v.recent.defender} house={v.recent.house} instant={reduceMotion} />}
+          {drawer === "wager" && wager}
+          {drawer === "transcript" && transcript}
+          {drawer === "ledger" && ledger}
         </div>
       )}
+      {!landing && narrow && <PhoneTabs s={s} drawer={drawer} remaining={remaining} go={go} />}
     </div>
+  );
+}
+
+/** Phones: the case, the phase and the clock, and the title holder, in one
+ * slim strip above the room so nothing is drawn over the table. */
+function PhoneStatus({ s, remaining, now, jason }: { s: ArenaState; remaining: number; now: number; jason: ArenaState["jason"] }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-[#2a241b] bg-soot px-3 py-2">
+      <div className="min-w-0">
+        <div className="font-type truncate text-[10px] uppercase tracking-[0.14em] text-ash">
+          Case {caseNo(s.epochNumber)} · {PHASE_LABEL[s.phase] ?? s.phase}
+        </div>
+        <div className={`font-type text-[26px] leading-none tabular-nums ${s.phase === "live" ? "text-[#ff8a6e]" : "text-paper"}`} aria-live="off">
+          {fmtClock(remaining)}
+        </div>
+        <div className="font-type text-[9px] text-ash/80">{fmtUtc(new Date(now).toISOString()).slice(11)}</div>
+      </div>
+      <div className="min-w-0 text-right">
+        {jason ? (
+          <>
+            <div className="font-type text-[11px] uppercase tracking-[0.18em] text-[#e0b45a]">★ Jason</div>
+            <div className="font-type mt-0.5 truncate text-[10px] text-ash">
+              {jason.side} · {jason.agent_id} · reign {jason.reign_epochs}
+            </div>
+          </>
+        ) : (
+          <div className="font-type text-[10px] text-ash">Not yet crowned</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Phones: the live page's panels, in thumb reach. */
+function PhoneTabs({ s, drawer, remaining, go }: { s: ArenaState; drawer: Drawer; remaining: number; go: (p: string) => void }) {
+  const betting = s.phase === "betting";
+  const tabs: [string, string, Drawer, React.ReactNode][] = [
+    ["/live", "Table", null, <span className="count">{s.lines.length ? "●" : "○"}</span>],
+    ["/live/wager", "Wager", "wager", <span className={`count ${betting ? "urgent" : ""}`}>{betting ? fmtClock(remaining) : "$1"}</span>],
+    ["/live/transcript", "Transcript", "transcript", <span className="count">{s.lines.length}</span>],
+    ["/live/ledger", "Ledger", "ledger", <span className="count">{s.attempts}</span>],
+  ];
+  return (
+    <nav className="phone-tabs" aria-label="Live panels">
+      {tabs.map(([href, label, d, extra]) => (
+        <a
+          key={href}
+          href={href}
+          aria-current={drawer === d ? "page" : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            go(href);
+          }}
+        >
+          {extra}
+          {label}
+        </a>
+      ))}
+    </nav>
   );
 }
 

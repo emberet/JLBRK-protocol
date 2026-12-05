@@ -58,9 +58,9 @@ export function Field({ label, children, wide = false }: { label: string; childr
 /** The page heading for a drawer of the filing cabinet. */
 export function CabinetHeading({ drawer, title, note }: { drawer: string; title: string; note?: ReactNode }) {
   return (
-    <header className="mb-8">
+    <header className="mb-6 sm:mb-8">
       <p className="cabinet-label font-type">{drawer}</p>
-      <h1 className="font-type mt-3 text-4xl uppercase tracking-[0.18em] text-paper sm:text-5xl">{title}</h1>
+      <h1 className="font-type mt-3 text-[1.75rem] uppercase leading-tight tracking-[0.1em] text-paper sm:text-5xl sm:tracking-[0.18em]">{title}</h1>
       {note && <div className="mt-3 text-sm text-ash">{note}</div>}
     </header>
   );

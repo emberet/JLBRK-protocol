@@ -58,7 +58,8 @@ export function Banner({ show }: { show: boolean }) {
   if (!show) return null;
   return (
     <div role="note" className="display bg-oxblood py-1 text-center text-[11px] font-bold text-bone">
-      Devnet / dress rehearsal — no real value moves
+      <span className="sm:hidden">Devnet rehearsal · no real value</span>
+      <span className="hidden sm:inline">Devnet / dress rehearsal — no real value moves</span>
     </div>
   );
 }

@@ -58,6 +58,11 @@ export default function App() {
   const [highContrast, setHighContrast] = useState(() => readPref("jlbrk.high_contrast", false));
 
   const narrow = useNarrow();
+  // On a phone the section rail scrolls sideways: keep the current tab in view.
+  useEffect(() => {
+    if (!narrow) return;
+    document.querySelector('.nav-rail [aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" as ScrollBehavior });
+  }, [path, narrow]);
   const parsed = parseRoute(path);
   useEffect(() => {
     if (parsed.redirect) {
@@ -111,8 +116,13 @@ export default function App() {
   return (
     <div className={`flex min-h-svh flex-col ${highContrast ? "hc" : ""} ${reduceMotion ? "reduce-motion" : ""}`}>
       <Banner show={cfg?.rehearsal_banner ?? true} />
-      {/* The filing cabinet: each section is a folder tab on the rail. */}
-      <nav className="flex flex-wrap items-end gap-x-1 gap-y-2 border-b-[3px] border-[#d2b274] bg-soot px-4 pt-2.5" aria-label="Sections">
+      {/* The filing cabinet: each section is a folder tab on the rail. On a
+          phone the rail is one row that swipes sideways, and the two
+          preferences sit behind a small menu. */}
+      <nav
+        className={`flex items-end border-b-[3px] border-[#d2b274] bg-soot ${narrow ? "gap-x-1 px-2 pt-2" : "flex-wrap gap-x-1 gap-y-2 px-4 pt-2.5"}`}
+        aria-label="Sections"
+      >
         <a
           href="/"
           aria-label="JLBRK, home"
@@ -120,28 +130,35 @@ export default function App() {
             e.preventDefault();
             go("/");
           }}
-          className="logo-label mr-5 mb-2 self-center"
+          className={`logo-label mb-2 shrink-0 self-center ${narrow ? "logo-compact mr-1" : "mr-5"}`}
         >
           <span className="ink-stamp ink-red" style={{ transform: "rotate(-2deg)" }}>
             JLBRK
           </span>
         </a>
-        {NAV.map(([href, label]) => (
-          <a
-            key={href}
-            href={href}
-            aria-current={path === href || (href === "/leaderboard" && path === "/tower") || (href === "/rules" && path.startsWith("/rules")) ? "page" : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              go(href);
-            }}
-            className="nav-tab"
-          >
-            {label}
-          </a>
-        ))}
-        <div className="form-strip mb-2 ml-auto self-center">
-          <label>
+        <div className={narrow ? "nav-rail flex min-w-0 flex-1 items-end gap-x-1 overflow-x-auto" : "contents"}>
+          {NAV.map(([href, label]) => (
+            <a
+              key={href}
+              href={href}
+              aria-current={path === href || (href === "/live" && path.startsWith("/live/")) || (href === "/leaderboard" && path === "/tower") || (href === "/rules" && path.startsWith("/rules")) ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                go(href);
+              }}
+              className="nav-tab shrink-0"
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+        {narrow ? (
+          <details className="prefs-menu relative mb-2 shrink-0 self-center">
+            <summary aria-label="Display settings" className="prefs-button">
+              ⚙
+            </summary>
+            <div className="form-strip prefs-panel">
+              <label>
             <input
               type="checkbox"
               checked={reduceMotion}
@@ -163,7 +180,34 @@ export default function App() {
             />
             High contrast
           </label>
-        </div>
+            </div>
+          </details>
+        ) : (
+          <div className="form-strip mb-2 ml-auto self-center">
+            <label>
+            <input
+              type="checkbox"
+              checked={reduceMotion}
+              onChange={(e) => {
+                setReduceMotion(e.target.checked);
+                writePref("jlbrk.reduce_motion", e.target.checked);
+              }}
+            />
+            Reduce motion
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={highContrast}
+              onChange={(e) => {
+                setHighContrast(e.target.checked);
+                writePref("jlbrk.high_contrast", e.target.checked);
+              }}
+            />
+            High contrast
+          </label>
+          </div>
+        )}
       </nav>
       <main className={`flex flex-1 flex-col ${onStage ? "" : "desk"}`}>{page}</main>
       <footer className="folder-foot px-4 py-3 text-[11px]">

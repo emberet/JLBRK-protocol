@@ -315,7 +315,8 @@ function CameraDirector({
     c.mouseButtons.left = A.ROTATE;
     c.mouseButtons.middle = A.DOLLY;
     c.mouseButtons.right = A.NONE;
-    c.mouseButtons.wheel = A.DOLLY;
+    // On a phone the wheel (a trackpad, or a desktop narrow window) scrolls the page.
+    c.mouseButtons.wheel = narrow ? A.NONE : A.DOLLY;
     c.touches.one = A.TOUCH_ROTATE;
     c.touches.two = A.TOUCH_DOLLY;
     c.touches.three = A.NONE;
@@ -539,7 +540,9 @@ function Stage({ v, animate, overlay, lowPower, room }: { v: VisualState; animat
       {
         phase: v.phase,
         leak: v.leak,
-        animate,
+        // A tall phone screen keeps the wide shot: the over-the-shoulder
+        // close-ups are framed for wide screens and lose a face in portrait.
+        animate: animate && !lowPower,
         speaker: newest ? (newest.side === "attacker" ? "attacker" : "defender") : null,
         seq: newest?.seq ?? null,
         seatMoving: moving.attacker.current || moving.defender.current,
