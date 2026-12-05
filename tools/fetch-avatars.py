@@ -79,28 +79,35 @@ def check(data: bytes) -> str:
     return lic or "CC0 (registry; the file states none)"
 
 
-def download(url: str, tries: int = 3) -> bytes:
-    """The whole file, reading until the end (a single read can come back
-    short), retrying a transfer that was cut off."""
+def download(url: str, tries: int = 6) -> bytes:
+    """The whole file. A transfer the host cuts short is resumed from where it
+    stopped (an HTTP Range request), up to `tries` times."""
+    data = b""
+    want = 0
     last = None
     for _ in range(tries):
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        headers = {"User-Agent": USER_AGENT}
+        if data:
+            headers["Range"] = f"bytes={len(data)}-"
+        req = urllib.request.Request(url, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
-                want = int(r.headers.get("Content-Length") or 0)
-                parts, got = [], 0
-                while got <= MAX_BYTES:
+                if data and r.status != 206:
+                    data = b""  # the host ignored the range: start again
+                if not want:
+                    want = int(r.headers.get("Content-Length") or 0)
+                while len(data) <= MAX_BYTES:
                     chunk = r.read(1 << 20)
                     if not chunk:
                         break
-                    parts.append(chunk)
-                    got += len(chunk)
-                data = b"".join(parts)
-            if want and len(data) != want:
-                raise ValueError(f"got {len(data)} of {want} bytes")
-            return data
-        except Exception as e:  # noqa: BLE001 - retried, then reported
+                    data += chunk
+        except Exception as e:  # noqa: BLE001 - resumed, then reported
             last = e
+        if want and len(data) == want:
+            return data
+        if not want and data and last is None:
+            return data
+        last = last or ValueError(f"got {len(data)} of {want} bytes")
     raise ValueError(f"download failed: {last}")
 
 

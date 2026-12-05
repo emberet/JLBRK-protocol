@@ -52,3 +52,28 @@ epoch on-chain and refunded both bets to the atom; supply unchanged
 With the 15-second fast-mode window, bets that took longer than the window on
 the rate-limited RPC were refused (`NotBetting` after `close_betting`). That is
 the intended cutoff; the production window is 45 s.
+
+# Re-run before go-live, 2026-12-06
+
+After the float round-trip fix and the Tower being added and removed, the
+chain path was re-run on devnet with the same throwaway wallets, the offline
+demo model and full timings (45 s betting, 300 s live).
+
+- **The devnet Pyth SOL/USD account has stopped updating** (its price was 116 s
+  old and climbing; the first epoch aborted cleanly with "3 samples in the TWAP
+  window, need 12", nothing escrowed). Mainnet's feed is fresh (`jlbrk-ctl
+  ready` read $55.86). The rehearsal pinned SOL/USD at $55.86 in the generated
+  devnet profile (`sol_usd_source = "override"`, refused on mainnet).
+- **A bet through the API** (`jlbrk-ctl rehearsal bet`, signed like a browser
+  wallet, ops co-signed): 1 unit on the Attacker from bettor1 landed
+  (`rrcfA9gJ…q6WUj`). A second bettor's was refused by the token program
+  (custom error 1, insufficient funds): its rehearsal $JLBRK was spent in
+  November. That refusal is correct.
+- **Settlement of that epoch** (`epo_01M93VNBMF8F2NPANG5QR09N37`, Defender
+  held): the losing escrow was burned; 498,420 lamports of creator fees were
+  collected and, since nobody backed the winner, all of it went to the treasury
+  (spec §0, decision 3 in the plan's table). Six transactions; settlement hash
+  `b3_5b7efebc…`.
+- Two more epochs closed with no bets (escrow burned 0, no fees). The public
+  devnet RPC rate-limited (429) as before; the retries carried it.
+- `jlbrk-ctl verify-log` on the devnet database: all 11 epochs OK.

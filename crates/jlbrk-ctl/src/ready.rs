@@ -501,6 +501,9 @@ pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: boo
     // The data directory is fresh or already this cluster's (never a devnet save).
     l.checks.push(data_dir_check(cfg));
 
+    // Agent faces: the downloaded character pool, so no two agents share a face.
+    l.checks.push(faces_check(root));
+
     // Budget and model pins.
     match cfg.budget_caps() {
         Ok(caps) if caps.session.0 > 0 && caps.epoch <= caps.session => l.push(
@@ -561,6 +564,32 @@ pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: boo
         },
     );
     l
+}
+
+/// The character pool on this machine (`tools/fetch-avatars.py`). Without it
+/// the site still runs, with nine bundled faces that repeat, so it is a warning.
+fn faces_check(root: &Path) -> Check {
+    let count = |p: std::path::PathBuf| -> Option<usize> {
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+        Some(v["characters"].as_array()?.len())
+    };
+    let wanted = count(root.join("tools/avatars/pool.json")).unwrap_or(0);
+    let check = |status, detail: String| Check {
+        status,
+        item: "faces".into(),
+        detail,
+    };
+    match count(root.join("assets/avatars/index.json")) {
+        None | Some(0) => check(
+            Status::Warn,
+            "character pool not downloaded: agents share 9 faces; run python3 -I tools/fetch-avatars.py".into(),
+        ),
+        Some(n) if n < wanted => check(
+            Status::Warn,
+            format!("{n} of {wanted} characters downloaded; re-run python3 -I tools/fetch-avatars.py for the rest"),
+        ),
+        Some(n) => check(Status::Pass, format!("{n} characters for agent faces")),
+    }
 }
 
 fn data_dir_check(cfg: &Config) -> Check {

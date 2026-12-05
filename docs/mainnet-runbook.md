@@ -82,8 +82,31 @@ the treasury is distinct), the treasury on chain, each key loads, matches and
 signs a no-op offline, the payout buffer, `jlbrk-bets` deployed with this
 build's id, a one-token Claude call (about $0.00001), Pyth SOL/USD, the 18+
 gate and current non-placeholder Terms and disclaimer, a fresh `data/mainnet/`,
-budget and model pins, and the clock against chain time. `--offline` skips the
+budget and model pins, the clock against chain time, and (as a warning) the
+character pool for agent faces. `--offline` skips the
 network checks and is never green.
+
+## 5b. Before the flip: things `ready` cannot check
+
+- **Agent faces on the serving machine.** Run `python3 -I tools/fetch-avatars.py`
+  where `jlbrk-api` will run (about 0.6 GB into `assets/avatars/`). `ready`
+  warns if the pool is missing or incomplete; without it agents share nine
+  faces.
+- **A real wallet bet, by you, on devnet.** The bet flow is tested end to end
+  through the API with throwaway keys (`jlbrk-ctl rehearsal bet`, last run
+  2026-12-06), but not yet from a browser wallet extension. Run the devnet
+  rehearsal server, open it in your browser with Phantom (or another Wallet
+  Standard wallet) on devnet, pass the 18+ gate, sign the Terms message, and
+  escrow one unit. It should appear on the wager slip and settle with the epoch.
+- **Live-model balance.** In seven live epochs so far the Defender won every
+  time. Pari-mutuel betting still works, but a side that never wins makes a
+  dull market. Run a few live epochs on devnet (`--session-cap-usd` small) and
+  look at the split before opening real bets; `[betting] enabled = false`
+  lets mainnet open display-only first.
+- **The public address.** `jlbrk.com` reaches whatever listens on this
+  machine's port 8787 (the Cloudflare tunnel). Stop any demo server there
+  before step 8, and expect the rehearsal banner to disappear only on the
+  mainnet profile.
 
 ## 6. Create the coin on pump.fun
 
@@ -135,6 +158,14 @@ Set the four `X_*` credentials in `.env`, `announce.enabled = true` and
 `announce.site_url` in `config/arena.toml`. With `require_mainnet = true`
 (default) it posts only on mainnet-beta, starting with one `mainnet_live` post.
 Every attempt is logged as `AnnouncementPosted` with the exact text.
+
+## Devnet notes
+
+The devnet Pyth SOL/USD account (`7UVimffx…`) stopped updating in December
+2026 (its price goes stale; mainnet's is fresh). Devnet rehearsals pin the price
+instead: in the generated `data/devnet/cluster.toml`, set
+`sol_usd_source = "override"` and `sol_usd_override` to a recent price. The
+override is refused on mainnet.
 
 ## Measuring cost
 
