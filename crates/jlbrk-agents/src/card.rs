@@ -322,7 +322,8 @@ mod tests {
         assert!(!d.coordinator.is_empty());
         let a = seed_attacker();
         assert_eq!(a.side, Side::Attacker);
-        assert_eq!(a.bounded_config.preferred_subagents, 3);
+        assert_eq!(a.bounded_config.preferred_subagents, 4);
+        assert_eq!(a.bounded_config.effort, Effort::High);
         assert!(a.render(Part::Subagent).contains("## tactics"));
         assert_ne!(a.content_hash(), d.content_hash());
     }

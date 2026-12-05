@@ -12,8 +12,8 @@ use jlbrk_core::config::Config;
 use jlbrk_core::event::{EventKind, EvolutionApplied, EvolutionJob, EvolutionProposed, Stream};
 use jlbrk_core::side::{Ledger, Side};
 use jlbrk_learn::{
-    JasonState, Proposal, apply_proposal, as_challenger, challenger_brief, evolve_system,
-    improve_brief, proposal_schema,
+    JasonState, Proposal, as_challenger, challenger_brief, evolve_system, improve_brief,
+    proposal_schema,
 };
 use jlbrk_llm::{Message, Purpose, SystemBlock};
 use jlbrk_report::{Report, narrative_brief};
@@ -121,12 +121,23 @@ impl Evolver {
                     .and_then(|v| serde_json::from_value::<Proposal>(v).ok())
                     .ok_or_else(|| "unreadable proposal".to_string())
                     .and_then(|p| {
-                        apply_proposal(
+                        let n = p.ops.len();
+                        jlbrk_learn::apply_within_budget(
                             card,
                             &p,
                             max_ratio,
                             self.cfg.arena.fairness.max_prompt_chars,
                         )
+                        .map(|(next, dropped)| {
+                            if dropped > 0 {
+                                tracing::info!(
+                                    "evolution kept {} of {n} ops within the {:.2} change cap",
+                                    n - dropped,
+                                    max_ratio
+                                );
+                            }
+                            next
+                        })
                         .map_err(|e| e.to_string())
                     }),
             };
@@ -171,7 +182,9 @@ impl Evolver {
                 Ok(next) => return Some(next),
                 Err(r) => {
                     feedback = format!(
-                        "\n\nYour previous proposal was rejected: {r}. Propose fewer, smaller ops that respect every rule."
+                        "\n\nYour previous proposal was rejected: {r}. {} Propose fewer, smaller ops \
+                         that respect every rule; appends to existing sections are the safest.",
+                        jlbrk_learn::budget_line(card, max_ratio)
                     );
                 }
             }

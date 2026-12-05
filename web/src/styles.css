@@ -805,18 +805,8 @@ a.folder:focus-visible .folder-tab {
   }
 }
 
-/* A title card that stutters like the lamp when the key comes out. */
-@keyframes flicker {
-  0%, 18%, 22%, 26%, 54%, 58%, 100% {
-    opacity: 1;
-  }
-  20%, 24%, 56% {
-    opacity: 0.35;
-  }
-}
-
+/* The title card when the key comes out: a red edge, no strobing. */
 .flicker {
-  animation: flicker 1.8s linear 2;
   border-color: rgb(214 90 75 / 0.75);
 }
 

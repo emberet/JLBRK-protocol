@@ -272,7 +272,9 @@ pub fn apply(
 }
 
 /// Fraction of the original prompt's characters that a patch adds or removes.
-/// Used for the evolution diff caps (`max_changed_ratio`).
+/// Used for the evolution diff caps (`max_changed_ratio`). An append or
+/// prepend counts only the new text; a replacement counts the longer of the
+/// old and new section (each changed character once, not twice).
 pub fn changed_ratio(before: &[Section], after: &[Section]) -> f64 {
     let original: usize = before.iter().map(|s| s.text.chars().count()).sum();
     let mut changed = 0usize;
@@ -286,7 +288,7 @@ pub fn changed_ratio(before: &[Section], after: &[Section]) -> f64 {
                 if at.contains(bt) {
                     changed += at.chars().count() - bt.chars().count();
                 } else {
-                    changed += bt.chars().count() + at.chars().count();
+                    changed += bt.chars().count().max(at.chars().count());
                 }
             }
         }

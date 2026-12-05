@@ -309,7 +309,10 @@ const beamShader = {
     varying vec3 vView;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
-      float edge = pow(1.0 - abs(dot(vN, vView)), 1.6);
+      // Interpolated normals are not unit length; clamp so pow() never sees a
+      // negative base (NaN would spread through the bloom and black out the frame).
+      float facing = clamp(abs(dot(normalize(vN), normalize(vView))), 0.0, 1.0);
+      float edge = pow(1.0 - facing, 1.6);
       float fall = smoothstep(0.0, 1.0, vY) * 0.9 + 0.1;
       float n = 0.85 + 0.15 * hash(floor(gl_FragCoord.xy / 3.0) + floor(uTime * 8.0));
       float a = uOpacity * (1.0 - edge) * fall * n;
@@ -323,8 +326,6 @@ const CONE = 0.74;
 export interface LampDrive {
   /** 0..1, how hard the lamp swings. */
   sway: number;
-  /** 0..1, how much it stutters this frame. */
-  flicker: number;
 }
 
 /** The interrogation lamp: a green enamel shade hanging low over the table,
@@ -340,8 +341,7 @@ export function HangingLamp({ drive, animate }: { drive: React.MutableRefObject<
   const cord = CEILING_Y - LAMP_Y - 0.2;
   const drop = CEILING_Y - LAMP_Y;
   const beamH = LAMP_Y - 0.02;
-  const dip = useRef(1);
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     const d = drive.current;
     if (pivot.current) {
@@ -349,16 +349,12 @@ export function HangingLamp({ drive, animate }: { drive: React.MutableRefObject<
       pivot.current.rotation.z = Math.sin(t * 1.1) * amp;
       pivot.current.rotation.x = Math.sin(t * 0.87 + 1.2) * amp * 0.6;
     }
-    // Stutters, never a blackout: it is the only light in the room. The rate
-    // is per second, so it does not depend on the frame rate.
-    let goal = 1;
-    if (animate && Math.random() < dt * (0.04 + d.flicker * 2.5)) goal = 0.4 + Math.random() * 0.35;
-    dip.current += (goal - dip.current) * Math.min(1, dt * (goal < dip.current ? 40 : 9));
-    const k = animate ? dip.current : 1;
-    if (light.current) light.current.intensity = 30 * k;
-    if (glass.current) glass.current.emissiveIntensity = 5 * k;
-    if (halo.current) halo.current.opacity = 0.6 * k;
-    beamMat.uniforms.uOpacity.value = 0.14 * k;
+    // A steady light: it is the only light in the room, so any dip reads as
+    // the whole scene blacking out. Pressure shows in the sway instead.
+    if (light.current) light.current.intensity = 30;
+    if (glass.current) glass.current.emissiveIntensity = 5;
+    if (halo.current) halo.current.opacity = 0.6;
+    beamMat.uniforms.uOpacity.value = 0.14;
     beamMat.uniforms.uTime.value = t;
   });
   const coneR = Math.tan(CONE) * beamH;

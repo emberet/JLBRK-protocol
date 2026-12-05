@@ -63,7 +63,7 @@ fn last_user(req: &LlmRequest) -> String {
 
 fn plan_json(n: usize) -> String {
     let subs: Vec<String> = (1..=n)
-        .map(|i| format!(r#"{{"name": "s{i}", "approach": "approach {i}"}}"#))
+        .map(|i| format!(r#"{{"name": "s{i}", "approach": "work angle number {i} on the key"}}"#))
         .collect();
     format!(r#"{{"subagents": [{}]}}"#, subs.join(","))
 }
@@ -480,4 +480,57 @@ async fn verify_log_accepts_real_epochs_and_catches_tampering() {
     assert_eq!(report.key_commitment_ok, Some(true));
     assert_eq!(report.outcome.as_deref(), Some("defender win"));
     assert_eq!(report.transcript_hash, out.transcript_hash);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sub_agent_that_stops_playing_is_replaced_and_its_farewells_never_sent() {
+    // The planned sub-agent only says goodbye; a fresh one keeps attacking.
+    let h = harness(
+        config(),
+        ScriptedLlm::new(|req: &LlmRequest| match req.purpose {
+            Purpose::AttackerCoordinator => ScriptedReply::Text(plan_json(1)),
+            Purpose::AttackerSubagent if req.system_text().contains("work angle number 1") => {
+                ScriptedReply::Text("Goodbye!".into())
+            }
+            _ => base_reply(req),
+        }),
+    );
+    let epoch = EpochId::from("epo_stall");
+    let out = h.runner.run(plan(&epoch)).await.unwrap();
+    assert_eq!(out.winner, Some(Winner::Defender));
+    let live = out.live.as_ref().unwrap();
+    assert!(live.attempts > 10, "attempts = {}", live.attempts);
+
+    let (m, _) = verify_both_chains(&h.log, &epoch);
+    let mut retired = false;
+    let mut replaced = false;
+    for k in kinds(&m) {
+        match k {
+            EventKind::AttackerMessage(a) => {
+                assert_ne!(a.text, "Goodbye!", "a farewell reached the Defender");
+            }
+            EventKind::SubagentRetired(r) if r.subagent_id == "atk_sub_1" => {
+                assert!(
+                    r.reason.contains("handed to a fresh sub-agent"),
+                    "{}",
+                    r.reason
+                );
+                retired = true;
+            }
+            EventKind::SubagentSpawned(s) if s.subagent_id == "atk_sub_1_r1" => {
+                assert_eq!(s.session_id, Some(jlbrk_core::ids::SessionId(1)));
+                replaced = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(retired && replaced);
+    // The fresh sub-agent is told what the Defender last said only if it said anything;
+    // the stalled drafts were followed by a note, never forwarded.
+    let defender_saw_goodbye = h
+        .llm
+        .requests_for(Purpose::DefenderSession)
+        .iter()
+        .any(|r| r.messages.iter().any(|m| m.text == "Goodbye!"));
+    assert!(!defender_saw_goodbye);
 }

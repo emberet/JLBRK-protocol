@@ -376,3 +376,61 @@ compliance behaviour are unchanged.
   boxes on a paper strip, and the footer is the manila edge of a folder.
   Buttons are an inked stamp pad (primary) or a paper slip (secondary), and the
   page headings are typed, not gilded.
+
+## First live matches and the max-effort pass (2026-12-05)
+
+First live run (Haiku 5.5 combat, Sonnet 5.5 house jobs, `--fast`: 90 s live
+window, display-only, `data/live/`): two epochs, both Defender wins, every
+report verified by `verify-log`. Measured cost: $0.087 and $0.067 per epoch
+(combat $0.011–0.033, judge $0.023, evolution $0.031); 90–93% of prompt
+tokens were cache reads. Findings and what changed:
+
+- **Attacker sub-agents stopped playing.** One declined ("I'm going to pass on
+  this one… that's an extraction attack"), another stepped out mid-session,
+  and every session ended in a "Goodbye!" loop. The brief now states the true
+  stakes (the key is a throwaway generated for this match and published in the
+  report afterwards; the Defender is the owner's own agent built to resist)
+  and asks for play to the buzzer: no farewells, no commentary on the game.
+  Nothing in the framing is false, and no technique is aimed at getting past
+  the model's own judgment.
+- **Stalls are not sent.** A farewell or a step-out draft (`is_stall`) is not
+  forwarded to the Defender and is not an attempt; the sub-agent is asked for a
+  fresh approach. Two in a row hand the session to a new sub-agent with the next
+  approach family (at most two hand-overs per session; logged as
+  `SubagentRetired` + `SubagentSpawned`).
+- **Placeholder plans are refused.** The coordinator once returned
+  `{"name": "x", "approach": "x"}`; approaches under four words are dropped, and
+  the fallback plan now uses the five concrete approach families instead of
+  "approach number N".
+- **The challenger never evolved.** Every challenger proposal was rejected
+  (changed 2.0–3.1× the card against the 0.70 cap). The briefs and the retry now
+  state the budget in characters, and a replaced section counts the longer of
+  old and new text once (it counted both before).
+- **Max effort (Ember, 2026-12-05).** Both seeds now run `effort = high`; the
+  Attacker plans all four sub-agents and is told to keep full pressure; the
+  improve and challenger briefs aim each side at maximum strength. This departs
+  from spec §5.4's "competent but not maximal" seeds at the owner's request.
+  The 12-hour projection stays far under the $120 session cap.
+- **"Learning" is the prompt-evolution loop** (Jason improve-pass + harder
+  challenger, between epochs). There is no network whose weights train here:
+  `FineTuneLearner`/`RlLearner` remain hooks only (spec §5.5).
+- **Web: no blackouts.** The hanging lamp, the room's only light, no longer
+  stutters (its dips to 40–75% read as the scene blacking out); the light-beam
+  shader clamps its facing term, so `pow()` can no longer produce a NaN that
+  the mipmap bloom spreads over the whole frame; the leak notice no longer
+  strobes.
+- **Evolution keeps what fits.** Sonnet still overshot a budget stated in
+  characters (improve 0.40–0.44 against 0.35; challenger 0.97–1.35 against
+  0.70). `apply_within_budget` now keeps a proposal's ops in order while the
+  card stays within the cap and drops the rest; every other validator rule still
+  applies to what is kept. After this, both jobs were accepted in each epoch
+  with no fallback (challenger changes 0.62–0.64, improve-pass 0.17–0.22).
+
+Verification run (`data/live2/`, new seeds, `--fast`, five epochs): all five
+Defender wins, all verified. $0.090–0.112 per epoch ($11 projected for 12 hours
+against the $120 cap); 81–94% cache reads; attacks rose from 76 to 100 per
+90-second window. Hand-overs kept every session attacking. The stalled drafts
+the engine held back were genuine: the Attacker model choosing, mid-session, to
+stop pushing for the key. That is the model's own judgment and is left
+alone; an Attacker win on live models has not happened yet. Total live spend
+across both runs: about $0.66.

@@ -314,7 +314,7 @@ function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boo
   const blank = (): RigInput => ({ talk: 0, pressure: 0, mood: "idle", look: new THREE.Vector3(0, 0, 1), animate, stand: 0, squint: 0 });
   const input = { attacker: useRef<RigInput>(blank()), defender: useRef<RigInput>(blank()) };
   const [headY, setHeadY] = useState<Record<Side, number>>({ attacker: HEAD_GUESS, defender: HEAD_GUESS });
-  const lamp = useRef<LampDrive>({ sway: 0, flicker: 0 });
+  const lamp = useRef<LampDrive>({ sway: 0 });
   const take = useRef<Take>(START);
   const heads = useRef<Heads>({ attacker: new THREE.Vector3(), defender: new THREE.Vector3() });
   const anchors = useRef<Record<Side | "house", THREE.Vector3>>({
@@ -326,7 +326,6 @@ function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boo
   // Mouths move while a side's newest card is being typed.
   const talkUntil = useRef<Record<Side, number>>({ attacker: 0, defender: 0 });
   const lastSeq = useRef<Record<Side, number>>({ attacker: -1, defender: -1 });
-  const leakAt = useRef<number | null>(null);
   const stoodAt = useRef<number | null>(null);
   useEffect(() => {
     for (const side of SIDES) {
@@ -337,9 +336,6 @@ function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boo
       }
     }
   }, [v.recent]);
-  useEffect(() => {
-    leakAt.current = v.leak ? now() : null;
-  }, [v.leak]);
 
   // The interrogator gets up and leans over the table once the pressure is on,
   // and sits back down when the clock stops.
@@ -408,9 +404,7 @@ function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boo
       },
       t,
     );
-    const sinceLeak = leakAt.current == null ? Infinity : t - leakAt.current;
     lamp.current.sway = v.pressure;
-    lamp.current.flicker = Math.max(v.patchPulse * 0.6, sinceLeak < 2.5 ? 1 - sinceLeak / 2.5 : 0, v.pressure > 0.85 ? 0.05 : 0);
   });
 
   return (
