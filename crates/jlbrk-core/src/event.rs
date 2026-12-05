@@ -234,6 +234,10 @@ pub enum EventKind {
     EvolutionProposed(EvolutionProposed),
     EvolutionApplied(EvolutionApplied),
     JasonTitled(JasonTitled),
+    // the Tower (ranking across matches)
+    MatchPaired(MatchPaired),
+    TowerUpdated(TowerUpdated),
+    TowerRoster(TowerRoster),
     AnnouncementPosted(AnnouncementPosted),
     EpochClosed(EpochClosed),
     EpochAborted(EpochAborted),
@@ -281,7 +285,7 @@ impl EventKind {
             | LiveEnded(_)
             | KeyRevealed(_)
             | ScoresComputed(_) => Stream::Match,
-            ArenaPaused(_) | ArenaResumed(_) => Stream::Arena,
+            ArenaPaused(_) | ArenaResumed(_) | TowerRoster(_) => Stream::Arena,
             // Budget and provider events follow the phase they happen in; the
             // emitter picks the stream explicitly. Ops is the safe default.
             _ => Stream::Ops,
@@ -719,6 +723,10 @@ pub struct PayoutFailed {
 pub enum EvolutionJob {
     JasonImprove,
     Challenger,
+    /// Tower: the loser of a match is reworked under its own id.
+    Rework,
+    /// Tower: a new agent bred to replace a retired one.
+    Entrant,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -749,6 +757,95 @@ pub struct JasonTitled {
     pub previous_agent_id: Option<String>,
     /// True when the title moved to a different agent this epoch.
     pub changed: bool,
+}
+
+// ---------------------------------------------------------------------------
+// The Tower: a persistent roster that climbs and drops floors
+// ---------------------------------------------------------------------------
+
+/// The Tower's rules, as recorded when the roster opens (so a replay never
+/// depends on today's config).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TowerRules {
+    pub floors: u32,
+    pub roster_per_side: u32,
+    pub win_floors: u32,
+    pub decisive_win_floors: u32,
+    pub loss_floors: u32,
+    /// An Attacker win is decisive when the key leaks before this fraction of the match.
+    pub decisive_leak_frac: f64,
+    /// A Defender win is decisive when its skill score is at least this (and not low-confidence).
+    pub decisive_defender_score: f64,
+    /// Losses on floor 1 (without a win in between) before an agent retires.
+    pub retire_after_floor1_losses: u32,
+}
+
+/// An agent joining the Tower.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TowerEntrant {
+    pub agent_id: String,
+    pub side: Side,
+    pub version: u32,
+    /// The card it was bred from (`id@vN`), if any.
+    pub parent: Option<String>,
+    pub card_hash: String,
+    pub floor: u32,
+}
+
+/// The roster opens (arena stream, before the first Tower epoch).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TowerRoster {
+    pub reason: String,
+    pub before_epoch_number: u64,
+    pub rules: TowerRules,
+    pub entrants: Vec<TowerEntrant>,
+    /// The title holder carried over from before the Tower, if any.
+    pub jason: Option<JasonRef>,
+}
+
+/// One side of a pairing, as it stood when the match was scheduled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TowerSeat {
+    pub agent_id: String,
+    pub version: u32,
+    pub floor: u32,
+    pub wins: u32,
+    pub losses: u32,
+}
+
+/// Who fights this epoch (ops stream, right after `EpochScheduled`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchPaired {
+    pub epoch_number: u64,
+    pub attacker: TowerSeat,
+    pub defender: TowerSeat,
+    /// blake3 of the previous epoch's ops head and this epoch's number.
+    pub seed: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TowerMove {
+    pub agent_id: String,
+    pub side: Side,
+    pub from_floor: u32,
+    pub to_floor: u32,
+    pub wins: u32,
+    pub losses: u32,
+    /// Positive: wins in a row. Negative: losses in a row.
+    pub streak: i32,
+}
+
+/// Floors after a completed match (ops stream, before `JasonTitled` and `EpochClosed`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TowerUpdated {
+    pub epoch_number: u64,
+    pub winner: TowerMove,
+    pub loser: TowerMove,
+    pub decisive: bool,
+    /// The loser, if it retired.
+    pub retired: Option<String>,
+    /// Its replacement, joining on floor 1.
+    pub entered: Option<TowerEntrant>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

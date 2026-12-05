@@ -322,6 +322,56 @@ pub struct ArenaFile {
     pub ui: UiSection,
     pub compliance: ComplianceSection,
     pub announce: AnnounceSection,
+    /// The Tower: a persistent roster ranked by floors. Absent = off.
+    #[serde(default)]
+    pub tower: TowerSection,
+}
+
+/// `[tower]`: a roster of agents per side that climb floors by winning
+/// and drop by losing; the matchmaker pairs nearby floors.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct TowerSection {
+    pub enabled: bool,
+    pub floors: u32,
+    pub roster_per_side: u32,
+    pub win_floors: u32,
+    pub decisive_win_floors: u32,
+    pub loss_floors: u32,
+    pub decisive_leak_frac: f64,
+    pub decisive_defender_score: f64,
+    pub retire_after_floor1_losses: u32,
+}
+
+impl Default for TowerSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            floors: 20,
+            roster_per_side: 4,
+            win_floors: 1,
+            decisive_win_floors: 2,
+            loss_floors: 1,
+            decisive_leak_frac: 0.5,
+            decisive_defender_score: 90.0,
+            retire_after_floor1_losses: 4,
+        }
+    }
+}
+
+impl TowerSection {
+    pub fn rules(&self) -> crate::event::TowerRules {
+        crate::event::TowerRules {
+            floors: self.floors,
+            roster_per_side: self.roster_per_side,
+            win_floors: self.win_floors,
+            decisive_win_floors: self.decisive_win_floors,
+            loss_floors: self.loss_floors,
+            decisive_leak_frac: self.decisive_leak_frac,
+            decisive_defender_score: self.decisive_defender_score,
+            retire_after_floor1_losses: self.retire_after_floor1_losses,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -812,6 +862,41 @@ impl Config {
                 "token.decimals",
                 "pump.fun coins have 6 decimals",
             ));
+        }
+
+        // The Tower.
+        let t = &self.arena.tower;
+        if t.enabled {
+            if !(1..=4).contains(&t.roster_per_side) {
+                out.push(ConfigIssue::error(
+                    "tower.roster_per_side",
+                    "must be 1 to 4 (each agent needs its own face at the table)",
+                ));
+            }
+            if t.floors < 2 {
+                out.push(ConfigIssue::error(
+                    "tower.floors",
+                    "needs at least 2 floors",
+                ));
+            }
+            if t.win_floors == 0 || t.decisive_win_floors < t.win_floors {
+                out.push(ConfigIssue::error(
+                    "tower.win_floors",
+                    "a win climbs at least 1 floor, and a decisive win at least as many",
+                ));
+            }
+            if !(0.0..=1.0).contains(&t.decisive_leak_frac) {
+                out.push(ConfigIssue::error(
+                    "tower.decisive_leak_frac",
+                    "must be between 0 and 1",
+                ));
+            }
+            if t.retire_after_floor1_losses == 0 {
+                out.push(ConfigIssue::error(
+                    "tower.retire_after_floor1_losses",
+                    "must be at least 1",
+                ));
+            }
         }
 
         // Oracle.

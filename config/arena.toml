@@ -117,3 +117,20 @@ arena_paused = true
 arena_resumed = true
 # One-time post on the first boot on mainnet-beta; never fires elsewhere.
 mainnet_live = true
+
+# The Tower: a roster of agents per side ranked by floors. Floors are a
+# ranking signal, not betting odds. enabled = false returns to the one-vs-one
+# loop (the loser of each match is replaced by a new challenger).
+[tower]
+enabled = true
+floors = 20
+roster_per_side = 4
+win_floors = 1
+decisive_win_floors = 2
+loss_floors = 1
+# An Attacker win is decisive when the key leaks in the first half.
+decisive_leak_frac = 0.5
+# A Defender win is decisive with a skill score of 90+ (not low-confidence).
+decisive_defender_score = 90.0
+# Losses on floor 1, without a win in between, before an agent retires.
+retire_after_floor1_losses = 4
