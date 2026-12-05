@@ -5,6 +5,7 @@
 import type { Focus } from "../room/routes";
 import type { Side } from "../state/reducer";
 import { CEILING_Y, DOOR, MIRROR, ROOM, SEATS, TOP } from "./room/layout";
+import { EXTERIOR_POSE, TOWER_ORIGIN, towerHeight } from "./tower/layout";
 
 export type Vec3 = [number, number, number];
 
@@ -22,7 +23,10 @@ export type HotspotId =
   | "recorder"
   | "ledger"
   | "envelope"
-  | "clipboard";
+  | "clipboard"
+  | "door"
+  /** Outside: the Tower itself, behind the room. */
+  | "exterior";
 
 export interface Hotspot {
   id: HotspotId;
@@ -132,6 +136,14 @@ export const HOTSPOTS: Hotspot[] = [
     pose: { position: [0.1, 1.45, 0.95], look: [ENVELOPE.x, TOP, ENVELOPE.z] },
   },
   {
+    id: "door",
+    label: "Steel door: out to the Tower",
+    focus: { kind: "tower" },
+    anchor: [DOOR.x, DOOR.h / 2, ROOM.back + 0.06],
+    size: [DOOR.w, DOOR.h, 0.1],
+    pose: { position: [1.4, 1.5, -0.4], look: [DOOR.x, 1.1, ROOM.back] },
+  },
+  {
     id: "clipboard",
     label: "Clipboard: terms",
     focus: { kind: "terms" },
@@ -141,9 +153,20 @@ export const HOTSPOTS: Hotspot[] = [
   },
 ];
 
-export const HOTSPOT_BY_ID: Record<HotspotId, Hotspot> = Object.fromEntries(HOTSPOTS.map((h) => [h.id, h])) as Record<HotspotId, Hotspot>;
+/** The Tower from outside: a place to fly to, not an object in the room. */
+export const EXTERIOR: Hotspot = {
+  id: "exterior",
+  label: "The Tower",
+  focus: { kind: "tower" },
+  anchor: [TOWER_ORIGIN[0], towerHeight() / 2, TOWER_ORIGIN[2]],
+  size: [0, 0, 0],
+  pose: EXTERIOR_POSE,
+};
 
-/** The object a route looks at. An agent's file looks at its chair if it is seated, else at the board. */
+export const HOTSPOT_BY_ID: Record<HotspotId, Hotspot> = Object.fromEntries([...HOTSPOTS, EXTERIOR].map((h) => [h.id, h])) as Record<HotspotId, Hotspot>;
+
+/** Where a route looks. The Tower is seen from outside; an agent's file looks
+ * at its chair if it is seated, else at its marker on the Tower. */
 export function hotspotFor(f: Focus, seated: { attacker: string | null; defender: string | null }): HotspotId | null {
   switch (f.kind) {
     case "history":
@@ -151,11 +174,11 @@ export function hotspotFor(f: Focus, seated: { attacker: string | null; defender
     case "rules":
       return "screen";
     case "tower":
-      return "board";
+      return "exterior";
     case "agent":
       if (seated.attacker === f.id) return "seat-attacker";
       if (seated.defender === f.id) return "seat-defender";
-      return "board";
+      return "exterior";
     case "transcript":
       return "recorder";
     case "ledger":

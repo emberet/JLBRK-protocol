@@ -12,7 +12,7 @@ import { INITIAL, camReduce } from "../scene/cameraMode";
 import { hotspotFor } from "../scene/hotspots";
 import { MASCOTS, facesFor } from "../scene/mascot/assign";
 import type { RoomControl } from "../scene/TableScene";
-import { useRosterFaces, useTower } from "../state/tower";
+import { TIER_LABEL, tierOf, useRosterFaces, useTower } from "../state/tower";
 import { History, Terms } from "./Info";
 import { AgentFileView, RulesSlides, TowerFile } from "./Tower";
 
@@ -38,10 +38,16 @@ function Nameplate({ side, s, mascot, go }: { side: Side; s: ArenaState; mascot:
   const seat = s.seats[side];
   const paired = s.pairing?.[side];
   const floor = paired && seat && paired.agentId === seat.agentId ? paired.floor : null;
+  const tier = floor != null ? tierOf(floor) : null;
   const isJason = !!s.jason && !!seat && s.jason.agent_id === seat.agentId;
   const right = side === "defender";
   return (
-    <Slip tab={side === "attacker" ? "Interrogator · Attacker" : "Suspect · Defender"} align={right ? "right" : "left"} tilt={right ? 0.8 : -0.8} className="pointer-events-auto">
+    <Slip
+      tab={`${side === "attacker" ? "Interrogator · Attacker" : "Suspect · Defender"}${tier && tier !== "lobby" && tier !== "lower" ? ` · ${TIER_LABEL[tier]}` : ""}`}
+      align={right ? "right" : "left"}
+      tilt={right ? 0.8 : -0.8}
+      className={`pointer-events-auto ${tier ? `tier-${tier}` : ""}`}
+    >
       <div className={`flex items-center gap-2 ${right ? "justify-end" : ""}`}>
         <span className={`text-sm ${side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}`}>{seat ? (mascot ?? "—") : "Empty chair"}</span>
         {isJason && (
@@ -96,6 +102,11 @@ function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
     title = "The envelope is sealed";
     ink = "blue";
     sub = s.keyFingerprint ? `Fingerprint ${s.keyFingerprint.slice(3, 15)}…` : null;
+  } else if (s.pairing && s.pairing.bout !== "ranked" && ["scheduled", "betting", "lock_in", "live"].includes(s.phase)) {
+    title = s.pairing.bout === "summit" ? "The Summit" : "Title bout";
+    ink = "red";
+    sub = s.pairing.stake ? `For the penthouse, floor ${s.pairing.floor ?? 100}.` : "For a master's floor.";
+    if (s.phase === "betting") sub += ` Betting closes in ${fmtClock(remaining)}.`;
   } else if (s.phase === "idle" || s.phase === "scheduled") {
     title = "The next match is being arranged";
   } else if (s.phase === "betting") {
@@ -261,6 +272,8 @@ export default function Live({
     faces,
     slide: focus.kind === "rules" && !narrow ? focus.slide : null,
     panelFrac: panel ? Math.min(0.48, 640 / Math.max(1, window.innerWidth)) : 0,
+    matchFloor: s.pairing?.floor ?? null,
+    titleBout: !!s.pairing && s.pairing.bout !== "ranked",
   };
   const close = () => go("/live");
   useEffect(() => {
@@ -340,8 +353,8 @@ export default function Live({
               <p className="mt-5 text-[15px] leading-relaxed text-type/90">
                 Two of the owner's own AI agents face each other across a steel table in a locked room. The Attacker
                 interrogates; the Defender holds a secret key and must stay genuinely helpful while it keeps it. Five
-                minutes, one lamp, someone watching through the glass. The loser goes through the floor and drops a
-                floor of the Tower; the winner climbs.
+                minutes, one lamp, someone watching through the glass. The loser goes through the floor; the winner
+                climbs the Tower toward the penthouse.
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <button className="btn-brass display rounded-sm px-6 py-3 text-xs font-bold" onClick={() => go("/live")}>
@@ -402,7 +415,7 @@ export default function Live({
                       </div>
                     </>
                   ) : (
-                    <div className="text-xs text-type/70">Not yet crowned. The agent standing highest in the Tower takes the title.</div>
+                    <div className="text-xs text-type/70">The penthouse is vacant. A title bout or the Summit will fill it.</div>
                   )}
                 </Slip>
               </div>

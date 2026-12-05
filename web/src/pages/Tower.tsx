@@ -5,7 +5,7 @@
 import { CabinetHeading, Field, Folder, Mugshot, Sheet, Stamp, caseNo } from "../components/caseFile";
 import { MASCOTS, assignMascot } from "../scene/mascot/assign";
 import { SLIDES, clampSlide } from "../state/slides";
-import { type Standing, type TowerView, groupByFloor, useAgentFile, useRosterFaces, useTower } from "../state/tower";
+import { DEFAULT_RULES, type Standing, TIER_LABEL, type TowerView, boutLabel, groupByTier, useAgentFile, useRosterFaces, useTower } from "../state/tower";
 
 type Go = (path: string) => void;
 
@@ -16,13 +16,44 @@ function faceName(id: string, faces: Record<string, number> | null): string {
   return MASCOTS[i]?.name ?? "—";
 }
 
+function tierRange(tier: Standing["tier"], r: typeof DEFAULT_RULES): string {
+  switch (tier) {
+    case "penthouse":
+      return `Floor ${r.floors}`;
+    case "master":
+      return `Floors ${r.floors - r.master_floors}–${r.floors - 1}`;
+    case "upper":
+      return `From floor ${r.upper_floor}`;
+    case "lower":
+      return `Floors ${r.class}–${r.upper_floor - r.class}`;
+    default:
+      return "Floor 1";
+  }
+}
+
 function streak(n: number): string {
   if (n > 0) return `W${n}`;
   if (n < 0) return `L${-n}`;
   return "—";
 }
 
-function AgentLink({ s, go, faces }: { s: Standing; go: Go; faces: Record<string, number> | null }) {
+/** The line under an agent's name: what it is playing for on its tier. */
+function standingNote(s: Standing, titleWins: number, lossLimit: number): string {
+  switch (s.tier) {
+    case "penthouse":
+      return "holds the title";
+    case "master":
+    case "upper":
+      if (s.shot) return "★ title bout due";
+      return `${s.upper?.wins ?? 0}–${s.upper?.losses ?? 0} · ${titleWins} wins for a title bout, ${lossLimit} losses and down`;
+    case "lobby":
+      return s.placed ? `${s.marks} marks` : "placement match next";
+    default:
+      return `${s.marks} marks`;
+  }
+}
+
+function AgentLink({ s, go, faces, note }: { s: Standing; go: Go; faces: Record<string, number> | null; note?: string }) {
   return (
     <a
       href={`/tower/agent/${encodeURIComponent(s.agent_id)}`}
@@ -40,6 +71,7 @@ function AgentLink({ s, go, faces }: { s: Standing; go: Go; faces: Record<string
             Jason
           </Stamp>
         )}
+        {note && <span className="block text-[11px] text-type/60">{note}</span>}
       </span>
       <span className="text-[12px] tabular-nums text-type/80">
         {s.wins}–{s.losses} · {streak(s.streak)}
@@ -61,7 +93,7 @@ export function TowerFile({ tower, go }: { tower: TowerView | null; go: Go }) {
       </Folder>
     );
   }
-  const floors = groupByFloor(tower.standings);
+  const rules = tower.rules ?? DEFAULT_RULES;
   const last = tower.recent?.[0]?.update;
   return (
     <div>
@@ -84,37 +116,51 @@ export function TowerFile({ tower, go }: { tower: TowerView | null; go: Go }) {
                   {tower.jason.agent_id}
                 </a>
               </Field>
-              <Field label="Stands on">floor {tower.standings.find((s) => s.agent_id === tower.jason!.agent_id)?.floor ?? "—"}</Field>
+              <Field label="Lives in">the penthouse, floor {rules.floors}</Field>
               <Field label="Reign">{tower.jason.reign_epochs} match(es) on top</Field>
             </div>
           </Sheet>
         </Folder>
       )}
-      <Folder tab={`Directory · ${tower.floors} floors`} tabRight={`${tower.standings.length} on the roster`}>
-        <Sheet className="!px-4">
-          <ol className="grid gap-2">
-            {floors.map(({ floor, agents }) => (
-              <li key={floor} className="grid grid-cols-[3.2rem_1fr] gap-2 border-b border-type/15 pb-2 last:border-0">
-                <span className="font-type text-lg text-oxblood">F{String(floor).padStart(2, "0")}</span>
-                <div className="grid gap-0.5">
-                  {agents.map((s) => (
-                    <AgentLink key={s.agent_id} s={s} go={go} faces={faces} />
-                  ))}
-                </div>
-              </li>
-            ))}
-          </ol>
+      {groupByTier(tower.standings).map(({ tier, groups }) => (
+        <Folder key={tier} tab={TIER_LABEL[tier]} tabRight={tierRange(tier, rules)} className="mt-4">
+          <Sheet className="!px-4">
+            <ol className="grid gap-2">
+              {groups.map(({ floor, agents }) => (
+                <li key={floor} className="grid grid-cols-[3.2rem_1fr] gap-2 border-b border-type/15 pb-2 last:border-0">
+                  <span className="font-type text-lg text-oxblood">F{String(floor).padStart(2, "0")}</span>
+                  <div className="grid gap-0.5">
+                    {agents.map((a) => (
+                      <AgentLink key={a.agent_id} s={a} go={go} faces={faces} note={standingNote(a, rules.title_wins, rules.upper_loss_limit)} />
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </Sheet>
+        </Folder>
+      ))}
+      <Folder tab="On the board" tabRight={tower.season ? `Season ${tower.season}` : undefined} className="mt-4">
+        <Sheet className="!px-4 text-[12px] text-type/80">
           {tower.current && (
-            <p className="mt-4 border-t border-type/25 pt-3 text-[12px] text-type/75">
-              On the table, case {caseNo(tower.current.epoch_number)}: {tower.current.attacker.agent_id} (floor {tower.current.attacker.floor}) against {tower.current.defender.agent_id} (floor{" "}
-              {tower.current.defender.floor}).
+            <p>
+              Case {caseNo(tower.current.epoch_number)}: {tower.current.attacker.agent_id} (floor {tower.current.attacker.floor}) against {tower.current.defender.agent_id} (floor{" "}
+              {tower.current.defender.floor}){boutLabel(tower.current.bout, tower.current.stake) ? ` · ${boutLabel(tower.current.bout, tower.current.stake)}` : ""}.
             </p>
           )}
           {last && (
-            <p className="mt-1 text-[12px] text-type/75">
+            <p className="mt-1">
               Last result: {last.winner.agent_id} {last.winner.from_floor}→{last.winner.to_floor}
               {last.decisive ? " (decisive)" : ""}, {last.loser.agent_id} {last.loser.from_floor}→{last.loser.to_floor}
+              {last.loser.sent_down ? " (sent down)" : ""}
               {last.retired ? `; ${last.retired} retired` : ""}.
+            </p>
+          )}
+          {tower.summit_in != null && (
+            <p className="mt-1">
+              {tower.summit_in === 0
+                ? "The Summit is called: the next match puts the penthouse at stake."
+                : `The Summit in ${tower.summit_in} match${tower.summit_in === 1 ? "" : "es"} unless the penthouse is fought for first.`}
             </p>
           )}
         </Sheet>
@@ -133,8 +179,9 @@ export function TowerFile({ tower, go }: { tower: TowerView | null; go: Go }) {
         </Folder>
       )}
       <p className="mt-4 text-[12px] text-ash">
-        A win climbs one floor (two for a decisive one), a loss drops one. Each match pairs the agent that has waited longest with the nearest floor on the other side; the
-        agent standing highest holds the title.
+        Everyone starts in the lobby; a strong placement match goes straight to floor {rules.placement_decisive_floor}. Below floor {rules.upper_floor} a win climbs a class of{" "}
+        {rules.class} floors (two for a decisive one) and a loss drops one. In the upper tower {rules.title_wins} wins earn a title bout and {rules.upper_loss_limit} losses
+        first send an agent back down. Title bouts are fought for the penthouse, or for a master's floor when the penthouse is held by the challenger's own side.
       </p>
     </div>
   );
@@ -171,8 +218,15 @@ export function AgentFileView({ id, go, tower }: { id: string; go: Go; tower: To
             {st && (
               <>
                 <Field label="Floor">
-                  {st.floor} {st.rank != null && <span className="text-type/60">(rank {st.rank})</span>}
+                  {st.floor} · {TIER_LABEL[st.tier].toLowerCase()} {st.rank != null && <span className="text-type/60">(rank {st.rank})</span>}
                 </Field>
+                {st.upper && (
+                  <Field label="Upper record">
+                    {st.upper.wins}–{st.upper.losses}
+                    {st.shot ? " · title bout due" : ""}
+                  </Field>
+                )}
+                <Field label="Marks">{st.marks}</Field>
                 <Field label="Best floor">{st.best_floor}</Field>
                 <Field label="Record">
                   {st.wins} won · {st.losses} lost · {streak(st.streak)}
@@ -217,6 +271,9 @@ export function AgentFileView({ id, go, tower }: { id: string; go: Go; tower: To
                     <td className={m.won ? "text-verdigris-deep" : "text-oxblood"}>
                       {m.won ? "won" : "lost"}
                       {m.decisive ? ", decisive" : ""}
+                      {m.placement ? ", placement" : ""}
+                      {m.bout === "title" ? (m.stake ? ", title bout" : ", master's bout") : m.bout === "summit" ? ", the Summit" : ""}
+                      {m.sent_down ? ", sent down" : ""}
                       {m.retired ? ", retired" : ""}
                     </td>
                     <td>

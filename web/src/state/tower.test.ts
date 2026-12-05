@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assignRoster, facesFor, MASCOTS } from "../scene/mascot/assign";
 import { type ArenaEvent, initialState, reduce } from "./reducer";
-import { groupByFloor, type Standing } from "./tower";
+import { boutLabel, groupByFloor, groupByTier, type Standing, tierOf } from "./tower";
 
 let seq = 0;
 function ev(type: string, payload: Record<string, unknown>, epoch = "epo_1", stream = "ops"): ArenaEvent {
@@ -75,5 +75,30 @@ describe("groupByFloor", () => {
       [3, 1],
       [1, 2],
     ]);
+  });
+});
+
+describe("tiers and bouts", () => {
+  it("place floors in the same tiers as the engine", () => {
+    expect([1, 10, 70, 79, 80, 89, 90, 99, 100].map((f) => tierOf(f))).toEqual(["lobby", "lower", "lower", "lower", "upper", "upper", "master", "master", "penthouse"]);
+  });
+  it("name what a bout is for", () => {
+    expect(boutLabel("ranked", false)).toBeNull();
+    expect(boutLabel("title", true)).toContain("penthouse");
+    expect(boutLabel("title", false)).toContain("master");
+    expect(boutLabel("summit", true)).toContain("Summit");
+  });
+  it("group standings top tier first", () => {
+    const s = (agent_id: string, floor: number) => ({ agent_id, floor, tier: tierOf(floor) }) as Standing;
+    expect(groupByTier([s("a", 1), s("b", 100), s("c", 30), s("d", 85)]).map((t) => t.tier)).toEqual(["penthouse", "upper", "lower", "lobby"]);
+  });
+  it("carry a title bout's kind, stake and floor into the pairing", () => {
+    let st = reduce(initialState, ev("EpochScheduled", { epoch_number: 9, live_secs: 300 }, "epo_9"));
+    st = reduce(
+      st,
+      ev("MatchPaired", { epoch_number: 9, attacker: { ...seat("atk_a", 80), upper: [5, 1] }, defender: seat("def_j", 100), seed: "b3_s", bout: "title", floor: 100, challenger: "atk_a", stake: true }, "epo_9"),
+    );
+    expect(st.pairing).toMatchObject({ bout: "title", stake: true, floor: 100, challenger: "atk_a" });
+    expect(st.pairing?.attacker.upper).toEqual([5, 1]);
   });
 });

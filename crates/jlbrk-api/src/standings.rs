@@ -139,6 +139,11 @@ pub async fn agent(State(s): State<AppState>, Path(id): Path<String>) -> Respons
                     "to_floor": me.to_floor,
                     "decisive": u.decisive,
                     "retired": u.retired.as_deref() == Some(id.as_str()),
+                    "bout": u.bout,
+                    "stake": u.stake,
+                    "rank_after": me.rank_after,
+                    "sent_down": me.sent_down,
+                    "placement": me.placement,
                     "report": format!("/reports/{epoch}"),
                 }));
             }

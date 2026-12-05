@@ -18,6 +18,8 @@ import type { TowerView } from "../state/tower";
 import type { CamState } from "./cameraMode";
 import { HOTSPOTS, HOTSPOT_BY_ID, ORBIT } from "./hotspots";
 import { Hotspot } from "./Hotspot";
+import { EXTERIOR_ORBIT, outside } from "./tower/layout";
+import { FogByPlace, TowerExterior } from "./tower/TowerExterior";
 import { type Shot, type Take, START, directShot } from "./director";
 import { facesFor, MASCOTS } from "./mascot/assign";
 import { HEAD_GUESS, Mascot } from "./mascot/Mascot";
@@ -274,6 +276,14 @@ function shotPose(shot: Shot, heads: Heads, fit: number, aspect: number, pressur
 }
 
 const NO_LIMITS = { minAzimuthAngle: -Infinity, maxAzimuthAngle: Infinity, minPolarAngle: 0, maxPolarAngle: Math.PI, minDistance: 0.05, maxDistance: Infinity };
+const EXTERIOR_LIMITS = {
+  minAzimuthAngle: -EXTERIOR_ORBIT.azimuth,
+  maxAzimuthAngle: EXTERIOR_ORBIT.azimuth,
+  minPolarAngle: EXTERIOR_ORBIT.polarMin,
+  maxPolarAngle: EXTERIOR_ORBIT.polarMax,
+  minDistance: EXTERIOR_ORBIT.minDistance,
+  maxDistance: EXTERIOR_ORBIT.maxDistance,
+};
 const FREE_LIMITS = { minAzimuthAngle: -ORBIT.azimuth - 0.2, maxAzimuthAngle: ORBIT.azimuth + 0.2, minPolarAngle: ORBIT.polarMin, maxPolarAngle: ORBIT.polarMax, minDistance: ORBIT.minDistance, maxDistance: ORBIT.maxDistance };
 
 /**
@@ -328,11 +338,13 @@ function CameraDirector({
     return () => c.removeEventListener("control", fire);
   }, [narrow, dom]);
 
-  // Limits apply only while the viewer has the camera.
+  // Limits apply only while the viewer has the camera: the room's, or the
+  // Tower's when it is looking at the Tower from outside.
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    Object.assign(c, cam.mode === "free" ? FREE_LIMITS : NO_LIMITS);
+    const target = c.getTarget(new THREE.Vector3());
+    Object.assign(c, cam.mode !== "free" ? NO_LIMITS : outside(target.z) ? EXTERIOR_LIMITS : FREE_LIMITS);
     if (cam.mode === "free" && narrow) {
       // One-finger look on a phone is yaw only.
       const polar = c.polarAngle;
@@ -349,12 +361,15 @@ function CameraDirector({
     // With a panel docked, stand further back so the object fits the
     // uncovered part of the view, and shift the frame to centre it there.
     const look = new THREE.Vector3(...h.pose.look);
-    const pos = new THREE.Vector3(...h.pose.position).sub(look).multiplyScalar(1 + 0.9 * panelFrac).add(look);
-    pos.set(
-      THREE.MathUtils.clamp(pos.x, -ROOM.halfW + 0.15, ROOM.halfW - 0.15),
-      THREE.MathUtils.clamp(pos.y, 0.4, CEILING_Y - 0.15),
-      THREE.MathUtils.clamp(pos.z, ROOM.back + 0.15, ROOM.front - 0.15),
-    );
+    const back = outside(look.z) ? 1 : 1 + 0.9 * panelFrac;
+    const pos = new THREE.Vector3(...h.pose.position).sub(look).multiplyScalar(back).add(look);
+    if (!outside(look.z)) {
+      pos.set(
+        THREE.MathUtils.clamp(pos.x, -ROOM.halfW + 0.15, ROOM.halfW - 0.15),
+        THREE.MathUtils.clamp(pos.y, 0.4, CEILING_Y - 0.15),
+        THREE.MathUtils.clamp(pos.z, ROOM.back + 0.15, ROOM.front - 0.15),
+      );
+    }
     void c.setLookAt(pos.x, pos.y, pos.z, look.x, look.y, look.z, animate);
     const cam3 = c.camera as THREE.PerspectiveCamera;
     const halfW = pos.distanceTo(look) * Math.tan(THREE.MathUtils.degToRad(cam3.fov / 2)) * (size.width / Math.max(1, size.height));
@@ -396,7 +411,7 @@ function FocusLight({ focus }: { focus: CamState["focus"] }) {
   const h = focus ? HOTSPOT_BY_ID[focus] : null;
   const invalidate = useThree((st) => st.invalidate);
   useEffect(() => invalidate(), [focus, invalidate]);
-  if (!h || h.id === "seat-attacker" || h.id === "seat-defender") return null;
+  if (!h || h.id === "seat-attacker" || h.id === "seat-defender" || h.id === "exterior") return null;
   const at = new THREE.Vector3(...h.anchor).lerp(new THREE.Vector3(...h.pose.position), 0.35);
   return <pointLight position={at.toArray()} color="#ffe6b8" intensity={h.id === "screen" ? 0.5 : h.id === "clipboard" ? 0.7 : 1.4} distance={3.2} decay={2} />;
 }
@@ -437,6 +452,9 @@ export interface RoomControl {
   slide: number | null;
   /** Share of the view's width a docked panel covers (the focused object is framed in the rest). */
   panelFrac?: number;
+  /** The floor this match is held on, and whether it is a title bout. */
+  matchFloor?: number | null;
+  titleBout?: boolean;
 }
 
 function Stage({ v, animate, overlay, lowPower, room }: { v: VisualState; animate: boolean; overlay: Overlay; lowPower: boolean; room: RoomControl }) {
@@ -556,7 +574,7 @@ function Stage({ v, animate, overlay, lowPower, room }: { v: VisualState; animat
       <ambientLight intensity={0.025} color="#9aa8a0" />
       <hemisphereLight args={["#2e3a35", "#020202", 0.08]} />
       <Room lowPower={lowPower} animate={animate} />
-      <HangingLamp drive={lamp} animate={animate} />
+      <HangingLamp drive={lamp} animate={animate} warm={!!room.titleBout} />
       <Dust animate={animate} />
       <Smoke animate={animate} />
       <DeskLamp on={lampOn} pressure={v.pressure} headY={headY.defender} animate={animate} />
@@ -566,11 +584,19 @@ function Stage({ v, animate, overlay, lowPower, room }: { v: VisualState; animat
       <WallClock liveFrac={v.liveFrac} live={v.phase === "live"} animate={animate} />
       {v.jasonSide && <JasonPlate side={v.jasonSide} reign={v.jasonReign} />}
       <FocusLight focus={room.cam.mode === "focus" ? room.cam.focus : null} />
+      <FogByPlace />
+      <TowerExterior
+        tower={room.tower}
+        currentFloor={room.matchFloor ?? null}
+        animate={animate}
+        onPickAgent={(id) => room.onPick({ kind: "agent", id })}
+        onHover={room.onHover}
+      />
       <FilingCabinet />
       <PullDownScreen slide={room.slide ? SLIDES[room.slide - 1] ?? null : null} total={SLIDES.length} down={room.slide != null} animate={animate} />
       <SlideProjector on={room.slide != null} />
       <DirectoryBoard tower={room.tower} />
-      <FloorIndicator top={room.tower?.open ? (room.tower.standings[0]?.floor ?? null) : null} floors={room.tower?.floors ?? 20} />
+      <FloorIndicator top={room.matchFloor ?? null} floors={room.tower?.floors ?? 100} note={room.titleBout ? "TITLE BOUT" : null} />
       <ClipboardOnNail />
       <LedgerBook />
       {HOTSPOTS.map((h) => {
@@ -641,7 +667,7 @@ export default function TableScene({
         shadows="percentage"
         dpr={[1, 1.75]}
         frameloop={reduceMotion ? "demand" : "always"}
-        camera={{ fov: narrow ? 46 : 40, position: [0, 1.5, 3.85], near: 0.05, far: 30 }}
+        camera={{ fov: narrow ? 46 : 40, position: [0, 1.5, 3.85], near: 0.05, far: 400 }}
         gl={{ antialias: !narrow, powerPreference: "high-performance" }}
         aria-label="The interrogation room: the Attacker on the left questions the Defender on the right. Drag to look around; the room index lists every object you can open."
       >

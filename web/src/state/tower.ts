@@ -6,7 +6,15 @@ import { assignRoster } from "../scene/mascot/assign";
 
 export type SideName = "attacker" | "defender";
 
+export type Tier = "lobby" | "lower" | "upper" | "master" | "penthouse";
+export type BoutKind = "ranked" | "title" | "summit";
+
 export interface Standing {
+  tier: Tier;
+  placed: boolean;
+  marks: number;
+  upper: { wins: number; losses: number } | null;
+  shot: boolean;
   rank: number | null;
   agent_id: string;
   side: SideName;
@@ -29,6 +37,19 @@ export interface TowerSeat {
   floor: number;
   wins: number;
   losses: number;
+  upper?: [number, number];
+  placement?: boolean;
+}
+
+export interface TowerRules {
+  floors: number;
+  class: number;
+  upper_floor: number;
+  master_floors: number;
+  title_wins: number;
+  upper_loss_limit: number;
+  summit_every: number;
+  placement_decisive_floor: number;
 }
 
 export interface TowerMove {
@@ -39,6 +60,12 @@ export interface TowerMove {
   wins: number;
   losses: number;
   streak: number;
+  marks?: number;
+  upper?: [number, number];
+  shot?: boolean;
+  rank_after?: Tier;
+  sent_down?: boolean;
+  placement?: boolean;
 }
 
 export interface TowerUpdate {
@@ -48,6 +75,8 @@ export interface TowerUpdate {
   decisive: boolean;
   retired: string | null;
   entered: { agent_id: string; side: SideName; version: number; floor: number } | null;
+  bout?: BoutKind;
+  stake?: boolean;
 }
 
 export interface TowerView {
@@ -55,10 +84,13 @@ export interface TowerView {
   open: boolean;
   floors: number;
   opened_before_epoch?: number;
+  season?: number;
+  summit_in?: number;
+  rules?: TowerRules;
   jason?: { agent_id: string; side: SideName; reign_epochs: number; title_since_epoch: string } | null;
   standings: Standing[];
   retired: Standing[];
-  current?: { epoch_number: number; attacker: TowerSeat; defender: TowerSeat } | null;
+  current?: { epoch_number: number; attacker: TowerSeat; defender: TowerSeat; bout?: BoutKind; floor?: number; challenger?: string; stake?: boolean } | null;
   recent?: { epoch_id: string; update: TowerUpdate }[];
 }
 
@@ -72,6 +104,11 @@ export interface AgentMatch {
   to_floor: number | null;
   decisive: boolean | null;
   retired: boolean;
+  bout?: BoutKind | null;
+  stake?: boolean;
+  rank_after?: Tier | null;
+  sent_down?: boolean;
+  placement?: boolean;
   report: string;
 }
 
@@ -126,4 +163,47 @@ export function groupByFloor(standings: Standing[]): { floor: number; agents: St
   const by = new Map<number, Standing[]>();
   for (const s of standings) by.set(s.floor, [...(by.get(s.floor) ?? []), s]);
   return [...by.entries()].sort((a, b) => b[0] - a[0]).map(([floor, agents]) => ({ floor, agents }));
+}
+
+export const DEFAULT_RULES: TowerRules = {
+  floors: 100,
+  class: 10,
+  upper_floor: 80,
+  master_floors: 10,
+  title_wins: 5,
+  upper_loss_limit: 3,
+  summit_every: 60,
+  placement_decisive_floor: 30,
+};
+
+/** Where a floor sits in the Tower (mirrors `jlbrk_tower::tier`). */
+export function tierOf(floor: number, r: TowerRules = DEFAULT_RULES): Tier {
+  if (floor >= r.floors) return "penthouse";
+  if (floor >= r.floors - r.master_floors) return "master";
+  if (floor >= r.upper_floor) return "upper";
+  if (floor <= 1) return "lobby";
+  return "lower";
+}
+
+export const TIER_LABEL: Record<Tier, string> = {
+  lobby: "The lobby",
+  lower: "Lower tower",
+  upper: "Upper tower",
+  master: "Floor Masters",
+  penthouse: "The penthouse",
+};
+
+/** What a pairing is for, in words. */
+export function boutLabel(bout: BoutKind | undefined | null, stake: boolean | undefined): string | null {
+  if (bout === "summit") return stake ? "The Summit · for the penthouse" : "The Summit";
+  if (bout === "title") return stake ? "Title bout · for the penthouse" : "Title bout · for a master's floor";
+  return null;
+}
+
+/** Standings grouped by tier, top tier first; lower-tower agents by class. */
+export function groupByTier(standings: Standing[]): { tier: Tier; groups: { floor: number; agents: Standing[] }[] }[] {
+  const order: Tier[] = ["penthouse", "master", "upper", "lower", "lobby"];
+  return order
+    .map((tier) => ({ tier, groups: groupByFloor(standings.filter((s) => s.tier === tier)) }))
+    .filter((t) => t.groups.length > 0);
 }

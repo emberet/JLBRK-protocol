@@ -94,11 +94,11 @@ function slideTexture(slide: Slide | null, total: number): THREE.CanvasTexture {
     g.fillText(slide.title.toUpperCase(), 64, 52);
     g.fillRect(64, 116, 896, 4);
     g.fillStyle = "#231a12";
-    g.font = `30px ${TYPE}`;
-    slide.lines.slice(0, 11).forEach((l, i) => g.fillText(l, 64, 146 + i * 38));
+    g.font = `26px ${TYPE}`;
+    slide.lines.slice(0, 14).forEach((l, i) => g.fillText(l, 64, 140 + i * 31));
     g.font = `22px ${TYPE}`;
     g.fillStyle = "rgba(35,26,18,0.6)";
-    g.fillText(`${slide.index} / ${total}`, 900, 556);
+    g.fillText(`${slide.index} / ${total}`, 900, 20);
   });
 }
 
@@ -251,9 +251,9 @@ export function DirectoryBoard({ tower }: { tower: TowerView | null }) {
   );
 }
 
-/** A brass floor indicator over the steel door: the top floor anyone stands on. */
-export function FloorIndicator({ top, floors }: { top: number | null; floors: number }) {
-  const tex = useTexture(() => labelTexture([top == null ? "— —" : `FLOOR ${top}`, `OF ${floors}`], { w: 256, h: 96, paper: false }), [top, floors]);
+/** A brass floor indicator over the steel door: the floor this match is held on. */
+export function FloorIndicator({ top, floors, note }: { top: number | null; floors: number; note?: string | null }) {
+  const tex = useTexture(() => labelTexture([top == null ? "— —" : top >= floors ? "PENTHOUSE" : `FLOOR ${top}`, note ?? `OF ${floors}`], { w: 256, h: 96, paper: false }), [top, floors, note]);
   // A needle sweeps the arc from floor 1 (left) to the top floor (right).
   const angle = top == null ? Math.PI * 0.9 : Math.PI * (0.9 - 0.8 * ((top - 1) / Math.max(1, floors - 1)));
   return (

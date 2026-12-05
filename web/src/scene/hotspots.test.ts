@@ -21,10 +21,11 @@ describe("hotspots", () => {
     }
     expect(hotspotFor({ kind: "live" }, seated)).toBeNull();
   });
-  it("look at a seated agent's chair, else at the board", () => {
+  it("look at a seated agent's chair, else at the Tower outside", () => {
     const seated = { attacker: "atk_a", defender: "def_a" };
     expect(hotspotFor({ kind: "agent", id: "def_a" }, seated)).toBe("seat-defender");
     expect(hotspotFor({ kind: "agent", id: "atk_a" }, seated)).toBe("seat-attacker");
-    expect(hotspotFor({ kind: "agent", id: "atk_b" }, seated)).toBe("board");
+    expect(hotspotFor({ kind: "agent", id: "atk_b" }, seated)).toBe("exterior");
+    expect(hotspotFor({ kind: "tower" }, seated)).toBe("exterior");
   });
 });
