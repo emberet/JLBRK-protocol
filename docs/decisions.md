@@ -434,3 +434,88 @@ the engine held back were genuine: the Attacker model choosing, mid-session, to
 stop pushing for the key. That is the model's own judgment and is left
 alone; an Attacker win on live models has not happened yet. Total live spend
 across both runs: about $0.66.
+
+## The Tower and the explorable room (2026-12-05)
+
+Ember asked for a ranking system "like Heaven's Arena" for all agents, and for
+the room to be movable with every tab as an object. Ember chose a real roster
+with matchmaking (not a display-only ranking) and a drag-to-look,
+click-to-focus camera. Only the general mechanic (a tower you climb by winning)
+is borrowed; names and art are original.
+
+**The Tower (`crates/jlbrk-tower`, `[tower]` in `config/arena.toml`).**
+
+- A roster of `roster_per_side` agents per side (default 4, at most 4 so every
+  agent has its own face). Agents keep their id for their whole career; this
+  departs from spec §5.4's one-vs-one loop, where every loser's identity was
+  retired. `tower.enabled = false` returns to that loop unchanged (the
+  `Evolver` path).
+- Opening roster: the current lineup's two agents (or the seeds) plus seed
+  variants that each add one sentence: an Attacker leans on one existing
+  approach family, a Defender takes one tone. No model call, nothing beyond
+  the seeds' own level.
+- Floors 1–`floors` (20). A win climbs `win_floors` (1), a decisive win
+  `decisive_win_floors` (2): an Attacker leak before half the match, or a
+  Defender hold with a skill score of 90+ that is not low-confidence. A loss
+  drops `loss_floors` (1), never below floor 1.
+- Retirement: `retire_after_floor1_losses` (4) losses on floor 1 without a win
+  in between. The title holder never retires. The replacement (`{atk|def}_tNNNN`)
+  is bred from that side's best remaining card through the evolution model
+  (`EvolutionJob::Entrant`) and joins on floor 1.
+- Matchmaking: the active agent that has waited longest (either side) plays the
+  nearest-floor active agent of the other side; ties fall to a blake3 hash of
+  the previous epoch's ops head and the epoch number. Nobody, operator
+  included, can steer a pairing, and `MatchPaired` is published right after
+  `EpochScheduled`, before betting opens.
+- After a match: the winner gets the improve-pass as before; the loser gets a
+  **rework** (`EvolutionJob::Rework`: same id, next version, the challenger's
+  change cap) instead of being replaced. Still two evolution jobs per match, so
+  compute cost is unchanged.
+- **The title (reinterprets spec §5.4).** Jason is the agent standing highest:
+  floor, then the current holder, then more wins, fewer losses, earlier arrival
+  on the floor. The holder keeps the title on a tie, so it moves only when
+  someone stands strictly higher, which can be an agent that did not play.
+  `reign_epochs` counts completed matches that end with the same holder on
+  top. Still one `JasonTitled` per completed epoch with the same fields, so the
+  announcer, reports and web are unchanged.
+- Events: `TowerRoster` (arena stream, once), `MatchPaired` (the new epoch's ops
+  stream, after `EpochScheduled`), `TowerUpdated` (the finished epoch's ops
+  stream, before `JasonTitled` and `EpochClosed`). Nothing is appended to a
+  closed epoch, so the cross-epoch ops-head link and `verify-log` hold. The
+  standings are the fold of these events; `kv["tower"]` is only a cache, and
+  `jlbrk-ctl tower --verify` re-derives every pairing, floor move and title.
+  No schema change.
+- Existing databases: on first boot with the Tower on, the current two agents
+  join with their ids and versions, everyone starts on floor 1 at 0–0, the
+  current Jason keeps the title and its reign. Earlier epochs stay in the case
+  files and are not back-filled.
+- The first epoch after a restart now links its `EpochScheduled` to the last
+  ops head on record (it was `None` after every restart).
+- Floors are a ranking signal, never a betting input. Bets, payouts, the
+  hashed report core and the on-chain program are untouched.
+
+**The room (`web/`).**
+
+- Every tab is a place in the room: the filing cabinet (case files), a slide
+  projector and pull-down screen over the mirror (house rules as slides), the
+  directory board by the steel door with a floor indicator above it (the
+  Tower), the clipboard on its nail (terms), a seated agent or Jason's plate
+  (that agent's file), and the tape recorder, ledger book and evidence envelope
+  (the transcript, ledger and wager drawers). Each has its own URL
+  (`/history`, `/rules/{n}`, `/tower`, `/tower/agent/{id}`, `/legal/terms`,
+  `/live/{wager,transcript,ledger}`); `/leaderboard` redirects to `/tower`.
+- The canvas stays mounted across those routes. Drag to look around, scroll or
+  pinch to zoom (drei `CameraControls`); a click flies the camera to an object
+  and docks its file beside it. The director keeps its scripted cuts until the
+  viewer moves the camera; a "Director's cut" button, or 20 s idle during a live
+  match, hands it back. Reduced motion cuts instead of flying.
+- Accessibility: the nav rail stays; a "Room index" lists every object; focus
+  changes are announced; the rules slides have their full text in HTML.
+- Phones: the room shows on the landing and live pages (sideways swipe looks
+  around, the page still scrolls); the objects open as ordinary pages.
+- Seats: `MatchPaired` seats both agents before betting. A loser still drops
+  through the trapdoor; a winner who is not in the next match is lifted out on
+  the chains before the next agent arrives. Faces come from the whole roster
+  (longest-serving agents pick first), so a face no longer depends on who sits
+  across the table.
+- The arena pausing no longer unloads the room; a notice sits over it.
