@@ -8,8 +8,7 @@ const ALL: Focus[] = [
   { kind: "transcript" },
   { kind: "ledger" },
   { kind: "history" },
-  { kind: "tower" },
-  { kind: "agent", id: "atk_seed_0002" },
+  { kind: "records" },
   { kind: "rules", slide: 1 },
   { kind: "rules", slide: 4 },
   { kind: "terms" },
@@ -21,12 +20,12 @@ describe("routes", () => {
   it("round-trips every focus", () => {
     for (const f of ALL) expect(parseRoute(pathFor(f)).focus).toEqual(f);
   });
-  it("redirects the old leaderboard path to the Tower", () => {
-    expect(parseRoute("/leaderboard")).toEqual({ focus: { kind: "tower" }, redirect: "/tower" });
+  it("sends old Tower links to the records", () => {
+    expect(parseRoute("/tower")).toEqual({ focus: { kind: "records" }, redirect: "/leaderboard" });
+    expect(parseRoute("/tower/agent/atk_seed_0002")).toEqual({ focus: { kind: "records" }, redirect: "/leaderboard" });
   });
   it("sends unknown or malformed paths to the landing", () => {
     expect(parseRoute("/nope").focus).toEqual({ kind: "landing" });
-    expect(parseRoute("/tower/agent/%3Cscript%3E").focus).toEqual({ kind: "landing" });
     expect(parseRoute("/live/").focus).toEqual({ kind: "live" });
   });
   it("clamps slide numbers", () => {
@@ -37,6 +36,6 @@ describe("routes", () => {
     expect(inRoom({ kind: "history" })).toBe(true);
     expect(inRoom({ kind: "systems" })).toBe(false);
     expect(atTable({ kind: "wager" })).toBe(true);
-    expect(atTable({ kind: "tower" })).toBe(false);
+    expect(atTable({ kind: "records" })).toBe(false);
   });
 });

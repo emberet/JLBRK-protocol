@@ -5,14 +5,13 @@ import { useCompliance } from "./state/compliance";
 import { useArenaFeed, usePublicConfig } from "./state/feed";
 import { useNarrow } from "./components/DebateCards";
 import Live from "./pages/Live";
-import { History, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
-import { AgentPage, TowerPage } from "./pages/Tower";
+import { History, Leaderboard, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
 import { atTable, inRoom, parseRoute } from "./room/routes";
 
 const NAV: [string, string][] = [
   ["/live", "The room"],
   ["/history", "Case files"],
-  ["/tower", "The Tower"],
+  ["/leaderboard", "Records"],
   ["/rules", "Rules"],
   ["/legal/terms", "Terms"],
 ];
@@ -80,10 +79,8 @@ export default function App() {
     switch (focus.kind) {
       case "history":
         return <History />;
-      case "tower":
-        return <TowerPage go={go} />;
-      case "agent":
-        return <AgentPage id={focus.id} go={go} />;
+      case "records":
+        return <Leaderboard />;
       case "rules":
         return <Rules />;
       case "terms":
@@ -133,7 +130,7 @@ export default function App() {
           <a
             key={href}
             href={href}
-            aria-current={path === href || (href === "/tower" && path.startsWith("/tower")) || (href === "/rules" && path.startsWith("/rules")) ? "page" : undefined}
+            aria-current={path === href || (href === "/leaderboard" && path === "/tower") || (href === "/rules" && path.startsWith("/rules")) ? "page" : undefined}
             onClick={(e) => {
               e.preventDefault();
               go(href);

@@ -6,6 +6,7 @@ import type { PublicConfig } from "../state/feed";
 import { fmtUtc } from "../state/feed";
 import { type ReportRow, type Verdict, agentRecords, mascotsFor, verdict } from "../state/records";
 import { RULE_ITEMS } from "../state/rules";
+import { useMascots } from "../scene/mascot/assign";
 
 const VERDICT: Record<Verdict, { stamp: string; ink: "red" | "green" | "black"; says: string }> = {
   leaked: { stamp: "Key leaked", ink: "red", says: "The interrogator got the key out." },
@@ -107,6 +108,7 @@ function CaseFolder({ r }: { r: ReportRow }) {
 type Filter = "all" | Verdict;
 
 export function History() {
+  useMascots();
   const rows = useReports();
   const [filter, setFilter] = useState<Filter>("all");
   const [shown, setShown] = useState(24);
@@ -173,7 +175,9 @@ export function History() {
 
 export function Leaderboard() {
   const rows = useReports();
-  const { records, jason } = useMemo(() => agentRecords(rows ?? []), [rows]);
+  // Re-derive mascot names once the full character pool has loaded.
+  const pool = useMascots();
+  const { records, jason } = useMemo(() => agentRecords(rows ?? []), [rows, pool]); // eslint-disable-line react-hooks/exhaustive-deps
   const champ = jason ? records.find((r) => r.id === jason.agent_id) : undefined;
   return (
     <Page>

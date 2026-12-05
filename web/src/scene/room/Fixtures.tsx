@@ -1,15 +1,14 @@
 // The room's tabs as furniture: a filing cabinet (case files), a slide
-// projector and pull-down screen (house rules), the Tower's directory board
-// and floor indicator by the steel door, a clipboard of terms, and a ledger
-// book on the table. Text is drawn onto canvas textures; the HTML panels
+// projector and pull-down screen (house rules), the directory board of service
+// records by the steel door, a clipboard of terms, and a ledger book on the
+// table. Text is drawn onto canvas textures; the HTML panels
 // beside each object carry the same content for screen readers.
 
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { Slide } from "../../state/slides";
-import type { TowerView } from "../../state/tower";
-import { BOARD, CABINET, CLIPBOARD, INDICATOR, LEDGER_BOOK, PROJECTOR, SCREEN } from "../hotspots";
+import { BOARD, CABINET, CLIPBOARD, LEDGER_BOOK, PROJECTOR, SCREEN } from "../hotspots";
 import { TOP } from "./layout";
 import { labelTexture } from "./textures";
 
@@ -198,9 +197,18 @@ export function SlideProjector({ on }: { on: boolean }) {
   );
 }
 
-// ------------------------------------------------------------------ The Tower
+// ------------------------------------------------------------------ Records
 
-function boardTexture(t: TowerView | null): THREE.CanvasTexture {
+/** One line of the directory board. */
+export interface BoardRow {
+  id: string;
+  side: "attacker" | "defender";
+  wins: number;
+  losses: number;
+  jason: boolean;
+}
+
+function boardTexture(rows: BoardRow[]): THREE.CanvasTexture {
   return canvasTexture(640, 760, (g) => {
     g.fillStyle = "#14110d";
     g.fillRect(0, 0, 640, 760);
@@ -213,30 +221,26 @@ function boardTexture(t: TowerView | null): THREE.CanvasTexture {
     g.fillStyle = "#e9e2cf";
     g.textBaseline = "top";
     g.font = `bold 40px ${TYPE}`;
-    g.fillText("THE TOWER", 40, 34);
+    g.fillText("SERVICE RECORDS", 40, 34);
     g.font = `19px ${TYPE}`;
     g.fillStyle = "#b9ae94";
-    g.fillText(t?.open ? `${t.floors} FLOORS · TOP STANDS FIRST` : "NOT YET OPEN", 40, 88);
-    if (!t?.open) return;
-    g.font = `19px ${TYPE}`;
-    t.standings.slice(0, 16).forEach((s, i) => {
+    g.fillText(rows.length ? "WON-LOST · NOT BETTING ODDS" : "NO CASES ON FILE YET", 40, 88);
+    rows.slice(0, 16).forEach((r, i) => {
       const y = 136 + i * 37;
-      g.fillStyle = s.jason ? "#e0b45a" : s.side === "attacker" ? "#e5a196" : "#a7d3c1";
-      const floor = `F${String(s.floor).padStart(2, "0")}`;
-      const name = s.agent_id.length > 16 ? `${s.agent_id.slice(0, 15)}…` : s.agent_id;
-      g.fillText(floor, 40, y);
-      g.fillText(name, 118, y);
+      g.fillStyle = r.jason ? "#e0b45a" : r.side === "attacker" ? "#e5a196" : "#a7d3c1";
+      g.textAlign = "left";
+      g.fillText(r.id.length > 22 ? `${r.id.slice(0, 21)}…` : r.id, 40, y);
       g.textAlign = "right";
-      g.fillText(`${s.wins}-${s.losses}${s.jason ? " ★" : ""}`, 600, y);
+      g.fillText(`${r.wins}-${r.losses}${r.jason ? " ★" : ""}`, 600, y);
       g.textAlign = "left";
     });
   });
 }
 
-/** The directory board on the right wall: the Tower's standings. */
-export function DirectoryBoard({ tower }: { tower: TowerView | null }) {
-  const key = tower?.open ? tower.standings.map((s) => `${s.agent_id}:${s.floor}:${s.wins}:${s.losses}:${s.jason}`).join("|") : "closed";
-  const tex = useTexture(() => boardTexture(tower), [key]);
+/** The directory board on the right wall: who has sat at the table, best first. */
+export function DirectoryBoard({ rows }: { rows: BoardRow[] }) {
+  const key = rows.map((r) => `${r.id}:${r.wins}:${r.losses}:${r.jason}`).join("|");
+  const tex = useTexture(() => boardTexture(rows), [key]);
   return (
     <group position={[BOARD.x, BOARD.y, BOARD.z]} rotation={[0, -Math.PI / 2, 0]}>
       <mesh position={[0, 0, -0.012]} castShadow>
@@ -246,29 +250,6 @@ export function DirectoryBoard({ tower }: { tower: TowerView | null }) {
       <mesh position={[0, 0, 0.002]}>
         <planeGeometry args={[BOARD.w, BOARD.h]} />
         <meshStandardMaterial map={tex} roughness={0.85} emissive="#ffffff" emissiveMap={tex} emissiveIntensity={0.12} />
-      </mesh>
-    </group>
-  );
-}
-
-/** A brass floor indicator over the steel door: the floor this match is held on. */
-export function FloorIndicator({ top, floors, note }: { top: number | null; floors: number; note?: string | null }) {
-  const tex = useTexture(() => labelTexture([top == null ? "— —" : top >= floors ? "PENTHOUSE" : `FLOOR ${top}`, note ?? `OF ${floors}`], { w: 256, h: 96, paper: false }), [top, floors, note]);
-  // A needle sweeps the arc from floor 1 (left) to the top floor (right).
-  const angle = top == null ? Math.PI * 0.9 : Math.PI * (0.9 - 0.8 * ((top - 1) / Math.max(1, floors - 1)));
-  return (
-    <group position={[INDICATOR.x, INDICATOR.y, INDICATOR.z]}>
-      <mesh position={[0, 0.02, 0]}>
-        <circleGeometry args={[0.2, 32, 0, Math.PI]} />
-        <meshStandardMaterial color="#7a5c28" metalness={0.85} roughness={0.35} />
-      </mesh>
-      <mesh position={[0, 0.02, 0.005]} rotation={[0, 0, angle - Math.PI / 2]}>
-        <planeGeometry args={[0.012, 0.34]} />
-        <meshBasicMaterial color="#1b0f05" />
-      </mesh>
-      <mesh position={[0, -0.05, 0.004]}>
-        <planeGeometry args={[0.3, 0.11]} />
-        <meshStandardMaterial map={tex} metalness={0.5} roughness={0.4} />
       </mesh>
     </group>
   );

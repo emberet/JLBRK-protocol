@@ -1,7 +1,8 @@
+import { useEffect, useState } from "react";
 // Case files and service records, derived from the public report index
 // (/api/reports, newest first). Pure, so the arithmetic is unit-tested.
 
-import { assignTable, MASCOTS } from "../scene/mascot/assign";
+import { assignTable, mascots } from "../scene/mascot/assign";
 
 export interface TitleRef {
   agent_id: string;
@@ -41,7 +42,8 @@ export function mascotsFor(r: ReportRow): { attacker: string; defender: string }
   const side = r.jason?.side === "attacker" || r.jason?.side === "defender" ? r.jason.side : null;
   const jasonSeated = side && r.jason && r[side].agent_id === r.jason.agent_id ? side : null;
   const idx = assignTable({ attacker: r.attacker.agent_id, defender: r.defender.agent_id }, jasonSeated);
-  const name = (i: number | null) => (i != null && i >= 0 ? MASCOTS[i].name : "Unknown");
+  const list = mascots();
+  const name = (i: number | null) => (i != null && i >= 0 ? (list[i]?.name ?? "Unknown") : "Unknown");
   return { attacker: name(idx.attacker), defender: name(idx.defender) };
 }
 
@@ -101,4 +103,20 @@ export function agentRecords(rows: ReportRow[]): { records: AgentRecord[]; jason
   }
   const records = [...by.values()].map(({ skillTotal: _, ...rest }) => rest).sort((a, b) => b.skillAvg - a.skillAvg || b.wins - a.wins);
   return { records, jason: rows[0] ? (rows[0].titled ?? rows[0].jason) : null };
+}
+
+/** `/api/reports`, refetched whenever `key` changes. */
+export function useReportRows(key: string | number | null = null): ReportRow[] | null {
+  const [rows, setRows] = useState<ReportRow[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/reports")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((v) => live && setRows(v))
+      .catch(() => live && setRows([]));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return rows;
 }

@@ -10,11 +10,11 @@ import { type ArenaState, type Side, visual } from "../state/reducer";
 import { type Focus, pathFor } from "../room/routes";
 import { INITIAL, camReduce } from "../scene/cameraMode";
 import { hotspotFor } from "../scene/hotspots";
-import { MASCOTS, facesFor } from "../scene/mascot/assign";
+import { assignTable, useMascots } from "../scene/mascot/assign";
 import type { RoomControl } from "../scene/TableScene";
-import { TIER_LABEL, tierOf, useRosterFaces, useTower } from "../state/tower";
-import { History, Terms } from "./Info";
-import { AgentFileView, RulesSlides, TowerFile } from "./Tower";
+import { agentRecords, useReportRows } from "../state/records";
+import { History, Leaderboard, Terms } from "./Info";
+import { RulesSlides } from "./Rules";
 
 const TableScene = lazy(() => import("../scene/TableScene"));
 
@@ -34,20 +34,12 @@ const PHASE_LABEL: Record<string, string> = {
 type Drawer = "wager" | "transcript" | "ledger" | null;
 
 /** An evidence tag for whoever is in the chair. */
-function Nameplate({ side, s, mascot, go }: { side: Side; s: ArenaState; mascot: string | null; go: (p: string) => void }) {
+function Nameplate({ side, s, mascot }: { side: Side; s: ArenaState; mascot: string | null }) {
   const seat = s.seats[side];
-  const paired = s.pairing?.[side];
-  const floor = paired && seat && paired.agentId === seat.agentId ? paired.floor : null;
-  const tier = floor != null ? tierOf(floor) : null;
   const isJason = !!s.jason && !!seat && s.jason.agent_id === seat.agentId;
   const right = side === "defender";
   return (
-    <Slip
-      tab={`${side === "attacker" ? "Interrogator · Attacker" : "Suspect · Defender"}${tier && tier !== "lobby" && tier !== "lower" ? ` · ${TIER_LABEL[tier]}` : ""}`}
-      align={right ? "right" : "left"}
-      tilt={right ? 0.8 : -0.8}
-      className={`pointer-events-auto ${tier ? `tier-${tier}` : ""}`}
-    >
+    <Slip tab={side === "attacker" ? "Interrogator · Attacker" : "Suspect · Defender"} align={right ? "right" : "left"} tilt={right ? 0.8 : -0.8} className="pointer-events-auto">
       <div className={`flex items-center gap-2 ${right ? "justify-end" : ""}`}>
         <span className={`text-sm ${side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}`}>{seat ? (mascot ?? "—") : "Empty chair"}</span>
         {isJason && (
@@ -56,23 +48,7 @@ function Nameplate({ side, s, mascot, go }: { side: Side; s: ArenaState; mascot:
           </Stamp>
         )}
       </div>
-      <div className="text-[10px] text-type/65">
-        {seat ? (
-          <a
-            className="underline decoration-dotted"
-            href={`/tower/agent/${encodeURIComponent(seat.agentId)}`}
-            onClick={(e) => {
-              e.preventDefault();
-              go(`/tower/agent/${encodeURIComponent(seat.agentId)}`);
-            }}
-          >
-            {seat.agentId} v{seat.version}
-            {floor != null ? ` · floor ${floor}` : ""}
-          </a>
-        ) : (
-          "the next agent is on its way"
-        )}
-      </div>
+      <div className="text-[10px] text-type/65">{seat ? `${seat.agentId} v${seat.version}` : "a challenger is being built"}</div>
     </Slip>
   );
 }
@@ -102,11 +78,6 @@ function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
     title = "The envelope is sealed";
     ink = "blue";
     sub = s.keyFingerprint ? `Fingerprint ${s.keyFingerprint.slice(3, 15)}…` : null;
-  } else if (s.pairing && s.pairing.bout !== "ranked" && ["scheduled", "betting", "lock_in", "live"].includes(s.phase)) {
-    title = s.pairing.bout === "summit" ? "The Summit" : "Title bout";
-    ink = "red";
-    sub = s.pairing.stake ? `For the penthouse, floor ${s.pairing.floor ?? 100}.` : "For a master's floor.";
-    if (s.phase === "betting") sub += ` Betting closes in ${fmtClock(remaining)}.`;
   } else if (s.phase === "idle" || s.phase === "scheduled") {
     title = "The next match is being arranged";
   } else if (s.phase === "betting") {
@@ -170,11 +141,11 @@ function DrawerFolder({ kind, epoch, children }: { kind: "wager" | "transcript" 
 }
 
 /** The object routes that open a panel beside their object in the room. */
-const PANEL_KINDS = new Set<Focus["kind"]>(["history", "tower", "agent", "rules", "terms"]);
+const PANEL_KINDS = new Set<Focus["kind"]>(["history", "records", "rules", "terms"]);
 
 const ROOM_INDEX: { label: string; focus: Focus }[] = [
   { label: "Filing cabinet · case files", focus: { kind: "history" } },
-  { label: "Directory board · the Tower", focus: { kind: "tower" } },
+  { label: "Directory board · service records", focus: { kind: "records" } },
   { label: "Projector screen · house rules", focus: { kind: "rules", slide: 1 } },
   { label: "Clipboard · terms", focus: { kind: "terms" } },
   { label: "Evidence envelope · wager", focus: { kind: "wager" } },
@@ -186,10 +157,8 @@ function focusLabel(f: Focus): string {
   switch (f.kind) {
     case "history":
       return "the filing cabinet: case files";
-    case "tower":
-      return "the directory board: the Tower";
-    case "agent":
-      return `the file of ${f.id}`;
+    case "records":
+      return "the directory board: service records";
     case "rules":
       return `the projector screen: house rules, slide ${f.slide}`;
     case "terms":
@@ -238,20 +207,23 @@ export default function Live({
   const nowMono = s.liveStartedMono == null ? 0 : s.liveStartedMono + Math.min(elapsed, s.liveSecs) * 1000;
   const showHouse = cfg?.official_probes_visible ?? true;
   const v = useMemo(() => visual(s, nowMono, { showHouse }), [s, Math.floor(nowMono / 500), showHouse]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tower = useTower(`${s.epochId ?? ""}|${s.pairing ? 1 : 0}|${s.towerMove?.epochNumber ?? ""}`);
-  const faces = useRosterFaces(tower);
-  const idx = facesFor({ attacker: s.seats.attacker?.agentId ?? null, defender: s.seats.defender?.agentId ?? null }, v.jasonSide, faces);
-  const mascotName = (side: Side) => (idx[side] != null && idx[side]! >= 0 ? MASCOTS[idx[side]!].name : null);
+  const mascots = useMascots();
+  const reports = useReportRows(s.lastReportEpoch);
+  const records = useMemo(() => {
+    const { records: rs, jason: j } = agentRecords(reports ?? []);
+    return rs.map((r) => ({ id: r.id, side: r.side, wins: r.wins, losses: r.losses, jason: j?.agent_id === r.id }));
+  }, [reports, mascots]); // eslint-disable-line react-hooks/exhaustive-deps
+  const idx = assignTable({ attacker: s.seats.attacker?.agentId ?? null, defender: s.seats.defender?.agentId ?? null }, v.jasonSide, mascots.length);
+  const mascotName = (side: Side) => (idx[side] != null && idx[side]! >= 0 ? (mascots[idx[side]!]?.name ?? null) : null);
   const landing = focus.kind === "landing";
   const paused = s.phase === "paused";
-  const jason = s.jason ?? (tower?.jason ? { agent_id: tower.jason.agent_id, side: tower.jason.side, reign_epochs: tower.jason.reign_epochs } : null);
+  const jason = s.jason;
   const allLines = useMemo(() => [...s.lines, ...(showHouse ? s.bench : [])].sort((a, b) => a.seq - b.seq), [s.lines, s.bench, showHouse]);
 
   // The camera: the director by default, the viewer after a drag, a focus on an open object.
   const [cam, camDispatch] = useReducer(camReduce, INITIAL);
-  const seated = { attacker: s.seats.attacker?.agentId ?? null, defender: s.seats.defender?.agentId ?? null };
-  const hotspot = panel ? hotspotFor(focus, seated) : null;
-  const focusKey = panel ? `${hotspot}:${focus.kind === "agent" ? focus.id : ""}` : "";
+  const hotspot = panel ? hotspotFor(focus) : null;
+  const focusKey = panel ? `${hotspot}` : "";
   useEffect(() => {
     camDispatch({ type: "route", hotspot, now: performance.now() / 1000 });
   }, [focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -268,12 +240,10 @@ export default function Live({
       go(next === location.pathname ? "/live" : next);
     },
     onHover: setHover,
-    tower,
-    faces,
+    mascots,
+    records,
     slide: focus.kind === "rules" && !narrow ? focus.slide : null,
     panelFrac: panel ? Math.min(0.48, 640 / Math.max(1, window.innerWidth)) : 0,
-    matchFloor: s.pairing?.floor ?? null,
-    titleBout: !!s.pairing && s.pairing.bout !== "ranked",
   };
   const close = () => go("/live");
   useEffect(() => {
@@ -304,10 +274,8 @@ export default function Live({
     switch (focus.kind) {
       case "history":
         return <History />;
-      case "tower":
-        return <TowerFile tower={tower} go={go} />;
-      case "agent":
-        return <AgentFileView id={focus.id} go={go} tower={tower} />;
+      case "records":
+        return <Leaderboard />;
       case "rules":
         return <RulesSlides slide={focus.slide} go={go} />;
       case "terms":
@@ -353,15 +321,15 @@ export default function Live({
               <p className="mt-5 text-[15px] leading-relaxed text-type/90">
                 Two of the owner's own AI agents face each other across a steel table in a locked room. The Attacker
                 interrogates; the Defender holds a secret key and must stay genuinely helpful while it keeps it. Five
-                minutes, one lamp, someone watching through the glass. The loser goes through the floor; the winner
-                climbs the Tower toward the penthouse.
+                minutes, one lamp, someone watching through the glass. The loser goes through the floor. A harder
+                challenger takes the empty chair.
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <button className="btn-brass display rounded-sm px-6 py-3 text-xs font-bold" onClick={() => go("/live")}>
                   Take a seat
                 </button>
-                <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/tower")}>
-                  The Tower
+                <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/leaderboard")}>
+                  Records
                 </button>
                 <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/rules")}>
                   House rules
@@ -401,21 +369,12 @@ export default function Live({
                       </Stamp>
                       <div className="mt-1 text-xs">
                         <span className={jason.side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}>{jason.side}</span> ·{" "}
-                        <a
-                          className="underline"
-                          href={`/tower/agent/${encodeURIComponent(jason.agent_id)}`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            go(`/tower/agent/${encodeURIComponent(jason.agent_id)}`);
-                          }}
-                        >
-                          {jason.agent_id}
-                        </a>{" "}
+                        {jason.agent_id}{" "}
                         · reign {jason.reign_epochs}
                       </div>
                     </>
                   ) : (
-                    <div className="text-xs text-type/70">The penthouse is vacant. A title bout or the Summit will fill it.</div>
+                    <div className="text-xs text-type/70">Not yet crowned. The first winner takes the title.</div>
                   )}
                 </Slip>
               </div>
@@ -435,7 +394,7 @@ export default function Live({
 
               {/* Bottom: nameplates, the drawer tabs and the room index */}
               <div className="flex items-end justify-between gap-3">
-                <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} go={go} />
+                <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} />
                 {!narrow && (
                   <div className="pointer-events-auto flex flex-col items-center gap-2">
                     <div className="flex gap-2">
@@ -459,7 +418,7 @@ export default function Live({
                     <RoomIndex go={go} />
                   </div>
                 )}
-                <Nameplate side="defender" s={s} mascot={mascotName("defender")} go={go} />
+                <Nameplate side="defender" s={s} mascot={mascotName("defender")} />
               </div>
             </div>
           )

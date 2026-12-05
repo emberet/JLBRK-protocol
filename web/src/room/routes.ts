@@ -10,8 +10,7 @@ export type Focus =
   | { kind: "transcript" }
   | { kind: "ledger" }
   | { kind: "history" }
-  | { kind: "tower" }
-  | { kind: "agent"; id: string }
+  | { kind: "records" }
   | { kind: "rules"; slide: number }
   | { kind: "terms" }
   | { kind: "systems" }
@@ -22,8 +21,6 @@ export interface Parsed {
   /** Set when the path is an old alias: replace the URL with this. */
   redirect?: string;
 }
-
-const AGENT_ID = /^[A-Za-z0-9_@.-]{1,64}$/;
 
 export function parseRoute(path: string): Parsed {
   const p = path.replace(/\/+$/, "") || "/";
@@ -40,10 +37,10 @@ export function parseRoute(path: string): Parsed {
       return { focus: { kind: "ledger" } };
     case "/history":
       return { focus: { kind: "history" } };
-    case "/tower":
-      return { focus: { kind: "tower" } };
     case "/leaderboard":
-      return { focus: { kind: "tower" }, redirect: "/tower" };
+      return { focus: { kind: "records" } };
+    case "/tower":
+      return { focus: { kind: "records" }, redirect: "/leaderboard" };
     case "/rules":
       return { focus: { kind: "rules", slide: 1 } };
     case "/legal/terms":
@@ -55,11 +52,8 @@ export function parseRoute(path: string): Parsed {
   }
   const rules = /^\/rules\/(\d+)$/.exec(p);
   if (rules) return { focus: { kind: "rules", slide: clampSlide(Number(rules[1])) } };
-  const agent = /^\/tower\/agent\/([^/]+)$/.exec(p);
-  if (agent) {
-    const id = decodeURIComponent(agent[1]);
-    if (AGENT_ID.test(id)) return { focus: { kind: "agent", id } };
-  }
+  // Links from the Tower, which is gone: its agent files now open the records.
+  if (/^\/tower\/agent\/[^/]+$/.test(p)) return { focus: { kind: "records" }, redirect: "/leaderboard" };
   return { focus: { kind: "landing" } };
 }
 
@@ -77,10 +71,8 @@ export function pathFor(f: Focus): string {
       return "/live/ledger";
     case "history":
       return "/history";
-    case "tower":
-      return "/tower";
-    case "agent":
-      return `/tower/agent/${encodeURIComponent(f.id)}`;
+    case "records":
+      return "/leaderboard";
     case "rules":
       return f.slide <= 1 ? "/rules" : `/rules/${f.slide}`;
     case "terms":

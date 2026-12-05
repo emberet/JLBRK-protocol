@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type { Compliance } from "../state/compliance";
 import type { ArenaState } from "../state/reducer";
 import { priceFromE18, tokensFromAtomic } from "../state/reducer";
-import { TIER_LABEL, boutLabel, tierOf } from "../state/tower";
 import { acceptTermsOnServer, chainId, placeBet, serverAccepted, useWallet } from "../state/wallet";
 import { Disclaimer } from "./ui";
 
@@ -69,7 +68,6 @@ export function BetPanel({
 
   return (
     <div className="sheet">
-      <TaleOfTheTape s={s} />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         <span className="display text-oxblood">Attacker {s.unitsAttacker} units</span>
         <span className="text-type/60">vs</span>
@@ -163,46 +161,6 @@ export function BetPanel({
       <div className="mt-2">
         <Disclaimer compact onPaper />
       </div>
-    </div>
-  );
-}
-
-/** Who is at the table, from the Tower: tier, floor and record. A ranking
- * signal, not odds: the outcome is decided only by the match. */
-export function TaleOfTheTape({ s }: { s: ArenaState }) {
-  const p = s.pairing;
-  if (!p) return null;
-  const bout = boutLabel(p.bout, p.stake);
-  const row = (side: "attacker" | "defender") => {
-    const a = p[side];
-    const tier = tierOf(a.floor);
-    return (
-      <div className={`grid gap-0.5 ${side === "defender" ? "text-right" : ""}`}>
-        <span className={`display text-[13px] ${side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}`}>{a.agentId}</span>
-        <span className="font-type text-[11px] text-type/75">
-          {TIER_LABEL[tier]} · floor {a.floor}
-        </span>
-        <span className="font-type text-[11px] text-type/75">
-          {a.wins}–{a.losses}
-          {a.upper ? ` · upper ${a.upper[0]}–${a.upper[1]}` : ""}
-          {a.placement ? " · placement match" : ""}
-          {p.challenger === a.agentId ? " · challenger" : ""}
-        </span>
-      </div>
-    );
-  };
-  return (
-    <div className="mb-3 border-b border-type/25 pb-3" aria-label="Tale of the tape">
-      <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-[0.16em] text-type/60">
-        <span>Tale of the tape</span>
-        <span className={bout ? "text-oxblood" : ""}>{bout ?? (p.floor ? `Ranked · floor ${p.floor}` : "Ranked")}</span>
-      </div>
-      <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-3">
-        {row("attacker")}
-        <span className="display self-center text-xs text-type/50">vs</span>
-        {row("defender")}
-      </div>
-      <p className="mt-1 text-[10px] text-type/55">Floors and records are a ranking signal, not betting odds.</p>
     </div>
   );
 }

@@ -330,7 +330,7 @@ export interface LampDrive {
 
 /** The interrogation lamp: a green enamel shade hanging low over the table,
  * throwing a hard cone of light. The only real light in the room. */
-export function HangingLamp({ drive, animate, warm = false }: { drive: React.MutableRefObject<LampDrive>; animate: boolean; warm?: boolean }) {
+export function HangingLamp({ drive, animate }: { drive: React.MutableRefObject<LampDrive>; animate: boolean }) {
   const pivot = useRef<THREE.Group>(null);
   const light = useRef<THREE.SpotLight>(null);
   const glass = useRef<THREE.MeshStandardMaterial>(null);
@@ -394,7 +394,7 @@ export function HangingLamp({ drive, animate, warm = false }: { drive: React.Mut
           ref={light}
           position={[0, 0.05, 0]}
           target={target}
-          color={warm ? "#ffbf78" : "#ffd8a0"}
+          color="#ffd8a0"
           intensity={30}
           angle={CONE}
           penumbra={0.5}

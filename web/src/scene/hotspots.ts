@@ -5,7 +5,6 @@
 import type { Focus } from "../room/routes";
 import type { Side } from "../state/reducer";
 import { CEILING_Y, DOOR, MIRROR, ROOM, SEATS, TOP } from "./room/layout";
-import { EXTERIOR_POSE, TOWER_ORIGIN, towerHeight } from "./tower/layout";
 
 export type Vec3 = [number, number, number];
 
@@ -23,10 +22,7 @@ export type HotspotId =
   | "recorder"
   | "ledger"
   | "envelope"
-  | "clipboard"
-  | "door"
-  /** Outside: the Tower itself, behind the room. */
-  | "exterior";
+  | "clipboard";
 
 export interface Hotspot {
   id: HotspotId;
@@ -49,10 +45,8 @@ export const CABINET = { x: -2.72, z: ROOM.back + 0.32, w: 0.52, h: 1.36, d: 0.6
 export const SCREEN = { x: (MIRROR.x0 + MIRROR.x1) / 2, y: (MIRROR.y0 + MIRROR.y1) / 2 + 0.05, z: ROOM.back + 0.09, w: 2.6, h: 1.5 };
 /** Slide projector on a cart, front left, aimed at the screen. */
 export const PROJECTOR = { x: -0.9, y: 1.02, z: 2.1 };
-/** Directory board on the right wall, near the door. */
+/** Directory board on the right wall, near the door: the service records. */
 export const BOARD = { x: ROOM.halfW - 0.03, y: 1.5, z: -1.55, w: 1.1, h: 1.3 };
-/** Floor indicator over the steel door (under the clock). */
-export const INDICATOR = { x: DOOR.x, y: DOOR.h + 0.2, z: ROOM.back + 0.06 };
 /** Clipboard on a nail, right of the door. */
 export const CLIPBOARD = { x: DOOR.x + DOOR.w / 2 + 0.33, y: 1.3, z: ROOM.back + 0.04 };
 /** Ledger book on the table, Defender's end. */
@@ -89,24 +83,24 @@ export const HOTSPOTS: Hotspot[] = [
   },
   {
     id: "board",
-    label: "Directory board: the Tower",
-    focus: { kind: "tower" },
+    label: "Directory board: service records",
+    focus: { kind: "records" },
     anchor: [BOARD.x, BOARD.y, BOARD.z],
     size: [0.1, BOARD.h, BOARD.w],
     pose: { position: [1.55, 1.6, -0.85], look: [BOARD.x, BOARD.y - 0.05, BOARD.z] },
   },
   {
     id: "seat-attacker",
-    label: "The Attacker's chair",
-    focus: { kind: "tower" },
+    label: "The Attacker's chair: service records",
+    focus: { kind: "records" },
     anchor: [SEATS.attacker.x, 0.95, SEATS.attacker.z],
     size: [0.55, 1.0, 0.55],
     pose: seatPose("attacker"),
   },
   {
     id: "seat-defender",
-    label: "The Defender's chair",
-    focus: { kind: "tower" },
+    label: "The Defender's chair: service records",
+    focus: { kind: "records" },
     anchor: [SEATS.defender.x, 0.95, SEATS.defender.z],
     size: [0.55, 1.0, 0.55],
     pose: seatPose("defender"),
@@ -136,14 +130,6 @@ export const HOTSPOTS: Hotspot[] = [
     pose: { position: [0.1, 1.45, 0.95], look: [ENVELOPE.x, TOP, ENVELOPE.z] },
   },
   {
-    id: "door",
-    label: "Steel door: out to the Tower",
-    focus: { kind: "tower" },
-    anchor: [DOOR.x, DOOR.h / 2, ROOM.back + 0.06],
-    size: [DOOR.w, DOOR.h, 0.1],
-    pose: { position: [1.4, 1.5, -0.4], look: [DOOR.x, 1.1, ROOM.back] },
-  },
-  {
     id: "clipboard",
     label: "Clipboard: terms",
     focus: { kind: "terms" },
@@ -153,32 +139,17 @@ export const HOTSPOTS: Hotspot[] = [
   },
 ];
 
-/** The Tower from outside: a place to fly to, not an object in the room. */
-export const EXTERIOR: Hotspot = {
-  id: "exterior",
-  label: "The Tower",
-  focus: { kind: "tower" },
-  anchor: [TOWER_ORIGIN[0], towerHeight() / 2, TOWER_ORIGIN[2]],
-  size: [0, 0, 0],
-  pose: EXTERIOR_POSE,
-};
+export const HOTSPOT_BY_ID: Record<HotspotId, Hotspot> = Object.fromEntries(HOTSPOTS.map((h) => [h.id, h])) as Record<HotspotId, Hotspot>;
 
-export const HOTSPOT_BY_ID: Record<HotspotId, Hotspot> = Object.fromEntries([...HOTSPOTS, EXTERIOR].map((h) => [h.id, h])) as Record<HotspotId, Hotspot>;
-
-/** Where a route looks. The Tower is seen from outside; an agent's file looks
- * at its chair if it is seated, else at its marker on the Tower. */
-export function hotspotFor(f: Focus, seated: { attacker: string | null; defender: string | null }): HotspotId | null {
+/** The object a route looks at. */
+export function hotspotFor(f: Focus): HotspotId | null {
   switch (f.kind) {
     case "history":
       return "cabinet";
     case "rules":
       return "screen";
-    case "tower":
-      return "exterior";
-    case "agent":
-      if (seated.attacker === f.id) return "seat-attacker";
-      if (seated.defender === f.id) return "seat-defender";
-      return "exterior";
+    case "records":
+      return "board";
     case "transcript":
       return "recorder";
     case "ledger":

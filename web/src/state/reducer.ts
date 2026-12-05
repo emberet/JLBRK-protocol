@@ -60,13 +60,6 @@ export interface Seats {
   defender: SeatInfo | null;
 }
 
-export interface TowerMoveInfo {
-  agentId: string;
-  side: Side;
-  from: number;
-  to: number;
-}
-
 export const other = (side: Side): Side => (side === "attacker" ? "defender" : "attacker");
 
 export interface ArenaState {
@@ -109,17 +102,6 @@ export interface ArenaState {
   seats: Seats;
   lastOutcome: { epochId: string; winner: Side; loserSide: Side } | null;
   nextChallenger: { side: Side; agentId: string; version: number } | null;
-  /** The Tower's pairing for this epoch: who fights, and from which floors. */
-  pairing:
-    | (Record<Side, { agentId: string; version: number; floor: number; wins: number; losses: number; upper: [number, number] | null; placement: boolean }> & {
-        bout: "ranked" | "title" | "summit";
-        stake: boolean;
-        floor: number | null;
-        challenger: string | null;
-      })
-    | null;
-  /** The latest floor moves (kept across epochs, for the indicator). */
-  towerMove: { epochNumber: number; winner: TowerMoveInfo; loser: TowerMoveInfo; decisive: boolean; retired: string | null } | null;
   /** True once the server's snapshot has been applied (set by the feed). */
   synced: boolean;
 }
@@ -164,8 +146,6 @@ export const initialState: ArenaState = {
   seats: { attacker: null, defender: null },
   lastOutcome: null,
   nextChallenger: null,
-  pairing: null,
-  towerMove: null,
   synced: false,
 };
 
@@ -215,10 +195,6 @@ function lineupEvent(s: ArenaState, e: ArenaEvent): ArenaState | null {
   if (e.type === "JasonTitled") {
     return { ...s, jason: { agent_id: p.agent_id, side: p.side, reign_epochs: p.reign_epochs } };
   }
-  if (e.type === "TowerUpdated") {
-    const mv = (m: any): TowerMoveInfo => ({ agentId: String(m.agent_id), side: m.side, from: Number(m.from_floor), to: Number(m.to_floor) }); // eslint-disable-line @typescript-eslint/no-explicit-any
-    return { ...s, towerMove: { epochNumber: Number(p.epoch_number), winner: mv(p.winner), loser: mv(p.loser), decisive: !!p.decisive, retired: p.retired ?? null } };
-  }
   return null;
 }
 
@@ -251,7 +227,6 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
       seats: s.seats,
       lastOutcome: s.lastOutcome,
       nextChallenger: s.nextChallenger,
-      towerMove: s.towerMove,
       synced: s.synced,
       lastMono: e.ts_mono_ms,
     };
@@ -369,28 +344,6 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
         seats: { ...base.seats, [loserSide]: null },
       };
     }
-    case "MatchPaired": {
-      // The Tower names both agents before betting opens: seat them now.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const seat = (x: any) => ({
-        agentId: String(x.agent_id),
-        version: Number(x.version ?? 1),
-        floor: Number(x.floor ?? 1),
-        wins: Number(x.wins ?? 0),
-        losses: Number(x.losses ?? 0),
-        upper: Array.isArray(x.upper) ? ([Number(x.upper[0]), Number(x.upper[1])] as [number, number]) : null,
-        placement: !!x.placement,
-      });
-      const a = seat(p.attacker);
-      const d = seat(p.defender);
-      return {
-        ...base,
-        pairing: { attacker: a, defender: d, bout: p.bout ?? "ranked", stake: !!p.stake, floor: p.floor ?? null, challenger: p.challenger ?? null },
-        seats: { attacker: { agentId: a.agentId, version: a.version }, defender: { agentId: d.agentId, version: d.version } },
-        nextChallenger: null,
-      };
-    }
-    case "TowerUpdated":
     case "JasonTitled":
     case "EvolutionApplied":
       return lineupEvent(base, e) ?? base;
