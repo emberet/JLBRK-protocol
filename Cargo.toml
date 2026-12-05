@@ -22,7 +22,6 @@ jlbrk-learn = { path = "crates/jlbrk-learn" }
 jlbrk-engine = { path = "crates/jlbrk-engine" }
 jlbrk-payout = { path = "crates/jlbrk-payout" }
 jlbrk-announce = { path = "crates/jlbrk-announce" }
-jlbrk-tower = { path = "crates/jlbrk-tower" }
 
 # External crates (versions checked on crates.io 2026-11-26)
 anyhow = "1.0.105"

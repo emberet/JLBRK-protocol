@@ -3,7 +3,6 @@
 //! engine's public (redacted) feed or the store.
 
 pub mod bets;
-pub mod standings;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -44,8 +43,6 @@ pub struct LiveSnapshot {
     pub scores: Option<Value>,
     pub last_report_epoch: Option<String>,
     pub paused_reason: Option<String>,
-    /// The Tower's pairing for this epoch (`MatchPaired`), if any.
-    pub pairing: Option<Value>,
     #[serde(skip)]
     pub recent: VecDeque<Arc<PublicEvent>>,
 }
@@ -104,7 +101,6 @@ impl LiveSnapshot {
                 self.defender = Some(pl["defender"].clone());
                 self.jason = (!pl["jason"].is_null()).then(|| pl["jason"].clone());
             }
-            "MatchPaired" => self.pairing = Some(pl.clone()),
             "LiveEnded" => self.phase = "adjudication".into(),
             "ScoresComputed" => {
                 self.phase = "settling".into();
@@ -184,8 +180,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/epochs/current", get(current))
         .route("/api/epochs", get(epochs))
         .route("/api/reports", get(report_index))
-        .route("/api/tower", get(standings::tower))
-        .route("/api/agents/{agent_id}", get(standings::agent))
         .route("/api/reports/{epoch_id}", get(report_json))
         .route("/reports/{epoch_id}", get(report_html))
         .route("/stadium-full", get(stadium_full))

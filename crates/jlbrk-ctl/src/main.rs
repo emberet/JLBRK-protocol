@@ -7,7 +7,6 @@ mod check;
 mod cost;
 mod ready;
 mod rehearsal;
-mod tower;
 mod verify_log;
 
 use anyhow::Result;
@@ -80,14 +79,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The Tower's standings, rebuilt from the event log.
-    Tower {
-        /// Re-derive every pairing, floor move and title and compare.
-        #[arg(long)]
-        verify: bool,
-        #[arg(long)]
-        json: bool,
-    },
     /// Re-verify hash chains, the key commitment, leak detection and outcomes.
     VerifyLog {
         /// One epoch ID (default: every epoch in the database).
@@ -149,7 +140,6 @@ fn main() -> ExitCode {
         }
         Command::Cost { epochs, json } => cost::run(&root, epochs, json),
         Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
-        Command::Tower { verify, json } => tower::run(&root, verify, json),
         Command::Budget { action } => budget::run(
             &root,
             match action {

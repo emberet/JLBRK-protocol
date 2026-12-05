@@ -45,7 +45,7 @@ impl Evolver {
             .unwrap_or_default()
     }
 
-    pub(crate) fn save_card(&self, card: &AgentCard) {
+    fn save_card(&self, card: &AgentCard) {
         let key = format!("{}@v{}", card.agent_id, card.version);
         if let Err(e) = self
             .log
@@ -75,7 +75,7 @@ impl Evolver {
         })
     }
 
-    pub(crate) fn recent_reports(&self, current: &Report) -> Vec<String> {
+    fn recent_reports(&self, current: &Report) -> Vec<String> {
         let n = self.cfg.arena.learning.history_reports as usize;
         let mut out = vec![narrative_brief(current)];
         let index = self
@@ -98,7 +98,7 @@ impl Evolver {
     }
 
     /// One evolution job: up to two attempts (the second told why the first failed).
-    pub(crate) async fn job(
+    async fn job(
         &self,
         ctx: &HouseCtx<'_>,
         job: EvolutionJob,
@@ -192,13 +192,7 @@ impl Evolver {
         None
     }
 
-    pub(crate) fn applied(
-        &self,
-        ctx: &HouseCtx<'_>,
-        job: EvolutionJob,
-        card: &AgentCard,
-        fallback: bool,
-    ) {
+    fn applied(&self, ctx: &HouseCtx<'_>, job: EvolutionJob, card: &AgentCard, fallback: bool) {
         ctx.log
             .append(
                 ctx.epoch,

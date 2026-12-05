@@ -14,7 +14,6 @@ jlbrk-scoring.workspace = true
 jlbrk-agents.workspace = true
 jlbrk-report.workspace = true
 jlbrk-learn.workspace = true
-jlbrk-tower.workspace = true
 async-trait.workspace = true
 blake3.workspace = true
 chrono.workspace = true

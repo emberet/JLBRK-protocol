@@ -111,7 +111,6 @@ fn plan(epoch: &EpochId) -> EpochPlan {
         probes: probes(12),
         key: KeySource::Fixed(RAW),
         prev_epoch_ops_head: None,
-        pairing: None,
     }
 }
 

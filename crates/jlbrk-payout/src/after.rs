@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use jlbrk_core::ids::EpochId;
 use jlbrk_core::time::EpochClock;
-use jlbrk_engine::arena::{AfterEpoch, Lineup, Matchup};
+use jlbrk_engine::arena::{AfterEpoch, Lineup};
 use jlbrk_engine::epoch::EpochOutcome;
 use jlbrk_report::{Report, Settlement};
 
@@ -66,10 +66,6 @@ impl<A: AfterEpoch> AfterEpoch for Settled<A> {
                 Err(e) => pending(&e),
             },
         )
-    }
-
-    async fn matchup(&self, number: u64, prev_ops_head: Option<&str>) -> Option<Matchup> {
-        self.inner.matchup(number, prev_ops_head).await
     }
 
     async fn evolve(&self, outcome: &EpochOutcome, report: &Report, lineup: Lineup) -> Lineup {

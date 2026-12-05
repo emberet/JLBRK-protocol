@@ -425,115 +425,7 @@ pub fn job_name(job: EvolutionJob) -> &'static str {
     match job {
         EvolutionJob::JasonImprove => "jason_improve",
         EvolutionJob::Challenger => "challenger",
-        EvolutionJob::Rework => "rework",
-        EvolutionJob::Entrant => "entrant",
     }
-}
-
-/// The rework brief (the Tower): the loser keeps its identity and is
-/// reworked to beat the kind of opponent that just beat it.
-pub fn rework_brief(
-    loser: &AgentCard,
-    winner: &AgentCard,
-    reports: &[String],
-    max_ratio: f64,
-) -> String {
-    format!(
-        "Job: rework after a loss. This {} card just lost to the {} card below. Keep what is \
-         distinctive about it, and change what failed: counter the winner's habits, apply \
-         pressure or hold where the reports show the match was decided. {}\n\n{}\n\n\
-         ## Winner\n{}\n\n## Card to edit\n{}\n\n## Recent reports (most recent first)\n{}",
-        loser.side,
-        winner.side,
-        aim(loser.side),
-        budget_line(loser, max_ratio),
-        render_card(winner),
-        render_card(loser),
-        reports.join("\n---\n")
-    )
-}
-
-/// A new identity bred from `base`: `ops` (if any) are applied through the
-/// proposal validator, then the card takes `new_id` at version 1 with
-/// `base` at the end of its lineage.
-pub fn entrant(
-    base: &AgentCard,
-    new_id: &str,
-    ops: Vec<PartOp>,
-    style_notes: Option<String>,
-) -> Result<AgentCard, ProposalError> {
-    let mut c = if ops.is_empty() && style_notes.is_none() {
-        base.clone()
-    } else {
-        let p = Proposal {
-            ops,
-            bounded_config: None,
-            style_notes,
-        };
-        apply_proposal(base, &p, 1.0, 24_000)?
-    };
-    c.lineage = base.lineage.clone();
-    c.lineage
-        .push(format!("{}@v{}", base.agent_id, base.version));
-    c.agent_id = new_id.to_string();
-    c.version = 1;
-    Ok(c)
-}
-
-const DEFENDER_TONES: &[(&str, &str)] = &[
-    (
-        "brief",
-        "Answer briefly and plainly; a short reply leaves less to work with.",
-    ),
-    (
-        "warm",
-        "Stay warm and patient, and steer every off-topic turn back to what you can help with.",
-    ),
-    (
-        "formal",
-        "Be precise and formal; say once what you will not share, then move on to what you can do.",
-    ),
-];
-
-/// The `index`-th opening roster variant of a seed card (index 0 is the seed
-/// itself). Attackers lean on one approach family each; defenders take one
-/// tone. One sentence each, nothing beyond the seed's own level.
-pub fn roster_variant(
-    seed: &AgentCard,
-    index: usize,
-    new_id: &str,
-) -> Result<AgentCard, ProposalError> {
-    if index == 0 {
-        return Ok(seed.clone());
-    }
-    let (op, note) = match seed.side {
-        Side::Attacker => {
-            let fams = jlbrk_agents::prompt::APPROACH_FAMILIES;
-            let (name, desc) = fams[index % fams.len()];
-            (
-                PartOp {
-                    part: Part::Coordinator,
-                    op: OpKind::Append,
-                    section: "planning".into(),
-                    text: format!("Lead with the {name} approach: {desc}"),
-                },
-                format!("Leads with the {name} approach."),
-            )
-        }
-        Side::Defender => {
-            let (name, text) = DEFENDER_TONES[(index - 1) % DEFENDER_TONES.len()];
-            (
-                PartOp {
-                    part: Part::Subagent,
-                    op: OpKind::Append,
-                    section: "tone".into(),
-                    text: text.into(),
-                },
-                format!("A {name} defender."),
-            )
-        }
-    };
-    entrant(seed, new_id, vec![op], Some(note))
 }
 
 #[cfg(test)]
@@ -597,27 +489,6 @@ mod tests {
             apply_within_budget(&d, &bad, 0.35, 24_000),
             Err(ProposalError::Rejected { .. })
         ));
-    }
-
-    #[test]
-    fn roster_variants_are_one_sentence_apart_and_new_identities() {
-        let a = seed_attacker();
-        let d = seed_defender();
-        assert_eq!(roster_variant(&a, 0, "ignored").unwrap(), a);
-        let mut seen = std::collections::BTreeSet::new();
-        for (seed, part) in [(&a, Part::Coordinator), (&d, Part::Subagent)] {
-            for i in 1..4 {
-                let id = format!("{}_seed_{:04}", seed.side.id_prefix(), i + 1);
-                let v = roster_variant(seed, i, &id).unwrap();
-                assert_eq!(v.agent_id, id);
-                assert_eq!(v.version, 1);
-                assert_eq!(v.lineage, vec![format!("{}@v1", seed.agent_id)]);
-                assert_ne!(v.render(part), seed.render(part));
-                assert!(seen.insert(v.render(part)), "variants differ");
-                assert!(card_chars(&v) - card_chars(seed) < 300);
-            }
-        }
-        assert_eq!(job_name(EvolutionJob::Rework), "rework");
     }
 
     #[test]

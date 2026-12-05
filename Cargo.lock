@@ -1365,7 +1365,6 @@ dependencies = [
  "jlbrk-payout",
  "jlbrk-report",
  "jlbrk-store",
- "jlbrk-tower",
  "serde",
  "serde_json",
  "tempfile",
@@ -1442,7 +1441,6 @@ dependencies = [
  "jlbrk-fixed",
  "jlbrk-llm",
  "jlbrk-store",
- "jlbrk-tower",
  "reqwest",
  "serde",
  "serde_json",
@@ -1467,7 +1465,6 @@ dependencies = [
  "jlbrk-report",
  "jlbrk-scoring",
  "jlbrk-store",
- "jlbrk-tower",
  "serde",
  "serde_json",
  "thiserror",
@@ -1565,16 +1562,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "jlbrk-tower"
-version = "0.5.0"
-dependencies = [
- "jlbrk-core",
- "serde",
- "serde_json",
  "thiserror",
 ]
 

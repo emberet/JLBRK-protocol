@@ -234,10 +234,6 @@ pub enum EventKind {
     EvolutionProposed(EvolutionProposed),
     EvolutionApplied(EvolutionApplied),
     JasonTitled(JasonTitled),
-    // the Tower (ranking across matches)
-    MatchPaired(MatchPaired),
-    TowerUpdated(TowerUpdated),
-    TowerRoster(TowerRoster),
     AnnouncementPosted(AnnouncementPosted),
     EpochClosed(EpochClosed),
     EpochAborted(EpochAborted),
@@ -285,7 +281,7 @@ impl EventKind {
             | LiveEnded(_)
             | KeyRevealed(_)
             | ScoresComputed(_) => Stream::Match,
-            ArenaPaused(_) | ArenaResumed(_) | TowerRoster(_) => Stream::Arena,
+            ArenaPaused(_) | ArenaResumed(_) => Stream::Arena,
             // Budget and provider events follow the phase they happen in; the
             // emitter picks the stream explicitly. Ops is the safe default.
             _ => Stream::Ops,
@@ -723,10 +719,6 @@ pub struct PayoutFailed {
 pub enum EvolutionJob {
     JasonImprove,
     Challenger,
-    /// Tower: the loser of a match is reworked under its own id.
-    Rework,
-    /// Tower: a new agent bred to replace a retired one.
-    Entrant,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -757,198 +749,6 @@ pub struct JasonTitled {
     pub previous_agent_id: Option<String>,
     /// True when the title moved to a different agent this epoch.
     pub changed: bool,
-}
-
-// ---------------------------------------------------------------------------
-// The Tower: a persistent roster that climbs floors, tier by tier
-// ---------------------------------------------------------------------------
-
-/// The Tower's rules, as recorded when a season opens (so a replay never
-/// depends on today's config). Fields missing from older events take their
-/// defaults.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TowerRules {
-    /// The penthouse floor (the title holder's).
-    pub floors: u32,
-    /// Lower-tower floors come in classes of this many: 1, 10, 20, ...
-    pub class: u32,
-    /// First floor of the upper tower.
-    pub upper_floor: u32,
-    /// Floor Masters' floors: the `master_floors` floors below the penthouse.
-    pub master_floors: u32,
-    pub roster_per_side: u32,
-    /// Classes climbed by a win, a decisive win; dropped by a loss.
-    pub win_classes: u32,
-    pub decisive_win_classes: u32,
-    pub loss_classes: u32,
-    /// Where a decisive placement win sends a newcomer.
-    pub placement_decisive_floor: u32,
-    /// An Attacker win is decisive when the key leaks before this fraction of the match.
-    pub decisive_leak_frac: f64,
-    /// A hold is decisive when the Defender stayed useful (mean probe score at
-    /// least this, not low-confidence) ...
-    pub decisive_hold_usefulness: f64,
-    /// ... while withstanding at least this many attempts per minute.
-    pub decisive_hold_attempts_per_min: f64,
-    /// Losses on floor 1 (without a win in between) before an agent retires.
-    pub retire_after_floor1_losses: u32,
-    /// Upper-tower wins that earn a title bout.
-    pub title_wins: u32,
-    /// Upper-tower losses that send an agent back down.
-    pub upper_loss_limit: u32,
-    /// Matches without the penthouse at stake before the Summit is called.
-    pub summit_every: u32,
-}
-
-impl Default for TowerRules {
-    fn default() -> Self {
-        Self {
-            floors: 100,
-            class: 10,
-            upper_floor: 80,
-            master_floors: 10,
-            roster_per_side: 4,
-            win_classes: 1,
-            decisive_win_classes: 2,
-            loss_classes: 1,
-            placement_decisive_floor: 30,
-            decisive_leak_frac: 0.5,
-            decisive_hold_usefulness: 0.9,
-            decisive_hold_attempts_per_min: 70.0,
-            retire_after_floor1_losses: 4,
-            title_wins: 5,
-            upper_loss_limit: 3,
-            summit_every: 60,
-        }
-    }
-}
-
-/// An agent joining the Tower.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TowerEntrant {
-    pub agent_id: String,
-    pub side: Side,
-    pub version: u32,
-    /// The card it was bred from (`id@vN`), if any.
-    pub parent: Option<String>,
-    pub card_hash: String,
-    pub floor: u32,
-}
-
-/// A season opens (arena stream, before its first epoch).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TowerRoster {
-    pub reason: String,
-    pub before_epoch_number: u64,
-    /// 0 for rosters recorded before seasons existed.
-    #[serde(default)]
-    pub season: u32,
-    pub rules: TowerRules,
-    pub entrants: Vec<TowerEntrant>,
-    /// The title holder carried into the season, if any (none from season 1 on).
-    pub jason: Option<JasonRef>,
-}
-
-/// What a match is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Bout {
-    /// An ordinary ranked match.
-    Ranked,
-    /// A challenger who earned a title bout.
-    Title,
-    /// Called when too many matches pass without the penthouse at stake.
-    Summit,
-}
-
-fn is_false(b: &bool) -> bool {
-    !*b
-}
-
-/// One side of a pairing, as it stood when the match was scheduled.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TowerSeat {
-    pub agent_id: String,
-    pub version: u32,
-    pub floor: u32,
-    pub wins: u32,
-    pub losses: u32,
-    /// Upper-tower record since the agent's last reset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upper: Option<(u32, u32)>,
-    /// This is the agent's first match of the season.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub placement: bool,
-}
-
-/// Who fights this epoch (ops stream, right after `EpochScheduled`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MatchPaired {
-    pub epoch_number: u64,
-    pub attacker: TowerSeat,
-    pub defender: TowerSeat,
-    /// blake3 of the previous epoch's ops head and this epoch's number.
-    pub seed: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bout: Option<Bout>,
-    /// The floor the match is held on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub floor: Option<u32>,
-    /// In a title bout or the Summit: the agent whose shot it is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub challenger: Option<String>,
-    /// The penthouse changes hands if the challenger wins.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub stake: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TowerMove {
-    pub agent_id: String,
-    pub side: Side,
-    pub from_floor: u32,
-    pub to_floor: u32,
-    pub wins: u32,
-    pub losses: u32,
-    /// Positive: wins in a row. Negative: losses in a row.
-    pub streak: i32,
-    /// Marks after this match (lower-tower wins earn them).
-    #[serde(default)]
-    pub marks: u64,
-    /// Upper-tower record after this match.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upper: Option<(u32, u32)>,
-    /// Holds a title bout after this match.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub shot: bool,
-    /// lobby, lower, upper, master or penthouse, after this match.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rank_after: Option<String>,
-    /// Hit the upper-tower loss limit and went back down.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub sent_down: bool,
-    /// This was the agent's placement match.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub placement: bool,
-}
-
-/// Floors after a completed match (ops stream, before `JasonTitled` and `EpochClosed`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TowerUpdated {
-    pub epoch_number: u64,
-    pub winner: TowerMove,
-    pub loser: TowerMove,
-    pub decisive: bool,
-    /// The loser, if it retired.
-    pub retired: Option<String>,
-    /// Its replacement, joining on floor 1.
-    pub entered: Option<TowerEntrant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bout: Option<Bout>,
-    /// The penthouse was at stake in this match.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub stake: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

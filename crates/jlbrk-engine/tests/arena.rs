@@ -148,4 +148,15 @@ async fn an_unfinished_epoch_is_aborted_on_restart() {
     let ops = a.log.events(&epoch, Stream::Ops).unwrap();
     assert_eq!(ops.last().unwrap().event_type, "EpochAborted");
     assert!(a.log.with_store(|s| s.epochs(10)).unwrap()[0].aborted);
+
+    // The next epoch after the restart links to the last ops head on record.
+    let head = ops.last().unwrap().hash.clone();
+    a.run(CancellationToken::new(), Some(1)).await.unwrap();
+    let rows = a.log.with_store(|s| s.epochs(10)).unwrap();
+    let next = rows.iter().find(|r| r.epoch_number == 2).unwrap();
+    let first = a
+        .log
+        .events(&EpochId(next.epoch_id.clone()), Stream::Ops)
+        .unwrap();
+    assert_eq!(first[0].payload["prev_epoch_ops_head"], head.as_str());
 }
