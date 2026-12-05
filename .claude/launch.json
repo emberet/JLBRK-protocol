@@ -1,0 +1,22 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "jlbrk-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "JLBRK_CLUSTER_CONFIG=data/demo/cluster.toml",
+        "cargo",
+        "run",
+        "-q",
+        "-p",
+        "jlbrk-api",
+        "--",
+        "--demo",
+        "--fast"
+      ],
+      "port": 8787,
+      "url": "http://127.0.0.1:8787"
+    }
+  ]
+}

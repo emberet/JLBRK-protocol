@@ -81,7 +81,15 @@ pub struct ChainMarket {
     treasury: Pubkey,
     pub sampler: Arc<Sampler>,
     current: Mutex<Option<Current>>,
+    /// Wallets whose entry is being submitted, per chain epoch (an entry
+    /// already on chain is checked there).
+    entering: Mutex<std::collections::HashSet<(u64, Pubkey)>>,
 }
+
+/// Every wager is one fixed entry: one unit, $1 of $JLBRK at the epoch's TWAP,
+/// burned if the match completes and refunded if it is aborted. One entry per
+/// wallet per match.
+pub const ENTRY_UNITS: u64 = 1;
 
 fn pk(s: &str, what: &str) -> Result<Pubkey> {
     Pubkey::from_str(s.trim()).map_err(|_| anyhow!("{what} is not a valid public key: {s:?}"))
@@ -189,6 +197,7 @@ impl ChainMarket {
             keys,
             treasury,
             current: Mutex::new(None),
+            entering: Mutex::new(Default::default()),
         });
         m.init_baseline().await?;
         Ok(m)
@@ -326,7 +335,20 @@ impl ChainMarket {
     }
 
     /// An unsigned `place_bet` for `wallet` to sign (the wallet pays the fee).
-    pub async fn build_bet(&self, wallet: &Pubkey, side: Side, units: u64) -> Result<String> {
+    /// Refuse a wallet that already has its entry in this match (either side).
+    async fn check_no_entry(&self, number: u64, wallet: &Pubkey) -> Result<()> {
+        let pdas = [
+            self.bets.bet(number, wallet, Side::Attacker),
+            self.bets.bet(number, wallet, Side::Defender),
+        ];
+        if self.rpc.accounts(&pdas).await?.iter().any(Option::is_some) {
+            bail!("this wallet already has its entry in this match");
+        }
+        Ok(())
+    }
+
+    /// The wallet's one $1 entry on `side`, unsigned, for the wallet to sign.
+    pub async fn build_bet(&self, wallet: &Pubkey, side: Side) -> Result<String> {
         let cur = self
             .current
             .lock()
@@ -334,9 +356,7 @@ impl ChainMarket {
             .clone()
             .filter(|c| c.accepting)
             .context("betting is closed")?;
-        if !(1..=100).contains(&units) {
-            bail!("units must be 1..100");
-        }
+        self.check_no_entry(cur.number, wallet).await?;
         let token = programs::associated_token_address(wallet, &self.bets.mint, &TOKEN_2022);
         let ix = self.bets.place_bet(
             cur.number,
@@ -344,7 +364,7 @@ impl ChainMarket {
             &token,
             &self.keys.ops.pubkey(),
             side,
-            units,
+            ENTRY_UNITS,
         );
         let (bh, _) = self.rpc.latest_blockhash().await?;
         use base64::Engine;
@@ -400,20 +420,43 @@ impl ChainMarket {
         // Same accounts as a bet we would have built (the bettor's own token account).
         let keys =
             |i: &jlbrk_chain::Instruction| i.accounts.iter().map(|m| m.pubkey).collect::<Vec<_>>();
-        if keys(ix) != keys(&want) || !(1..=100).contains(&units) {
-            bail!("place_bet accounts or units do not match this epoch's bet for this wallet");
+        if keys(ix) != keys(&want) {
+            bail!("place_bet accounts do not match this epoch's bet for this wallet");
         }
-        let height = self.rpc.block_height().await?;
-        let p = self
-            .sender
-            .cosign(
-                tx,
-                &self.keys.ops,
-                height + 151,
-                &[(self.keys.ops.pubkey(), SOL / 200)],
-            )
-            .await?;
-        let landed = self.sender.submit(&p).await?;
+        if units != ENTRY_UNITS {
+            bail!("every wager is one $1 entry");
+        }
+        // One entry per wallet per match: on chain already, or in flight now.
+        if !self
+            .entering
+            .lock()
+            .expect("market lock")
+            .insert((cur.number, *wallet))
+        {
+            bail!("this wallet's entry is already being submitted");
+        }
+        let landed: Result<_> = async {
+            self.check_no_entry(cur.number, wallet).await?;
+            let height = self.rpc.block_height().await?;
+            let p = self
+                .sender
+                .cosign(
+                    tx,
+                    &self.keys.ops,
+                    height + 151,
+                    &[(self.keys.ops.pubkey(), SOL / 200)],
+                )
+                .await?;
+            Ok(self.sender.submit(&p).await?)
+        }
+        .await;
+        if landed.is_err() {
+            self.entering
+                .lock()
+                .expect("market lock")
+                .remove(&(cur.number, *wallet));
+        }
+        let landed = landed?;
         self.event(
             &cur.epoch,
             &cur.clock,

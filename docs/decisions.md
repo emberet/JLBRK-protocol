@@ -642,3 +642,20 @@ holder are never given away, and a face, once given, never changes.
 `web/src/scene/mascot/faces.ts` replays it (plus the match at the table) so
 every viewer sees the same faces at the table, in the records and in the case
 files.
+
+## One fixed $1 entry per wager (2026-12-06)
+
+Ember asked to remove wager units: everyone gets a fixed entry, $1 of tokens
+burned per wager. Every wager is now exactly one unit ($1 of $JLBRK at the
+epoch's TWAP), escrowed, burned when the match completes and refunded in full
+if it is aborted. The prize half of the fees is shared equally per entry.
+"Fixed entry" is read as one entry per wallet per match (either side): the API
+refuses a second entry when a Bet account for that wallet already exists on
+chain for this epoch, or one is being submitted.
+
+The arena co-signs every `place_bet` (decision 2), so the API is the gate:
+`build_bet` always builds one unit and `submit_bet` refuses any other count.
+The deployed `jlbrk-bets` program is unchanged (it still accepts 1–100 units
+per transaction), so no redeploy is needed. The wager slip loses its unit
+picker and shows entries per side; the Terms text changed, so `tos_version`
+moved to `2026-12-06-1` and wallets accept again.

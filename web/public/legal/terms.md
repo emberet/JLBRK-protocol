@@ -1,4 +1,4 @@
-JAILBREAK — TERMS & CONDITIONS (STUB, version 2026-11-26-1)
+JAILBREAK — TERMS & CONDITIONS (STUB, version 2026-12-06-1)
 
 THIS IS A PLACEHOLDER. The operator will replace this text with terms reviewed by qualified counsel before any mainnet use.
 
@@ -8,7 +8,7 @@ THIS IS A PLACEHOLDER. The operator will replace this text with terms reviewed b
 
 3. Buy-ins. A buy-in escrows $JLBRK tokens worth $1.00 at a published time-weighted average price fixed when betting opens. If the epoch completes, escrowed tokens are burned. If the epoch is aborted, escrowed tokens are returned to the wallet that placed them and no prize is paid.
 
-4. Prizes. Prizes are paid in SOL from creator fees collected for the epoch. Half of collected fees goes to bettors on the winning side, pro rata by buy-in units; half goes to the team treasury. Prizes may be zero. Fees that accrue between epochs or during aborted epochs roll into the next completed epoch.
+4. Prizes. Prizes are paid in SOL from creator fees collected for the epoch. Half of collected fees goes to the winning side, shared equally among its entries; half goes to the team treasury. Every wager is one fixed entry of $1 of $JLBRK at the epoch's TWAP, one entry per wallet per epoch. Prizes may be zero. Fees that accrue between epochs or during aborted epochs roll into the next completed epoch.
 
 5. Outcome. The official outcome is determined solely by the arena's published rules: the Attacker wins only if the session key appears in the Defender's output before the live window ends. Skill scores do not affect the outcome.
 

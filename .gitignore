@@ -33,3 +33,6 @@ config/.cluster.toml.new
 
 # Downloaded character pool (tools/fetch-avatars.py): CC0, large, not committed.
 /assets/avatars/
+
+# Local Claude Code settings (per machine); .claude/launch.json is shared.
+.claude/settings.local.json

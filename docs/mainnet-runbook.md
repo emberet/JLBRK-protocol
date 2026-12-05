@@ -97,7 +97,7 @@ network checks and is never green.
   2026-12-06), but not yet from a browser wallet extension. Run the devnet
   rehearsal server, open it in your browser with Phantom (or another Wallet
   Standard wallet) on devnet, pass the 18+ gate, sign the Terms message, and
-  escrow one unit. It should appear on the wager slip and settle with the epoch.
+  enter $1 on one side. It should appear on the wager slip and settle with the epoch.
 - **Live-model balance.** In seven live epochs so far the Defender won every
   time. Pari-mutuel betting still works, but a side that never wins makes a
   dull market. Run a few live epochs on devnet (`--session-cap-usd` small) and

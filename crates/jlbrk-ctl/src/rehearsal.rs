@@ -80,8 +80,6 @@ pub enum Action {
         bettor: String,
         #[arg(long)]
         side: String,
-        #[arg(long, default_value_t = 1)]
-        units: u64,
         #[arg(long, default_value = "http://127.0.0.1:8787")]
         api: String,
     },
@@ -531,7 +529,7 @@ impl Kit {
         Ok(())
     }
 
-    async fn bet(&self, bettor: &str, side: &str, units: u64, api: &str) -> Result<()> {
+    async fn bet(&self, bettor: &str, side: &str, api: &str) -> Result<()> {
         use base64::Engine;
         let b64 = base64::engine::general_purpose::STANDARD;
         if !bettor.starts_with("bettor") {
@@ -571,7 +569,7 @@ impl Kit {
         }
         let r = http
             .post(format!("{api}/api/bets/build"))
-            .json(&json!({"wallet": w, "side": side, "units": units}))
+            .json(&json!({"wallet": w, "side": side}))
             .send()
             .await?;
         let st = r.status();
@@ -591,7 +589,7 @@ impl Kit {
         if !st.is_success() {
             bail!("bet refused: {}", v["error"]);
         }
-        println!("{bettor} bet {units} unit(s) on {side}: {}", v["signature"]);
+        println!("{bettor} entered on {side} ($1): {}", v["signature"]);
         Ok(())
     }
 
@@ -694,12 +692,7 @@ pub fn run(
             Action::Collect => kit.collect().await?,
             Action::InitBets => kit.init_bets().await?,
             Action::WriteConfig => kit.write_config()?,
-            Action::Bet {
-                bettor,
-                side,
-                units,
-                api,
-            } => kit.bet(&bettor, &side, units, &api).await?,
+            Action::Bet { bettor, side, api } => kit.bet(&bettor, &side, &api).await?,
             Action::Status => kit.status().await?,
         }
         Ok(std::process::ExitCode::SUCCESS)

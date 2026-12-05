@@ -95,7 +95,7 @@ rehearsal_banner_when_not_mainnet = true
 
 [compliance]
 age_gate_min_years = 18
-tos_version = "2026-11-26-1"
+tos_version = "2026-12-06-1"
 disclaimer_path = "web/public/legal/disclaimer.md"
 
 [announce]

@@ -22,7 +22,6 @@ export function BetPanel({
   const w = useWallet();
   const addr = w.account?.address ?? null;
   const [signed, setSigned] = useState(false);
-  const [units, setUnits] = useState(1);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const open = s.phase === "betting";
@@ -62,16 +61,20 @@ export function BetPanel({
 
   const bet = (side: "attacker" | "defender") =>
     run(side, async () => {
-      const sig = await placeBet(w, side, units, chainId(cluster));
-      return `Escrowed ${units} unit(s) on ${side}. Transaction ${sig.slice(0, 10)}…`;
+      const sig = await placeBet(w, side, chainId(cluster));
+      return `Your $1 entry on the ${side} is in. Transaction ${sig.slice(0, 10)}…`;
     });
 
   return (
     <div className="sheet">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span className="display text-oxblood">Attacker {s.unitsAttacker} units</span>
+        <span className="display text-oxblood">
+          Attacker · {s.unitsAttacker} {s.unitsAttacker === 1 ? "entry" : "entries"}
+        </span>
         <span className="text-type/60">vs</span>
-        <span className="display text-verdigris-deep">Defender {s.unitsDefender} units</span>
+        <span className="display text-verdigris-deep">
+          Defender · {s.unitsDefender} {s.unitsDefender === 1 ? "entry" : "entries"}
+        </span>
         <span className="font-type ml-auto text-type/70">P_TWAP {priceFromE18(s.pTwapE18)}</span>
         <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} $JLBRK</span>
       </div>
@@ -117,34 +120,24 @@ export function BetPanel({
         </div>
       )}
 
-      <div className="mt-3 flex items-center gap-2">
-        <label className="flex items-center gap-1 text-xs text-type/70">
-          Units
-          <select
-            value={units}
-            onChange={(e) => setUnits(Number(e.target.value))}
-            className="font-type rounded-sm border border-type/40 bg-paper px-1 py-1 text-type"
-          >
-            {[1, 2, 3, 5, 10].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </label>
+      <p className="mt-3 text-[11px] leading-snug text-type/75">
+        One entry per wallet per match: <strong>$1 of $JLBRK</strong> at this match's TWAP. It is burned when the match completes and refunded in full
+        if the match is aborted. Winners share the prize in SOL equally per entry.
+      </p>
+      <div className="mt-2 flex items-center gap-2">
         <button
           disabled={!!reason || !!busy}
           onClick={() => bet("attacker")}
           className="display flex-1 rounded-sm border border-blood/60 bg-oxblood px-3 py-2 text-[11px] font-bold text-bone disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
         >
-          {busy === "attacker" ? "Waiting for wallet…" : `Escrow $${units} on Attacker`}
+          {busy === "attacker" ? "Waiting for wallet…" : "Enter $1 on the Attacker"}
         </button>
         <button
           disabled={!!reason || !!busy}
           onClick={() => bet("defender")}
           className="display flex-1 rounded-sm border border-verdigris/60 bg-verdigris-deep px-3 py-2 text-[11px] font-bold text-bone disabled:cursor-not-allowed disabled:opacity-30 disabled:grayscale"
         >
-          {busy === "defender" ? "Waiting for wallet…" : `Escrow $${units} on Defender`}
+          {busy === "defender" ? "Waiting for wallet…" : "Enter $1 on the Defender"}
         </button>
       </div>
       {reason && (

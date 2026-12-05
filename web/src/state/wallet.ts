@@ -120,13 +120,13 @@ export async function serverAccepted(addr: string): Promise<boolean> {
   return v.accepted;
 }
 
-/** Build on the server, sign in the wallet, co-sign and send on the server. */
-export async function placeBet(w: WalletState, side: "attacker" | "defender", units: number, chain: string): Promise<string> {
+/** One fixed $1 entry: built on the server, signed in the wallet, co-signed and sent on the server. */
+export async function placeBet(w: WalletState, side: "attacker" | "defender", chain: string): Promise<string> {
   const addr = w.account?.address;
   if (!addr) throw new Error("connect a wallet first");
   const post = (path: string, body: unknown) =>
     fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const { transaction } = await json<{ transaction: string }>(await post("/api/bets/build", { wallet: addr, side, units }));
+  const { transaction } = await json<{ transaction: string }>(await post("/api/bets/build", { wallet: addr, side }));
   const signed = await w.signTransaction(b64decode(transaction), chain);
   const { signature } = await json<{ signature: string }>(
     await post("/api/bets/submit", { wallet: addr, transaction: b64encode(signed) }),

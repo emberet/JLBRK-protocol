@@ -146,11 +146,11 @@ pub async fn quote(State(s): State<AppState>) -> Json<Value> {
     }
 }
 
+/// A wager: always one fixed $1 entry (one per wallet per match).
 #[derive(Deserialize)]
 pub struct Build {
     wallet: String,
     side: String,
-    units: u64,
 }
 
 fn ready(s: &AppState, w: &Pubkey) -> Result<std::sync::Arc<jlbrk_payout::ChainMarket>, Response> {
@@ -181,7 +181,7 @@ pub async fn build(State(s): State<AppState>, Json(b): Json<Build>) -> Response 
         "defender" => Side::Defender,
         _ => return bad(StatusCode::BAD_REQUEST, "side must be attacker or defender"),
     };
-    match m.build_bet(&w, side, b.units).await {
+    match m.build_bet(&w, side).await {
         Ok(tx) => Json(json!({"transaction": tx})).into_response(),
         Err(e) => bad(StatusCode::CONFLICT, format!("{e:#}")),
     }
