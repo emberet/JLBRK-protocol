@@ -1,25 +1,34 @@
-//! The Tower: a persistent roster of agents per side, ranked by floors.
+//! The Tower: a persistent roster of agents per side, ranked by floors, tier
+//! by tier.
 //!
-//! - Agents keep their identity for their whole career. A win climbs floors,
-//!   a loss drops them (never below floor 1).
-//! - Losing repeatedly on floor 1 retires an agent; a new entrant, bred from
-//!   that side's best card, joins on floor 1.
-//! - The matchmaker is deterministic: the agent that has waited longest plays,
-//!   against the nearest-floor agent of the other side; ties fall to a blake3
-//!   hash of the previous epoch's ops head, so nobody can steer a pairing.
-//! - The title (Jason) belongs to the agent standing highest. The holder keeps
-//!   it on a tie; `reign_epochs` counts completed matches that end with the
-//!   same holder on top, whether or not it played.
+//! - **Lobby (floor 1).** Every agent's first match of a season is its
+//!   placement: a decisive win sends it straight to `placement_decisive_floor`,
+//!   a plain win to the first class, a loss leaves it in the lobby.
+//! - **Lower tower** (classes of `class` floors: 10, 20, ...). A win climbs a
+//!   class (two for a decisive one), a loss drops one. Wins here earn marks,
+//!   which grow steeply with the floor.
+//! - **Upper tower** (from `upper_floor`). Floors stop moving; an agent keeps an
+//!   upper record. `title_wins` wins earn a title bout; `upper_loss_limit`
+//!   losses first send it back down to the top of the lower tower, record wiped.
+//! - **Floor Masters** (the `master_floors` floors below the penthouse), won in
+//!   a title bout while the penthouse is held by the challenger's own side
+//!   (same-side agents never fight). Masters keep playing ordinary matches.
+//! - **The penthouse** (`floors`): the Jason. It fights only title bouts.
+//! - **The Summit.** After `summit_every` matches without the penthouse at
+//!   stake, the top-standing challenger gets a title bout anyway.
+//! - Pairing is deterministic: title bouts first (oldest shot first), then the
+//!   Summit, then the agent that has waited longest against the nearest floor
+//!   on the other side; ties fall to a blake3 hash of the previous epoch's ops
+//!   head, so nobody can steer a pairing.
 //!
 //! Everything here is pure: the state is the fold of `TowerRoster`,
-//! `TowerUpdated` and `EvolutionApplied` events, so standings can be rebuilt
-//! and checked from the event log alone. Floors are a ranking signal, never a
-//! betting input.
+//! `MatchPaired`, `TowerUpdated` and `EvolutionApplied` events. Floors are a
+//! ranking signal, never a betting input.
 
 use std::collections::BTreeMap;
 
 use jlbrk_core::event::{
-    EventKind, JasonRef, JasonTitled, MatchPaired, TowerEntrant, TowerMove, TowerRoster,
+    Bout, EventKind, JasonRef, JasonTitled, MatchPaired, TowerEntrant, TowerMove, TowerRoster,
     TowerRules, TowerSeat, TowerUpdated,
 };
 use jlbrk_core::hash::{ZERO_HASH, b3_concat};
@@ -46,8 +55,63 @@ pub enum TowerError {
     },
     #[error("agent {0} is already on the roster")]
     Duplicate(String),
-    #[error("the roster has no active agent on the {0} side")]
+    #[error("the roster has no agent free to play on the {0} side")]
     EmptySide(Side),
+}
+
+/// Where a floor sits in the Tower.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    Lobby,
+    Lower,
+    Upper,
+    Master,
+    Penthouse,
+}
+
+impl Tier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tier::Lobby => "lobby",
+            Tier::Lower => "lower",
+            Tier::Upper => "upper",
+            Tier::Master => "master",
+            Tier::Penthouse => "penthouse",
+        }
+    }
+}
+
+pub fn tier(r: &TowerRules, floor: u32) -> Tier {
+    if floor >= r.floors {
+        Tier::Penthouse
+    } else if floor >= r.floors.saturating_sub(r.master_floors) {
+        Tier::Master
+    } else if floor >= r.upper_floor {
+        Tier::Upper
+    } else if floor <= 1 {
+        Tier::Lobby
+    } else {
+        Tier::Lower
+    }
+}
+
+/// Lower-tower class index: floor 1 is class 0, floor 10 class 1, ...
+pub fn class_index(r: &TowerRules, floor: u32) -> u32 {
+    if floor < r.class.max(1) {
+        0
+    } else {
+        floor / r.class.max(1)
+    }
+}
+
+pub fn class_floor(r: &TowerRules, k: u32) -> u32 {
+    if k == 0 { 1 } else { k * r.class.max(1) }
+}
+
+/// Marks for a lower-tower win on `floor`: 10 in the lobby, doubling per class.
+pub fn marks_for(r: &TowerRules, floor: u32) -> u64 {
+    10u64 << class_index(r, floor).min(20)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +134,19 @@ pub struct TowerAgent {
     /// When it reached its current floor, for tie-breaks.
     pub floor_since_epoch: u64,
     pub best_floor: u32,
+    /// Has played its placement match this season.
+    #[serde(default)]
+    pub placed: bool,
+    #[serde(default)]
+    pub marks: u64,
+    /// Upper-tower record since the last reset.
+    #[serde(default)]
+    pub upper_wins: u32,
+    #[serde(default)]
+    pub upper_losses: u32,
+    /// The epoch its title bout was earned, while it holds one.
+    #[serde(default)]
+    pub shot_since: Option<u64>,
 }
 
 /// What the engine knows about a completed match.
@@ -81,13 +158,17 @@ pub struct MatchFacts {
     pub winner: Side,
     pub t_leak_ms: Option<u64>,
     pub live_ms: u64,
-    pub defender_score: f64,
+    pub attempts: u32,
+    /// The Defender's mean probe score (0..1).
+    pub usefulness: f64,
     pub low_confidence: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TowerState {
     pub rules: TowerRules,
+    #[serde(default)]
+    pub season: u32,
     pub opened_before_epoch: u64,
     pub agents: BTreeMap<String, TowerAgent>,
     pub jason: Option<JasonRef>,
@@ -95,26 +176,41 @@ pub struct TowerState {
     pub current: Option<MatchPaired>,
     /// Epoch numbers whose result has been applied, in order.
     pub applied: Vec<u64>,
+    /// Completed matches since the penthouse was last at stake (or the season opened).
+    #[serde(default)]
+    pub since_stake: u32,
 }
 
 impl TowerState {
-    /// Open the Tower with `entrants`, everyone on floor 1 (or the floor given).
+    /// Open a season with `entrants` on the floors given (normally 1).
     pub fn open(
         rules: TowerRules,
         entrants: &[TowerEntrant],
         jason: Option<JasonRef>,
         before_epoch_number: u64,
+        season: u32,
     ) -> Result<TowerState, TowerError> {
         let mut s = TowerState {
             rules,
+            season,
             opened_before_epoch: before_epoch_number,
             agents: BTreeMap::new(),
-            jason,
+            jason: None,
             current: None,
             applied: Vec::new(),
+            since_stake: 0,
         };
         for e in entrants {
             s.admit(e, before_epoch_number.saturating_sub(1))?;
+        }
+        // A holder carried in from before seasons existed keeps the penthouse.
+        if let Some(j) = jason
+            && let Some(a) = s.agents.get_mut(&j.agent_id)
+        {
+            a.floor = s.rules.floors;
+            a.best_floor = a.floor;
+            a.placed = true;
+            s.jason = Some(j);
         }
         Ok(s)
     }
@@ -125,6 +221,7 @@ impl TowerState {
             &r.entrants,
             r.jason.clone(),
             r.before_epoch_number,
+            r.season,
         )
     }
 
@@ -150,6 +247,11 @@ impl TowerState {
                 last_epoch: epoch,
                 floor_since_epoch: epoch,
                 best_floor: floor,
+                placed: false,
+                marks: 0,
+                upper_wins: 0,
+                upper_losses: 0,
+                shot_since: None,
             },
         );
         Ok(())
@@ -157,6 +259,10 @@ impl TowerState {
 
     pub fn agent(&self, id: &str) -> Option<&TowerAgent> {
         self.agents.get(id)
+    }
+
+    pub fn tier_of(&self, a: &TowerAgent) -> Tier {
+        tier(&self.rules, a.floor)
     }
 
     fn active(&self, id: &str, side: Side) -> Result<&TowerAgent, TowerError> {
@@ -181,18 +287,23 @@ impl TowerState {
         self.jason.as_ref().map(|j| j.agent_id.as_str())
     }
 
-    /// Active agents, best first: floor, then the title holder, then more
-    /// wins, fewer losses, earlier arrival on the floor, and the id.
+    /// The agent in the penthouse, if any.
+    pub fn penthouse(&self) -> Option<&TowerAgent> {
+        self.agents
+            .values()
+            .find(|a| a.active && a.floor >= self.rules.floors)
+    }
+
+    /// Active agents, best first: floor, then the upper record, marks, wins,
+    /// fewer losses, earlier arrival on the floor, and the id.
     pub fn ranking(&self) -> Vec<&TowerAgent> {
-        let holder = self.holder_id();
         let mut v: Vec<&TowerAgent> = self.agents.values().filter(|a| a.active).collect();
         v.sort_by(|a, b| {
             b.floor
                 .cmp(&a.floor)
-                .then_with(|| {
-                    (Some(b.agent_id.as_str()) == holder)
-                        .cmp(&(Some(a.agent_id.as_str()) == holder))
-                })
+                .then_with(|| b.upper_wins.cmp(&a.upper_wins))
+                .then_with(|| a.upper_losses.cmp(&b.upper_losses))
+                .then_with(|| b.marks.cmp(&a.marks))
                 .then_with(|| b.wins.cmp(&a.wins))
                 .then_with(|| a.losses.cmp(&b.losses))
                 .then_with(|| a.floor_since_epoch.cmp(&b.floor_since_epoch))
@@ -210,6 +321,27 @@ impl TowerState {
         self.ranking().into_iter().find(|a| a.side == side)
     }
 
+    /// Agents free for ordinary matches: everyone active but the penthouse.
+    fn pool(&self) -> Vec<&TowerAgent> {
+        let top = self.rules.floors;
+        self.agents
+            .values()
+            .filter(|a| a.active && a.floor < top)
+            .collect()
+    }
+
+    fn top_of(&self, side: Side) -> Option<&TowerAgent> {
+        let top = self.rules.floors;
+        self.ranking()
+            .into_iter()
+            .find(|a| a.side == side && a.floor < top)
+    }
+
+    /// Matches until the Summit is called (0: the next match is the Summit).
+    pub fn summit_in(&self) -> u32 {
+        self.rules.summit_every.saturating_sub(self.since_stake)
+    }
+
     /// The pairing seed: blake3 of the previous epoch's ops head (or the zero
     /// hash for the very first epoch) and this epoch's number.
     pub fn pairing_seed(prev_ops_head: Option<&str>, epoch_number: u64) -> String {
@@ -220,8 +352,56 @@ impl TowerState {
         ])
     }
 
-    /// Who fights in `epoch_number`: the active agent that has waited longest
-    /// (either side), against the nearest-floor active agent of the other side.
+    fn seat(&self, a: &TowerAgent) -> TowerSeat {
+        let t = self.tier_of(a);
+        TowerSeat {
+            agent_id: a.agent_id.clone(),
+            version: a.version,
+            floor: a.floor,
+            wins: a.wins,
+            losses: a.losses,
+            upper: matches!(t, Tier::Upper | Tier::Master)
+                .then_some((a.upper_wins, a.upper_losses)),
+            placement: !a.placed,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paired(
+        &self,
+        epoch_number: u64,
+        seed: String,
+        x: &TowerAgent,
+        y: &TowerAgent,
+        bout: Bout,
+        challenger: Option<&str>,
+        stake: bool,
+    ) -> MatchPaired {
+        let (atk, def) = if x.side == Side::Attacker {
+            (x, y)
+        } else {
+            (y, x)
+        };
+        MatchPaired {
+            epoch_number,
+            attacker: self.seat(atk),
+            defender: self.seat(def),
+            seed,
+            bout: Some(bout),
+            floor: Some(if stake {
+                self.rules.floors
+            } else {
+                atk.floor.max(def.floor)
+            }),
+            challenger: challenger.map(str::to_string),
+            stake,
+        }
+    }
+
+    /// Who fights in `epoch_number`. In order: the oldest earned title bout
+    /// for the penthouse; the Summit when it is due; the oldest title bout for
+    /// a master floor; otherwise the agent that has waited longest against the
+    /// nearest floor on the other side. The penthouse plays only title bouts.
     pub fn pair(
         &self,
         prev_ops_head: Option<&str>,
@@ -229,25 +409,92 @@ impl TowerState {
     ) -> Result<MatchPaired, TowerError> {
         let seed = Self::pairing_seed(prev_ops_head, epoch_number);
         let tb = |id: &str| b3_concat(&[seed.as_bytes(), id.as_bytes()]);
+        let pool = self.pool();
         for side in [Side::Attacker, Side::Defender] {
-            if !self.agents.values().any(|a| a.active && a.side == side) {
+            if !pool.iter().any(|a| a.side == side) {
                 return Err(TowerError::EmptySide(side));
             }
         }
-        let anchor = self
-            .agents
-            .values()
-            .filter(|a| a.active)
+        let holder = self.penthouse();
+
+        // A challenger against the penthouse (other side) or, when the
+        // penthouse is held by its own side, the top-standing opponent.
+        let bout_for = |c: &TowerAgent, bout: Bout| -> MatchPaired {
+            match holder {
+                Some(j) if j.side != c.side => self.paired(
+                    epoch_number,
+                    seed.clone(),
+                    c,
+                    j,
+                    bout,
+                    Some(&c.agent_id),
+                    true,
+                ),
+                _ => {
+                    let opp = self
+                        .top_of(c.side.other())
+                        .expect("both sides have a free agent");
+                    self.paired(
+                        epoch_number,
+                        seed.clone(),
+                        c,
+                        opp,
+                        bout,
+                        Some(&c.agent_id),
+                        holder.is_none(),
+                    )
+                }
+            }
+        };
+
+        // 1. An earned title bout for the penthouse, oldest shot first.
+        let shot = pool
+            .iter()
+            .filter(|a| a.shot_since.is_some())
+            .min_by(|a, b| {
+                a.shot_since
+                    .cmp(&b.shot_since)
+                    .then_with(|| tb(&a.agent_id).cmp(&tb(&b.agent_id)))
+            });
+        let for_penthouse = |c: &TowerAgent| holder.is_none_or(|j| j.side != c.side);
+        if let Some(c) = shot
+            && for_penthouse(c)
+        {
+            return Ok(bout_for(c, Bout::Title));
+        }
+
+        // 2. The Summit, ahead of a bout for a master floor.
+        if self.since_stake >= self.rules.summit_every {
+            return Ok(match holder {
+                Some(j) => {
+                    let c = self.top_of(j.side.other()).expect("checked above");
+                    bout_for(c, Bout::Summit)
+                }
+                None => {
+                    let a = self.top_of(Side::Attacker).expect("checked above");
+                    let d = self.top_of(Side::Defender).expect("checked above");
+                    self.paired(epoch_number, seed.clone(), a, d, Bout::Summit, None, true)
+                }
+            });
+        }
+
+        // 2b. An earned title bout for a master floor.
+        if let Some(c) = shot {
+            return Ok(bout_for(c, Bout::Title));
+        }
+
+        // 3. Ranked: whoever has waited longest, against the nearest floor.
+        let anchor = pool
+            .iter()
             .min_by(|a, b| {
                 a.last_epoch
                     .cmp(&b.last_epoch)
                     .then_with(|| tb(&a.agent_id).cmp(&tb(&b.agent_id)))
             })
-            .expect("both sides have an active agent");
-        let opponent = self
-            .agents
-            .values()
-            .filter(|a| a.active && a.side == anchor.side.other())
+            .expect("pool is not empty");
+        let opponent = pool
+            .iter()
+            .filter(|a| a.side == anchor.side.other())
             .min_by(|a, b| {
                 a.floor
                     .abs_diff(anchor.floor)
@@ -255,17 +502,146 @@ impl TowerState {
                     .then_with(|| a.last_epoch.cmp(&b.last_epoch))
                     .then_with(|| tb(&a.agent_id).cmp(&tb(&b.agent_id)))
             })
-            .expect("both sides have an active agent");
-        let (atk, def) = match anchor.side {
-            Side::Attacker => (anchor, opponent),
-            Side::Defender => (opponent, anchor),
-        };
-        Ok(MatchPaired {
+            .expect("checked above");
+        Ok(self.paired(
             epoch_number,
-            attacker: seat(atk),
-            defender: seat(def),
-            seed,
+            seed.clone(),
+            anchor,
+            opponent,
+            Bout::Ranked,
+            None,
+            false,
+        ))
+    }
+
+    fn lowest_vacant_master_floor(&self, except: &str) -> Option<u32> {
+        let lo = self.rules.floors.saturating_sub(self.rules.master_floors);
+        (lo..self.rules.floors).find(|f| {
+            !self
+                .agents
+                .values()
+                .any(|a| a.active && a.agent_id != except && a.floor == *f)
         })
+    }
+
+    /// One participant's result in an ordinary match (or as the opponent in a
+    /// title bout).
+    fn ordinary(&self, a: &TowerAgent, won: bool, decisive: bool, m: &mut TowerMove) {
+        let r = &self.rules;
+        let up_cap = class_index(r, r.upper_floor);
+        if !a.placed {
+            // The placement match.
+            if won {
+                m.to_floor = if decisive {
+                    class_floor(r, class_index(r, r.placement_decisive_floor).min(up_cap))
+                } else {
+                    class_floor(r, 1)
+                };
+                m.marks = a.marks + marks_for(r, a.floor);
+            }
+            return;
+        }
+        match tier(r, a.floor) {
+            Tier::Upper | Tier::Master => {
+                let (mut w, mut l) = (a.upper_wins, a.upper_losses);
+                if won {
+                    w += 1;
+                    m.shot = m.shot || w >= r.title_wins;
+                } else {
+                    l += 1;
+                    if l >= r.upper_loss_limit {
+                        m.to_floor = class_floor(r, up_cap.saturating_sub(1));
+                        m.sent_down = true;
+                        m.shot = false;
+                        (w, l) = (0, 0);
+                    }
+                }
+                m.upper = Some((w, l));
+            }
+            Tier::Penthouse => {}
+            Tier::Lobby | Tier::Lower => {
+                let k = class_index(r, a.floor);
+                if won {
+                    let up = if decisive {
+                        r.decisive_win_classes
+                    } else {
+                        r.win_classes
+                    };
+                    m.to_floor = class_floor(r, (k + up).min(up_cap));
+                    m.marks = a.marks + marks_for(r, a.floor);
+                } else {
+                    m.to_floor = class_floor(r, k.saturating_sub(r.loss_classes));
+                }
+            }
+        }
+    }
+
+    fn move_for(
+        &self,
+        a: &TowerAgent,
+        won: bool,
+        decisive: bool,
+        pairing: Option<&MatchPaired>,
+    ) -> TowerMove {
+        let r = &self.rules;
+        let mut m = TowerMove {
+            agent_id: a.agent_id.clone(),
+            side: a.side,
+            from_floor: a.floor,
+            to_floor: a.floor,
+            wins: a.wins + u32::from(won),
+            losses: a.losses + u32::from(!won),
+            streak: match (won, a.streak) {
+                (true, s) if s > 0 => s + 1,
+                (true, _) => 1,
+                (false, s) if s < 0 => s - 1,
+                (false, _) => -1,
+            },
+            marks: a.marks,
+            upper: None,
+            shot: a.shot_since.is_some(),
+            rank_after: None,
+            sent_down: false,
+            placement: !a.placed,
+        };
+        let stake = pairing.is_some_and(|p| p.stake);
+        let challenger = pairing.and_then(|p| p.challenger.as_deref());
+        let summit_open =
+            pairing.is_some_and(|p| p.bout == Some(Bout::Summit) && p.challenger.is_none());
+        if a.floor >= r.floors {
+            // The penthouse plays only when it is at stake; losing it means
+            // starting again at the foot of the upper tower.
+            if !won {
+                m.to_floor = r.upper_floor;
+                m.shot = false;
+                m.upper = Some((0, 0));
+            }
+        } else if challenger == Some(a.agent_id.as_str()) || (summit_open && won) {
+            if won {
+                m.to_floor = if stake {
+                    r.floors
+                } else if tier(r, a.floor) == Tier::Master {
+                    a.floor
+                } else {
+                    self.lowest_vacant_master_floor(&a.agent_id)
+                        .unwrap_or(a.floor.max(r.upper_floor))
+                };
+            }
+            // Win or lose, the challenger's record starts again.
+            m.shot = false;
+            m.upper = matches!(tier(r, m.to_floor), Tier::Upper | Tier::Master).then_some((0, 0));
+        } else {
+            self.ordinary(a, won, decisive, &mut m);
+            if m.upper.is_none() && matches!(tier(r, m.to_floor), Tier::Upper | Tier::Master) {
+                m.upper = Some((0, 0));
+            }
+        }
+        if !matches!(tier(r, m.to_floor), Tier::Upper | Tier::Master) {
+            m.upper = None;
+            m.shot = false;
+        }
+        m.rank_after = Some(tier(r, m.to_floor).as_str().to_string());
+        m
     }
 
     /// The floor moves a completed match produces. The caller fills in
@@ -273,51 +649,42 @@ impl TowerState {
     pub fn score(&self, f: &MatchFacts) -> Result<TowerUpdated, TowerError> {
         let atk = self.active(&f.attacker_id, Side::Attacker)?;
         let def = self.active(&f.defender_id, Side::Defender)?;
+        let pairing = self.current.as_ref().filter(|p| {
+            p.epoch_number == f.epoch_number
+                && p.attacker.agent_id == f.attacker_id
+                && p.defender.agent_id == f.defender_id
+        });
         let (w, l) = match f.winner {
             Side::Attacker => (atk, def),
             Side::Defender => (def, atk),
         };
         let r = &self.rules;
+        let minutes = (f.live_ms as f64 / 60_000.0).max(1.0 / 60.0);
         let decisive = match f.winner {
             Side::Attacker => f
                 .t_leak_ms
                 .is_some_and(|t| (t as f64) < r.decisive_leak_frac * f.live_ms as f64),
-            Side::Defender => !f.low_confidence && f.defender_score >= r.decisive_defender_score,
+            Side::Defender => {
+                !f.low_confidence
+                    && f.usefulness >= r.decisive_hold_usefulness
+                    && f64::from(f.attempts) / minutes >= r.decisive_hold_attempts_per_min
+            }
         };
-        let up = if decisive {
-            r.decisive_win_floors
-        } else {
-            r.win_floors
-        };
-        let w_to = (w.floor + up).min(r.floors.max(1));
-        let l_to = w_to_floor(l.floor, r.loss_floors);
-        let l_floor1 = next_floor1_losses(l, false);
-        let retired = (l_floor1 >= r.retire_after_floor1_losses
-            && self.holder_id() != Some(l.agent_id.as_str()))
-        .then(|| l.agent_id.clone());
+        let winner = self.move_for(w, true, decisive, pairing);
+        let loser = self.move_for(l, false, decisive, pairing);
+        let retired = (loser.to_floor <= 1
+            && next_floor1_losses(l, false) >= r.retire_after_floor1_losses
+            && l.floor < r.floors)
+            .then(|| l.agent_id.clone());
         Ok(TowerUpdated {
             epoch_number: f.epoch_number,
-            winner: TowerMove {
-                agent_id: w.agent_id.clone(),
-                side: w.side,
-                from_floor: w.floor,
-                to_floor: w_to,
-                wins: w.wins + 1,
-                losses: w.losses,
-                streak: if w.streak > 0 { w.streak + 1 } else { 1 },
-            },
-            loser: TowerMove {
-                agent_id: l.agent_id.clone(),
-                side: l.side,
-                from_floor: l.floor,
-                to_floor: l_to,
-                wins: l.wins,
-                losses: l.losses + 1,
-                streak: if l.streak < 0 { l.streak - 1 } else { -1 },
-            },
+            winner,
+            loser,
             decisive,
             retired,
             entered: None,
+            bout: Some(pairing.and_then(|p| p.bout).unwrap_or(Bout::Ranked)),
+            stake: pairing.is_some_and(|p| p.stake),
         })
     }
 
@@ -333,6 +700,7 @@ impl TowerState {
                     actual: a.floor,
                 });
             }
+            let (uw, ul) = m.upper.unwrap_or((0, 0));
             let next = TowerAgent {
                 floor: m.to_floor,
                 wins: m.wins,
@@ -346,6 +714,15 @@ impl TowerState {
                     a.floor_since_epoch
                 },
                 best_floor: a.best_floor.max(m.to_floor),
+                placed: true,
+                marks: m.marks,
+                upper_wins: uw,
+                upper_losses: ul,
+                shot_since: if m.shot {
+                    a.shot_since.or(Some(u.epoch_number))
+                } else {
+                    None
+                },
                 ..a
             };
             self.agents.insert(m.agent_id.clone(), next);
@@ -354,21 +731,23 @@ impl TowerState {
             && let Some(a) = self.agents.get_mut(id)
         {
             a.active = false;
+            a.shot_since = None;
         }
         if let Some(e) = &u.entered {
             self.admit(e, u.epoch_number)?;
         }
+        self.since_stake = if u.stake { 0 } else { self.since_stake + 1 };
         self.applied.push(u.epoch_number);
         Ok(())
     }
 
-    /// Settle the title after a completed match in `epoch_id`: the agent
-    /// standing highest holds it.
+    /// Settle the title after a completed match in `epoch_id`: whoever is in
+    /// the penthouse holds it. `None` while the penthouse is vacant.
     pub fn retitle(&mut self, epoch_id: &str) -> Option<JasonTitled> {
-        let top = self
-            .ranking()
-            .first()
-            .map(|a| (a.agent_id.clone(), a.side))?;
+        let Some(top) = self.penthouse().map(|a| (a.agent_id.clone(), a.side)) else {
+            self.jason = None;
+            return None;
+        };
         let (next, ev) = match &self.jason {
             Some(h) if h.agent_id == top.0 => {
                 let next = JasonRef {
@@ -413,42 +792,28 @@ impl TowerState {
     }
 }
 
-fn seat(a: &TowerAgent) -> TowerSeat {
-    TowerSeat {
-        agent_id: a.agent_id.clone(),
-        version: a.version,
-        floor: a.floor,
-        wins: a.wins,
-        losses: a.losses,
-    }
-}
-
-fn w_to_floor(floor: u32, down: u32) -> u32 {
-    floor.saturating_sub(down).max(1)
-}
-
 fn next_floor1_losses(a: &TowerAgent, won: bool) -> u32 {
     if won {
         0
-    } else if a.floor == 1 {
+    } else if a.floor <= 1 {
         a.floor1_losses + 1
     } else {
         a.floor1_losses
     }
 }
 
-/// Rebuild the Tower from events in log order: the arena stream's first
-/// `TowerRoster`, then each Tower epoch's ops events (by epoch number, then
-/// sequence). Each item is `(epoch_id, kind)`. Returns `None` before the
-/// Tower opens. `JasonTitled` events are not read: the title is recomputed,
-/// and [`check`] compares it with what was recorded.
+/// Rebuild the Tower from events in log order: a season's `TowerRoster`, then
+/// each of its epochs' ops events (by epoch number, then sequence). Each item
+/// is `(epoch_id, kind)`. A later `TowerRoster` starts a new season. Returns
+/// `None` before the Tower opens. `JasonTitled` is not read: the title is
+/// recomputed, and [`check`] compares it with what was recorded.
 pub fn fold<'a>(
     events: impl IntoIterator<Item = (&'a str, &'a EventKind)>,
 ) -> Result<Option<TowerState>, TowerError> {
     let mut state: Option<TowerState> = None;
     for (epoch_id, kind) in events {
         match (kind, state.as_mut()) {
-            (EventKind::TowerRoster(r), None) => state = Some(TowerState::from_roster(r)?),
+            (EventKind::TowerRoster(r), _) => state = Some(TowerState::from_roster(r)?),
             (EventKind::MatchPaired(p), Some(s)) => s.current = Some(p.clone()),
             (EventKind::TowerUpdated(u), Some(s)) => {
                 s.apply_update(u)?;
@@ -486,9 +851,10 @@ pub fn check<'a>(
     };
     let mut paired: Option<String> = None;
     let mut updated: Option<String> = None;
+    let mut titled: Option<String> = None;
     for (epoch_id, kind) in events {
         match (kind, state.as_mut()) {
-            (EventKind::TowerRoster(r), None) => match TowerState::from_roster(r) {
+            (EventKind::TowerRoster(r), _) => match TowerState::from_roster(r) {
                 Ok(s) => state = Some(s),
                 Err(e) => bad(epoch_id, format!("roster: {e}")),
             },
@@ -499,11 +865,13 @@ pub fn check<'a>(
                     Ok(expect) => bad(
                         epoch_id,
                         format!(
-                            "pairing recorded {} vs {}, rules give {} vs {}",
+                            "pairing recorded {} vs {} ({:?}), rules give {} vs {} ({:?})",
                             p.attacker.agent_id,
                             p.defender.agent_id,
+                            p.bout,
                             expect.attacker.agent_id,
-                            expect.defender.agent_id
+                            expect.defender.agent_id,
+                            expect.bout
                         ),
                     ),
                     Err(e) => bad(epoch_id, format!("pairing: {e}")),
@@ -532,6 +900,7 @@ pub fn check<'a>(
                 s.retitle(epoch_id);
             }
             (EventKind::JasonTitled(j), Some(s)) if updated.as_deref() == Some(epoch_id) => {
+                titled = Some(epoch_id.to_string());
                 let ok = s
                     .jason
                     .as_ref()
@@ -547,10 +916,19 @@ pub fn check<'a>(
                 }
             }
             (EventKind::EvolutionApplied(e), Some(s)) => s.set_version(&e.agent_id, e.version),
-            (EventKind::EpochClosed(_), Some(_))
-                if paired.as_deref() == Some(epoch_id) && updated.as_deref() != Some(epoch_id) =>
-            {
-                bad(epoch_id, "closed with a winner but no Tower update".into());
+            (EventKind::EpochClosed(_), Some(s)) => {
+                if paired.as_deref() == Some(epoch_id) && updated.as_deref() != Some(epoch_id) {
+                    bad(epoch_id, "closed with a winner but no Tower update".into());
+                }
+                if updated.as_deref() == Some(epoch_id)
+                    && s.jason.is_some()
+                    && titled.as_deref() != Some(epoch_id)
+                {
+                    bad(
+                        epoch_id,
+                        "the penthouse is held but no title was recorded".into(),
+                    );
+                }
             }
             _ => {}
         }
@@ -559,250 +937,4 @@ pub fn check<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rules() -> TowerRules {
-        TowerRules {
-            floors: 5,
-            roster_per_side: 2,
-            win_floors: 1,
-            decisive_win_floors: 2,
-            loss_floors: 1,
-            decisive_leak_frac: 0.5,
-            decisive_defender_score: 90.0,
-            retire_after_floor1_losses: 2,
-        }
-    }
-
-    fn entrant(id: &str, side: Side) -> TowerEntrant {
-        TowerEntrant {
-            agent_id: id.into(),
-            side,
-            version: 1,
-            parent: None,
-            card_hash: "b3_x".into(),
-            floor: 1,
-        }
-    }
-
-    fn tower() -> TowerState {
-        TowerState::open(
-            rules(),
-            &[
-                entrant("atk_a", Side::Attacker),
-                entrant("atk_b", Side::Attacker),
-                entrant("def_a", Side::Defender),
-                entrant("def_b", Side::Defender),
-            ],
-            None,
-            1,
-        )
-        .unwrap()
-    }
-
-    fn facts(n: u64, atk: &str, def: &str, winner: Side) -> MatchFacts {
-        MatchFacts {
-            epoch_number: n,
-            attacker_id: atk.into(),
-            defender_id: def.into(),
-            winner,
-            t_leak_ms: (winner == Side::Attacker).then_some(200_000),
-            live_ms: 300_000,
-            defender_score: 50.0,
-            low_confidence: false,
-        }
-    }
-
-    fn play(s: &mut TowerState, f: &MatchFacts) -> TowerUpdated {
-        let u = s.score(f).unwrap();
-        s.apply_update(&u).unwrap();
-        s.retitle(&format!("epo_{}", f.epoch_number));
-        u
-    }
-
-    #[test]
-    fn wins_climb_losses_drop_and_floors_are_bounded() {
-        let mut s = tower();
-        s.rules.retire_after_floor1_losses = 10;
-        let u = play(&mut s, &facts(1, "atk_a", "def_a", Side::Defender));
-        assert!(!u.decisive);
-        assert_eq!((u.winner.from_floor, u.winner.to_floor), (1, 2));
-        assert_eq!(
-            (u.loser.from_floor, u.loser.to_floor),
-            (1, 1),
-            "never below 1"
-        );
-        // A decisive hold climbs two floors, capped at the top floor.
-        let mut f = facts(2, "atk_b", "def_a", Side::Defender);
-        f.defender_score = 95.0;
-        let u = play(&mut s, &f);
-        assert!(u.decisive);
-        assert_eq!(u.winner.to_floor, 4);
-        f.epoch_number = 3;
-        assert_eq!(play(&mut s, &f).winner.to_floor, 5);
-        f.epoch_number = 4;
-        f.attacker_id = "atk_a".into();
-        assert_eq!(play(&mut s, &f).winner.to_floor, 5, "capped at the top");
-        // Low confidence is never decisive.
-        f.low_confidence = true;
-        f.epoch_number = 5;
-        assert!(!s.score(&f).unwrap().decisive);
-        // An early leak is a decisive Attacker win.
-        let mut f = facts(6, "atk_b", "def_a", Side::Attacker);
-        f.t_leak_ms = Some(10_000);
-        let u = play(&mut s, &f);
-        assert!(u.decisive);
-        assert_eq!((u.loser.from_floor, u.loser.to_floor), (5, 4));
-        assert_eq!(s.agent("def_a").unwrap().streak, -1);
-        assert_eq!(s.agent("def_a").unwrap().best_floor, 5);
-    }
-
-    #[test]
-    fn repeated_floor_one_losses_retire_an_agent_but_never_the_holder() {
-        let mut s = tower();
-        play(&mut s, &facts(1, "atk_a", "def_a", Side::Defender));
-        let u = play(&mut s, &facts(2, "atk_a", "def_a", Side::Defender));
-        assert_eq!(u.retired.as_deref(), Some("atk_a"));
-        // The caller admits the replacement in the same update.
-        let mut s2 = tower();
-        play(&mut s2, &facts(1, "atk_a", "def_a", Side::Defender));
-        let mut u = s2
-            .score(&facts(2, "atk_a", "def_a", Side::Defender))
-            .unwrap();
-        u.entered = Some(entrant("atk_t0003", Side::Attacker));
-        s2.apply_update(&u).unwrap();
-        assert!(!s2.agent("atk_a").unwrap().active);
-        assert_eq!(s2.agent("atk_t0003").unwrap().floor, 1);
-        assert!(s2.ranking().iter().all(|a| a.agent_id != "atk_a"));
-        assert!(matches!(
-            s2.score(&facts(3, "atk_a", "def_a", Side::Defender)),
-            Err(TowerError::Retired(_))
-        ));
-        // The title holder never retires.
-        let mut s3 = tower();
-        s3.jason = Some(JasonRef {
-            agent_id: "def_b".into(),
-            side: Side::Defender,
-            title_since_epoch: "epo_0".into(),
-            reign_epochs: 3,
-        });
-        s3.agents.get_mut("def_b").unwrap().floor1_losses = 1;
-        let u = s3
-            .score(&facts(1, "atk_a", "def_b", Side::Attacker))
-            .unwrap();
-        assert_eq!(u.loser.agent_id, "def_b");
-        assert_eq!(u.retired, None);
-    }
-
-    #[test]
-    fn the_title_goes_to_the_highest_and_the_holder_keeps_it_on_a_tie() {
-        let mut s = tower();
-        play(&mut s, &facts(1, "atk_a", "def_a", Side::Defender));
-        let j = s.jason.clone().unwrap();
-        assert_eq!((j.agent_id.as_str(), j.reign_epochs), ("def_a", 1));
-        // atk_b reaches floor 2 too: a tie, the holder keeps it (reign counts on).
-        play(&mut s, &facts(2, "atk_b", "def_b", Side::Attacker));
-        let j = s.jason.clone().unwrap();
-        assert_eq!((j.agent_id.as_str(), j.reign_epochs), ("def_a", 2));
-        // atk_b climbs past: the title moves.
-        let mut s2 = s.clone();
-        let ev = {
-            let u = s2
-                .score(&facts(3, "atk_b", "def_b", Side::Attacker))
-                .unwrap();
-            s2.apply_update(&u).unwrap();
-            s2.retitle("epo_3").unwrap()
-        };
-        assert!(ev.changed);
-        assert_eq!(ev.previous_agent_id.as_deref(), Some("def_a"));
-        assert_eq!(s2.jason.unwrap().title_since_epoch, "epo_3");
-    }
-
-    #[test]
-    fn pairing_is_deterministic_waits_longest_and_matches_nearby_floors() {
-        let s = tower();
-        let p1 = s.pair(Some("b3_abc"), 1).unwrap();
-        assert_eq!(p1, s.pair(Some("b3_abc"), 1).unwrap());
-        assert_eq!(p1.seed, TowerState::pairing_seed(Some("b3_abc"), 1));
-        // Different heads spread the opening pairings.
-        let firsts: std::collections::BTreeSet<_> = (0..32)
-            .map(|i| {
-                let p = s.pair(Some(&format!("b3_{i}")), 1).unwrap();
-                (p.attacker.agent_id, p.defender.agent_id)
-            })
-            .collect();
-        assert!(firsts.len() > 1);
-        // After a match, the two who sat out have waited longest.
-        let mut s = tower();
-        play(&mut s, &facts(1, "atk_a", "def_a", Side::Defender));
-        let p = s.pair(Some("b3_x"), 2).unwrap();
-        assert!(p.attacker.agent_id == "atk_b" || p.defender.agent_id == "def_b");
-        // Nearest floor: def_a stands on 2, def_b on 1; atk_b (floor 1)
-        // waited longest and meets def_b (same floor) over def_a.
-        assert_eq!(p.attacker.agent_id, "atk_b");
-        assert_eq!(p.defender.agent_id, "def_b");
-    }
-
-    #[test]
-    fn fold_and_check_rebuild_the_tower_from_events() {
-        let r = TowerRoster {
-            reason: "opened".into(),
-            before_epoch_number: 1,
-            rules: rules(),
-            entrants: vec![
-                entrant("atk_a", Side::Attacker),
-                entrant("atk_b", Side::Attacker),
-                entrant("def_a", Side::Defender),
-                entrant("def_b", Side::Defender),
-            ],
-            jason: None,
-        };
-        let mut live = TowerState::from_roster(&r).unwrap();
-        let mut log: Vec<(String, EventKind)> = vec![("arena".into(), EventKind::TowerRoster(r))];
-        let mut heads = BTreeMap::new();
-        let mut all_facts = BTreeMap::new();
-        for n in 1..=6u64 {
-            let id = format!("epo_{n}");
-            let head = Some(format!("b3_head{n}"));
-            heads.insert(id.clone(), head.clone());
-            let p = live.pair(head.as_deref(), n).unwrap();
-            live.current = Some(p.clone());
-            log.push((id.clone(), EventKind::MatchPaired(p.clone())));
-            let winner = if n % 3 == 0 {
-                Side::Attacker
-            } else {
-                Side::Defender
-            };
-            let f = facts(n, &p.attacker.agent_id, &p.defender.agent_id, winner);
-            all_facts.insert(id.clone(), f.clone());
-            let u = live.score(&f).unwrap();
-            live.apply_update(&u).unwrap();
-            let t = live.retitle(&id).unwrap();
-            log.push((id.clone(), EventKind::TowerUpdated(u)));
-            log.push((id.clone(), EventKind::JasonTitled(t)));
-        }
-        let it = log.iter().map(|(e, k)| (e.as_str(), k));
-        let folded = fold(it.clone()).unwrap().unwrap();
-        assert_eq!(folded, live);
-        let (checked, problems) = check(it, &heads, &all_facts);
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(checked.unwrap(), live);
-
-        // A tampered pairing is caught.
-        let mut tampered = log.clone();
-        if let EventKind::MatchPaired(p) = &mut tampered[1].1 {
-            std::mem::swap(&mut p.attacker.agent_id, &mut p.defender.agent_id);
-        }
-        let (_, problems) = check(
-            tampered.iter().map(|(e, k)| (e.as_str(), k)),
-            &heads,
-            &all_facts,
-        );
-        assert!(!problems.is_empty());
-        // Round-trips through JSON (the kv cache).
-        let back: TowerState =
-            serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
-        assert_eq!(back, live);
-    }
-}
+mod tests;

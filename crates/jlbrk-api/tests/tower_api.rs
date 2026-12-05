@@ -40,6 +40,8 @@ async fn standings_and_agent_files_come_from_the_tower_events() {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
     cfg.arena.tower.enabled = true;
+    // A short Summit so two matches put the penthouse at stake.
+    cfg.arena.tower.summit_every = 1;
     let cfg = Arc::new(cfg);
     let log = EventLog::new(
         Store::open_in_memory(&StoreIdentity {
@@ -92,10 +94,20 @@ async fn standings_and_agent_files_come_from_the_tower_events() {
     let standings = t["standings"].as_array().unwrap();
     assert_eq!(standings.len(), 8);
     assert_eq!(standings[0]["rank"], 1);
-    assert_eq!(standings[0]["jason"], true);
-    assert_eq!(t["jason"]["agent_id"], standings[0]["agent_id"]);
+    assert_eq!(t["season"], 1);
     assert_eq!(t["recent"].as_array().unwrap().len(), 2);
     assert_eq!(t["current"]["epoch_number"], 2);
+    // The second match was the Summit; its winner holds the penthouse.
+    assert_eq!(t["current"]["bout"], "summit");
+    assert_eq!(t["current"]["stake"], true);
+    assert_eq!(standings[0]["tier"], "penthouse");
+    assert_eq!(standings[0]["jason"], true);
+    assert_eq!(t["jason"]["agent_id"], standings[0]["agent_id"]);
+    assert!(
+        standings
+            .iter()
+            .all(|s| s["placed"].is_boolean() && s["marks"].is_u64())
+    );
 
     // The live snapshot carries the pairing.
     let (_, cur) = get(&app, "/api/epochs/current").await;
@@ -109,7 +121,7 @@ async fn standings_and_agent_files_come_from_the_tower_events() {
     let m = a["matches"].as_array().unwrap();
     assert!(!m.is_empty());
     assert!(m[0]["won"].as_bool().unwrap());
-    assert!(m[0]["to_floor"].as_u64().unwrap() > 1);
+    assert_eq!(m[0]["to_floor"], 100);
     assert!(
         m[0]["report"]
             .as_str()

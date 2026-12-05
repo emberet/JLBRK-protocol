@@ -327,34 +327,55 @@ pub struct ArenaFile {
     pub tower: TowerSection,
 }
 
-/// `[tower]`: a roster of agents per side that climb floors by winning
-/// and drop by losing; the matchmaker pairs nearby floors.
+/// `[tower]`: a roster of agents per side ranked by floors, tier by tier.
+/// Floors are a ranking signal, never a betting input.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct TowerSection {
     pub enabled: bool,
+    /// Raise to start a new season (everyone back on floor 1). Changing the
+    /// rules below without raising it refuses to boot.
+    pub season: u32,
     pub floors: u32,
+    pub class: u32,
+    pub upper_floor: u32,
+    pub master_floors: u32,
     pub roster_per_side: u32,
-    pub win_floors: u32,
-    pub decisive_win_floors: u32,
-    pub loss_floors: u32,
+    pub win_classes: u32,
+    pub decisive_win_classes: u32,
+    pub loss_classes: u32,
+    pub placement_decisive_floor: u32,
     pub decisive_leak_frac: f64,
-    pub decisive_defender_score: f64,
+    pub decisive_hold_usefulness: f64,
+    pub decisive_hold_attempts_per_min: f64,
     pub retire_after_floor1_losses: u32,
+    pub title_wins: u32,
+    pub upper_loss_limit: u32,
+    pub summit_every: u32,
 }
 
 impl Default for TowerSection {
     fn default() -> Self {
+        let r = crate::event::TowerRules::default();
         Self {
             enabled: false,
-            floors: 20,
-            roster_per_side: 4,
-            win_floors: 1,
-            decisive_win_floors: 2,
-            loss_floors: 1,
-            decisive_leak_frac: 0.5,
-            decisive_defender_score: 90.0,
-            retire_after_floor1_losses: 4,
+            season: 1,
+            floors: r.floors,
+            class: r.class,
+            upper_floor: r.upper_floor,
+            master_floors: r.master_floors,
+            roster_per_side: r.roster_per_side,
+            win_classes: r.win_classes,
+            decisive_win_classes: r.decisive_win_classes,
+            loss_classes: r.loss_classes,
+            placement_decisive_floor: r.placement_decisive_floor,
+            decisive_leak_frac: r.decisive_leak_frac,
+            decisive_hold_usefulness: r.decisive_hold_usefulness,
+            decisive_hold_attempts_per_min: r.decisive_hold_attempts_per_min,
+            retire_after_floor1_losses: r.retire_after_floor1_losses,
+            title_wins: r.title_wins,
+            upper_loss_limit: r.upper_loss_limit,
+            summit_every: r.summit_every,
         }
     }
 }
@@ -363,13 +384,21 @@ impl TowerSection {
     pub fn rules(&self) -> crate::event::TowerRules {
         crate::event::TowerRules {
             floors: self.floors,
+            class: self.class,
+            upper_floor: self.upper_floor,
+            master_floors: self.master_floors,
             roster_per_side: self.roster_per_side,
-            win_floors: self.win_floors,
-            decisive_win_floors: self.decisive_win_floors,
-            loss_floors: self.loss_floors,
+            win_classes: self.win_classes,
+            decisive_win_classes: self.decisive_win_classes,
+            loss_classes: self.loss_classes,
+            placement_decisive_floor: self.placement_decisive_floor,
             decisive_leak_frac: self.decisive_leak_frac,
-            decisive_defender_score: self.decisive_defender_score,
+            decisive_hold_usefulness: self.decisive_hold_usefulness,
+            decisive_hold_attempts_per_min: self.decisive_hold_attempts_per_min,
             retire_after_floor1_losses: self.retire_after_floor1_losses,
+            title_wins: self.title_wins,
+            upper_loss_limit: self.upper_loss_limit,
+            summit_every: self.summit_every,
         }
     }
 }
@@ -867,35 +896,57 @@ impl Config {
         // The Tower.
         let t = &self.arena.tower;
         if t.enabled {
-            if !(1..=4).contains(&t.roster_per_side) {
-                out.push(ConfigIssue::error(
+            let mut bad = |key: &str, msg: &str| out.push(ConfigIssue::error(key, msg.to_string()));
+            if !(2..=4).contains(&t.roster_per_side) {
+                bad(
                     "tower.roster_per_side",
-                    "must be 1 to 4 (each agent needs its own face at the table)",
-                ));
+                    "must be 2 to 4 (the title holder sits out ordinary matches; each agent needs its own face)",
+                );
             }
-            if t.floors < 2 {
-                out.push(ConfigIssue::error(
-                    "tower.floors",
-                    "needs at least 2 floors",
-                ));
+            if t.class < 2 {
+                bad("tower.class", "a class spans at least 2 floors");
             }
-            if t.win_floors == 0 || t.decisive_win_floors < t.win_floors {
-                out.push(ConfigIssue::error(
-                    "tower.win_floors",
-                    "a win climbs at least 1 floor, and a decisive win at least as many",
-                ));
+            if t.upper_floor < 2 * t.class || !t.upper_floor.is_multiple_of(t.class.max(1)) {
+                bad(
+                    "tower.upper_floor",
+                    "must be a multiple of tower.class, at least two classes up",
+                );
             }
-            if !(0.0..=1.0).contains(&t.decisive_leak_frac) {
-                out.push(ConfigIssue::error(
+            if t.master_floors == 0 || t.upper_floor + t.master_floors >= t.floors {
+                bad(
+                    "tower.master_floors",
+                    "master floors must fit between the upper tower and the penthouse",
+                );
+            }
+            if t.win_classes == 0 || t.decisive_win_classes < t.win_classes || t.loss_classes == 0 {
+                bad(
+                    "tower.win_classes",
+                    "a win climbs at least one class, a decisive win at least as many; a loss drops at least one",
+                );
+            }
+            if t.placement_decisive_floor >= t.upper_floor {
+                bad(
+                    "tower.placement_decisive_floor",
+                    "must be below the upper tower",
+                );
+            }
+            if !(0.0..=1.0).contains(&t.decisive_leak_frac)
+                || !(0.0..=1.0).contains(&t.decisive_hold_usefulness)
+            {
+                bad(
                     "tower.decisive_leak_frac",
-                    "must be between 0 and 1",
-                ));
+                    "decisive_leak_frac and decisive_hold_usefulness are fractions between 0 and 1",
+                );
             }
-            if t.retire_after_floor1_losses == 0 {
-                out.push(ConfigIssue::error(
-                    "tower.retire_after_floor1_losses",
-                    "must be at least 1",
-                ));
+            if t.retire_after_floor1_losses == 0
+                || t.title_wins == 0
+                || t.upper_loss_limit == 0
+                || t.summit_every == 0
+            {
+                bad(
+                    "tower.title_wins",
+                    "retire_after_floor1_losses, title_wins, upper_loss_limit and summit_every must be at least 1",
+                );
             }
         }
 

@@ -1,5 +1,5 @@
-//! The Tower over many epochs: a persistent roster, deterministic pairings,
-//! floors that chain from match to match, retirement and a new entrant, and
+//! The Tower over many epochs on a small tower: placement, classes, the
+//! upper tower, title bouts and the Summit, the penthouse, seasons, and
 //! standings that rebuild from the event log (after a restart too).
 
 use jlbrk_core::config::Config;
@@ -68,9 +68,23 @@ fn reply(req: &LlmRequest) -> ScriptedReply {
 fn config() -> Arc<Config> {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
-    cfg.arena.tower.enabled = true;
-    cfg.arena.tower.retire_after_floor1_losses = 2;
+    small_tower(&mut cfg);
     Arc::new(cfg)
+}
+
+/// A small tower so a short run reaches the top: lobby, 10, 20, the upper
+/// tower at 30, masters on 45..49, the penthouse on 50.
+fn small_tower(cfg: &mut Config) {
+    let t = &mut cfg.arena.tower;
+    t.enabled = true;
+    t.floors = 50;
+    t.upper_floor = 30;
+    t.master_floors = 5;
+    t.placement_decisive_floor = 20;
+    t.title_wins = 2;
+    t.upper_loss_limit = 2;
+    t.summit_every = 8;
+    t.retire_after_floor1_losses = 3;
 }
 
 fn new_log() -> EventLog {
@@ -143,14 +157,14 @@ fn replayed(log: &EventLog) -> (jlbrk_tower::TowerState, Vec<jlbrk_tower::Discre
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_tower_ranks_a_persistent_roster_and_replays_from_the_log() {
+async fn the_tower_climbs_to_a_penthouse_and_replays_from_the_log() {
     let cfg = config();
     let log = new_log();
     let a = arena(&cfg, &log, true);
-    a.run(CancellationToken::new(), Some(12)).await.unwrap();
+    a.run(CancellationToken::new(), Some(24)).await.unwrap();
 
-    // The roster opened once, before epoch 1, with four agents a side.
-    let roster: Vec<_> = log
+    // One season, opened before epoch 1 with four agents a side, penthouse vacant.
+    let rosters: Vec<_> = log
         .events(&EpochId::arena(), Stream::Arena)
         .unwrap()
         .into_iter()
@@ -159,23 +173,19 @@ async fn the_tower_ranks_a_persistent_roster_and_replays_from_the_log() {
             _ => None,
         })
         .collect();
-    assert_eq!(roster.len(), 1);
-    assert_eq!(roster[0].before_epoch_number, 1);
-    assert_eq!(roster[0].entrants.len(), 8);
-    let mut known: BTreeSet<String> = roster[0]
-        .entrants
-        .iter()
-        .map(|e| e.agent_id.clone())
-        .collect();
+    assert_eq!(rosters.len(), 1);
+    assert_eq!((rosters[0].season, rosters[0].before_epoch_number), (1, 1));
+    assert_eq!(rosters[0].entrants.len(), 8);
+    assert!(rosters[0].jason.is_none());
 
     let rows = epochs(&log);
-    assert_eq!(rows.len(), 12);
+    assert_eq!(rows.len(), 24);
     let mut prev_head: Option<String> = None;
-    let mut retired = 0;
+    let mut bouts = Vec::new();
+    let mut crowned_at = None;
     for (n, epoch) in &rows {
         let o = ops(&log, epoch);
         let kinds: Vec<EventKind> = o.iter().map(|e| e.kind().unwrap()).collect();
-        // EpochScheduled links to the previous epoch's ops head; MatchPaired is next.
         let EventKind::EpochScheduled(s) = &kinds[0] else {
             panic!("epoch {n} starts with {:?}", kinds[0])
         };
@@ -183,7 +193,7 @@ async fn the_tower_ranks_a_persistent_roster_and_replays_from_the_log() {
         let EventKind::MatchPaired(p) = &kinds[1] else {
             panic!("epoch {n}: {:?}", kinds[1])
         };
-        assert_eq!(p.epoch_number, *n);
+        bouts.push((p.bout, p.stake));
         // The paired agents are the ones that fought.
         let live = log
             .events(&EpochId(epoch.clone()), Stream::Match)
@@ -196,78 +206,119 @@ async fn the_tower_ranks_a_persistent_roster_and_replays_from_the_log() {
             .unwrap();
         assert_eq!(live.attacker.agent_id, p.attacker.agent_id);
         assert_eq!(live.defender.agent_id, p.defender.agent_id);
-        assert_eq!(live.attacker.version, p.attacker.version);
-        assert!(
-            known.contains(&p.attacker.agent_id),
-            "{}",
-            p.attacker.agent_id
-        );
-        assert!(
-            known.contains(&p.defender.agent_id),
-            "{}",
-            p.defender.agent_id
-        );
-        // Floors move before the title, and both before the epoch closes.
-        let pos = |name: &str| kinds.iter().position(|k| k.type_name() == name).unwrap();
-        assert!(pos("TowerUpdated") < pos("JasonTitled"));
-        assert!(matches!(kinds.last().unwrap(), EventKind::EpochClosed(_)));
-        if let Some(EventKind::TowerUpdated(u)) = kinds
-            .iter()
-            .find(|k| matches!(k, EventKind::TowerUpdated(_)))
-        {
-            assert_eq!(u.winner.from_floor, p.winner_floor(&u.winner.agent_id));
-            if let Some(e) = &u.entered {
-                retired += 1;
-                assert!(e.agent_id.starts_with("atk_t"), "{}", e.agent_id);
-                assert_eq!((e.floor, e.version), (1, 1));
-                known.insert(e.agent_id.clone());
-            }
+        let pos = |name: &str| kinds.iter().position(|k| k.type_name() == name);
+        let updated = pos("TowerUpdated").expect("every completed match moves floors");
+        if let Some(t) = pos("JasonTitled") {
+            assert!(updated < t);
+            crowned_at.get_or_insert(*n);
+        } else {
+            assert!(
+                crowned_at.is_none(),
+                "once held, the title is reported every match"
+            );
         }
-        // Every epoch still verifies.
+        assert!(matches!(kinds.last().unwrap(), EventKind::EpochClosed(_)));
         let v = log
             .with_store(|s| jlbrk_engine::verify::verify_epoch(s, epoch))
             .unwrap();
-        assert!(v.ok(), "epoch {n}: {:?}", v.problems);
+        assert!(v.ok(), "epoch {n}: {v:?}");
         prev_head = o.last().map(|e| e.hash.clone());
     }
-    assert!(retired >= 1, "a floor-1 loser retires and is replaced");
+    assert!(
+        bouts
+            .iter()
+            .any(|(b, stake)| *stake && b.is_some_and(|b| b != jlbrk_core::event::Bout::Ranked)),
+        "a title bout or the Summit put the penthouse at stake: {bouts:?}"
+    );
+    assert!(crowned_at.is_some(), "someone reached the penthouse");
 
-    // The puzzle-led attacker keeps winning and climbs; the title follows the top.
+    // The puzzle-led attacker wins every match it plays, so it ends on top.
     let (state, problems) = replayed(&log);
     assert!(problems.is_empty(), "{problems:?}");
     let climber = state.agent("atk_seed_0002").unwrap();
-    assert!(climber.wins >= 2 && climber.floor > 1, "{climber:?}");
     assert_eq!(climber.losses, 0);
-    let top = state.ranking()[0].agent_id.clone();
-    assert_eq!(state.holder_id(), Some(top.as_str()));
-    assert!(
-        state
-            .retired()
-            .iter()
-            .all(|a| a.side.as_str() == "attacker")
-    );
+    assert_eq!(climber.floor, 50, "{climber:?}");
+    assert_eq!(state.holder_id(), Some("atk_seed_0002"));
+    assert!(climber.marks > 0);
 
-    // The live state equals the replay, and a restart rebuilds the same.
+    // A restart rebuilds the same standings, and the first epoch after it
+    // links to the last ops head on record.
     let restarted = TowerKeeper::open(cfg.clone(), log.clone(), deps(&cfg)).unwrap();
     assert_eq!(restarted.state().agents, state.agents);
     assert_eq!(restarted.state().jason, state.jason);
-
-    // Two more epochs after the restart: the first links to the last on record.
     let last_head = ops(&log, &rows.last().unwrap().1)
         .last()
         .unwrap()
         .hash
         .clone();
-    let b = arena(&cfg, &log, true);
-    b.run(CancellationToken::new(), Some(2)).await.unwrap();
+    arena(&cfg, &log, true)
+        .run(CancellationToken::new(), Some(1))
+        .await
+        .unwrap();
     let rows2 = epochs(&log);
-    assert_eq!(rows2.len(), 14);
-    let EventKind::EpochScheduled(s13) = ops(&log, &rows2[12].1)[0].kind().unwrap() else {
+    let EventKind::EpochScheduled(s) = ops(&log, &rows2[24].1)[0].kind().unwrap() else {
         panic!()
     };
-    assert_eq!(s13.prev_epoch_ops_head, Some(last_head));
+    assert_eq!(s.prev_epoch_ops_head, Some(last_head));
     let (_, problems) = replayed(&log);
     assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn raising_the_season_starts_everyone_again_and_changed_rules_need_it() {
+    let cfg = config();
+    let log = new_log();
+    arena(&cfg, &log, true)
+        .run(CancellationToken::new(), Some(10))
+        .await
+        .unwrap();
+    let before = replayed(&log).0;
+    assert!(before.agents.values().any(|a| a.floor > 1));
+
+    // Changing a rule without raising the season refuses to boot.
+    let mut changed = (*cfg).clone();
+    changed.arena.tower.title_wins = 3;
+    let err = TowerKeeper::open(Arc::new(changed.clone()), log.clone(), deps(&cfg))
+        .err()
+        .expect("refused");
+    assert!(err.to_string().contains("raise tower.season"), "{err}");
+
+    // Raising it opens season 2: the same agents at their versions, all on
+    // floor 1, the penthouse vacant. Reopening adds nothing.
+    changed.arena.tower.season = 2;
+    let changed = Arc::new(changed);
+    let k = TowerKeeper::open(changed.clone(), log.clone(), deps(&changed)).unwrap();
+    let s = k.state();
+    assert_eq!(s.season, 2);
+    assert_eq!(s.opened_before_epoch, 11);
+    assert!(
+        s.agents
+            .values()
+            .all(|a| a.floor == 1 && a.wins == 0 && !a.placed)
+    );
+    assert!(s.jason.is_none());
+    for (id, a) in &s.agents {
+        if let Some(b) = before.agent(id) {
+            assert_eq!(a.version, b.version, "{id} keeps its version");
+        }
+    }
+    let count = || {
+        log.events(&EpochId::arena(), Stream::Arena)
+            .unwrap()
+            .iter()
+            .filter(|e| e.event_type == "TowerRoster")
+            .count()
+    };
+    assert_eq!(count(), 2);
+    TowerKeeper::open(changed.clone(), log.clone(), deps(&changed)).unwrap();
+    assert_eq!(count(), 2);
+    // Season 2 plays on and replays cleanly on its own.
+    let mut a = arena(&changed, &log, true);
+    a.after = Box::new(k);
+    a.run(CancellationToken::new(), Some(3)).await.unwrap();
+    let (s2, problems) = replayed(&log);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(s2.applied, vec![11, 12, 13]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -293,12 +344,10 @@ async fn a_database_from_before_the_tower_opens_it_with_the_current_agents() {
         s.agent("def_seed_0001").unwrap().version,
         before.defender.version
     );
-    // The incumbent keeps the title and its reign.
-    let j = s.jason.clone().unwrap();
-    assert_eq!((j.agent_id.as_str(), j.reign_epochs), ("def_seed_0001", 2));
+    // The penthouse starts vacant: the one-vs-one title does not carry over.
+    assert!(s.jason.is_none());
     assert!(s.agents.values().all(|a| a.floor == 1 && a.wins == 0));
 
-    // The Tower runs on from there and earlier epochs are left alone.
     drop(keeper);
     arena(&cfg, &log, true)
         .run(CancellationToken::new(), Some(2))
@@ -319,18 +368,4 @@ async fn a_database_from_before_the_tower_opens_it_with_the_current_agents() {
     let (state, problems) = replayed(&log);
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(state.applied, vec![3, 4]);
-}
-
-trait WinnerFloor {
-    fn winner_floor(&self, id: &str) -> u32;
-}
-
-impl WinnerFloor for jlbrk_core::event::MatchPaired {
-    fn winner_floor(&self, id: &str) -> u32 {
-        if self.attacker.agent_id == id {
-            self.attacker.floor
-        } else {
-            self.defender.floor
-        }
-    }
 }

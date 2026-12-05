@@ -69,35 +69,51 @@ pub fn run(root: &Path, verify: bool, json: bool) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     };
     println!(
-        "jlbrk-ctl tower · cluster {} · {} floors · opened before epoch {} · {} results",
+        "jlbrk-ctl tower · cluster {} · season {} · {} floors (upper from {}) · opened before epoch {} · {} results · Summit in {}",
         cfg.cluster_name(),
+        s.season,
         s.rules.floors,
+        s.rules.upper_floor,
         s.opened_before_epoch,
-        s.applied.len()
+        s.applied.len(),
+        s.summit_in()
     );
     match &s.jason {
         Some(j) => println!(
             "  title: {} ({}), reign {}",
             j.agent_id, j.side, j.reign_epochs
         ),
-        None => println!("  title: vacant"),
+        None => println!("  title: vacant (the penthouse is empty)"),
     }
     println!(
-        "  {:>4}  {:>5}  {:<16} {:<8} {:>3}  {:>7}  {:>6}  {:>4}",
-        "rank", "floor", "agent", "side", "ver", "record", "streak", "best"
+        "  {:>4}  {:>5}  {:<9} {:<16} {:<8} {:>3}  {:>7}  {:>6}  {:>6}  {:>7}",
+        "rank", "floor", "tier", "agent", "side", "ver", "record", "streak", "marks", "upper"
     );
     for (i, a) in s.ranking().iter().enumerate() {
+        let tier = s.tier_of(a);
+        let upper = if matches!(tier, jlbrk_tower::Tier::Upper | jlbrk_tower::Tier::Master) {
+            format!(
+                "{}-{}{}",
+                a.upper_wins,
+                a.upper_losses,
+                if a.shot_since.is_some() { " ★" } else { "" }
+            )
+        } else {
+            String::new()
+        };
         println!(
-            "  {:>4}  {:>5}  {:<16} {:<8} {:>3}  {:>3}-{:<3}  {:>+6}  {:>4}",
+            "  {:>4}  {:>5}  {:<9} {:<16} {:<8} {:>3}  {:>3}-{:<3}  {:>+6}  {:>6}  {:>7}",
             i + 1,
             a.floor,
+            tier.as_str(),
             a.agent_id,
             a.side.as_str(),
             a.version,
             a.wins,
             a.losses,
             a.streak,
-            a.best_floor
+            a.marks,
+            upper
         );
     }
     for a in s.retired() {
@@ -112,12 +128,18 @@ pub fn run(root: &Path, verify: bool, json: bool) -> Result<ExitCode> {
     }
     if let Some(p) = &s.current {
         println!(
-            "  last pairing: epoch {} · {} (floor {}) vs {} (floor {})",
+            "  last pairing: epoch {} · {} (floor {}) vs {} (floor {}) · {}{}",
             p.epoch_number,
             p.attacker.agent_id,
             p.attacker.floor,
             p.defender.agent_id,
-            p.defender.floor
+            p.defender.floor,
+            match p.bout {
+                Some(jlbrk_core::event::Bout::Title) => "title bout",
+                Some(jlbrk_core::event::Bout::Summit) => "the Summit",
+                _ => "ranked",
+            },
+            if p.stake { ", for the penthouse" } else { "" }
         );
     }
     if verify {
@@ -184,7 +206,8 @@ mod tests {
         assert!(r.problems.is_empty(), "{:?}", r.problems);
         let s = r.state.unwrap();
         assert_eq!(s.applied.len(), 3);
-        assert!(s.jason.is_some());
+        assert!(s.jason.is_none(), "the penthouse starts vacant");
+        assert!(s.agents.values().filter(|a| a.placed).count() >= 4);
 
         let mut stale = s.clone();
         stale.agents.values_mut().for_each(|a| a.floor = 9);

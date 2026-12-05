@@ -10,7 +10,7 @@ use jlbrk_agents::card::AgentCard;
 use jlbrk_core::event::EventKind;
 use jlbrk_engine::roster::tower_log;
 use jlbrk_report::Report;
-use jlbrk_tower::{TowerAgent, TowerState};
+use jlbrk_tower::{Tier, TowerAgent, TowerState};
 use serde_json::{Value, json};
 
 use crate::AppState;
@@ -24,8 +24,15 @@ fn replay(s: &AppState) -> Result<(Option<TowerState>, TowerLog), String> {
     Ok((state, events))
 }
 
-fn agent_json(a: &TowerAgent, rank: Option<usize>, holder: Option<&str>) -> Value {
+fn agent_json(t: &TowerState, a: &TowerAgent, rank: Option<usize>, holder: Option<&str>) -> Value {
+    let tier = t.tier_of(a);
+    let upper = matches!(tier, Tier::Upper | Tier::Master);
     json!({
+        "tier": tier.as_str(),
+        "placed": a.placed,
+        "marks": a.marks,
+        "upper": upper.then_some(json!({"wins": a.upper_wins, "losses": a.upper_losses})),
+        "shot": a.shot_since.is_some(),
         "rank": rank,
         "agent_id": a.agent_id,
         "side": a.side,
@@ -64,12 +71,12 @@ pub async fn tower(State(s): State<AppState>) -> Response {
         .ranking()
         .iter()
         .enumerate()
-        .map(|(i, a)| agent_json(a, Some(i + 1), holder))
+        .map(|(i, a)| agent_json(&t, a, Some(i + 1), holder))
         .collect();
     let retired: Vec<Value> = t
         .retired()
         .iter()
-        .map(|a| agent_json(a, None, holder))
+        .map(|a| agent_json(&t, a, None, holder))
         .collect();
     let recent: Vec<Value> = events
         .iter()
@@ -86,6 +93,8 @@ pub async fn tower(State(s): State<AppState>) -> Response {
         "floors": t.rules.floors,
         "rules": t.rules,
         "opened_before_epoch": t.opened_before_epoch,
+        "season": t.season,
+        "summit_in": t.summit_in(),
         "jason": t.jason,
         "standings": standings,
         "retired": retired,
@@ -104,7 +113,7 @@ pub async fn agent(State(s): State<AppState>, Path(id): Path<String>) -> Respons
     let standing = state.as_ref().and_then(|t| {
         let rank = t.ranking().iter().position(|a| a.agent_id == id);
         t.agent(&id)
-            .map(|a| agent_json(a, rank.map(|r| r + 1), t.holder_id()))
+            .map(|a| agent_json(t, a, rank.map(|r| r + 1), t.holder_id()))
     });
     let mut matches = Vec::new();
     let mut versions = Vec::new();

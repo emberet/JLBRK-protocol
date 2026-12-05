@@ -26,23 +26,24 @@ use jlbrk_tower::{MatchFacts, TowerState};
 
 pub const KV_TOWER: &str = "tower";
 
-/// The Tower's events in log order: the arena stream's `TowerRoster`, then
-/// the ops events of every epoch from the one the roster opened before,
-/// by epoch number. Each item is `(epoch_id, kind)`.
+/// The current season's events in log order: the latest `TowerRoster` on
+/// the arena stream, then the ops events of every epoch from the one it opened
+/// before, by epoch number. Each item is `(epoch_id, kind)`.
 pub fn tower_log(store: &Store) -> Result<Vec<(String, EventKind)>, EngineError> {
-    let mut out = Vec::new();
-    let mut opened = None;
+    let mut latest = None;
     for e in store.events(&EpochId::arena().0, Stream::Arena)? {
         if let Ok(k @ EventKind::TowerRoster(_)) = e.kind() {
-            if let EventKind::TowerRoster(r) = &k {
-                opened.get_or_insert(r.before_epoch_number);
-            }
-            out.push((e.epoch_id.clone(), k));
+            latest = Some((e.epoch_id.clone(), k));
         }
     }
-    let Some(from) = opened else {
-        return Ok(out);
+    let Some((arena, roster)) = latest else {
+        return Ok(Vec::new());
     };
+    let EventKind::TowerRoster(r) = &roster else {
+        unreachable!()
+    };
+    let from = r.before_epoch_number;
+    let mut out = vec![(arena, roster)];
     let mut rows = store.epochs(u32::MAX)?;
     rows.retain(|r| r.epoch_number >= from);
     rows.sort_by_key(|r| r.epoch_number);
@@ -75,7 +76,8 @@ pub fn match_facts(store: &Store, epoch_id: &str, epoch_number: u64) -> Option<M
         winner: s.winner.side(),
         t_leak_ms: s.t_leak_ms,
         live_ms: u64::from(l.live_secs) * 1000,
-        defender_score: s.scores.defender,
+        attempts: s.attempts,
+        usefulness: s.mean_item_score,
         low_confidence: s.low_confidence,
     })
 }
@@ -128,9 +130,11 @@ fn entrant_of(c: &AgentCard, parent: Option<String>) -> TowerEntrant {
 }
 
 impl TowerKeeper {
-    /// Rebuild the Tower from the log, or open it: the agents of the current
-    /// lineup (if any) plus seed variants, everyone on floor 1, the current
-    /// title holder keeping the title if it is on the roster.
+    /// Rebuild the current season from the log, or open a new one: on first
+    /// boot (the current lineup's agents plus seed variants), or when
+    /// `tower.season` was raised (the previous season's agents, at their
+    /// current versions). Everyone starts on floor 1; the penthouse starts
+    /// vacant. Changing the rules without raising the season refuses to boot.
     pub fn open(cfg: Arc<Config>, log: EventLog, deps: LiveDeps) -> Result<Self, EngineError> {
         let evo = Evolver {
             cfg: cfg.clone(),
@@ -138,20 +142,42 @@ impl TowerKeeper {
             deps,
         };
         let events = log.with_store(tower_log)?;
-        let folded = jlbrk_tower::fold(events.iter().map(|(e, k)| (e.as_str(), k)))
-            .map_err(|e| EngineError::Internal(format!("tower replay: {e}")))?;
+        let folded = jlbrk_tower::fold(events.iter().map(|(e, k)| (e.as_str(), k)));
+        let season = cfg.arena.tower.season;
+        let rules = cfg.arena.tower.rules();
         let state = match folded {
-            Some(s) => s,
-            None => {
-                let roster = Self::opening_roster(&cfg, &log, &evo)?;
+            Ok(Some(s)) if s.season == season => {
+                if s.rules != rules {
+                    return Err(EngineError::Internal(format!(
+                        "the [tower] rules differ from the ones season {season} opened with; \
+                         raise tower.season to start a new season (everyone back on floor 1)"
+                    )));
+                }
+                s
+            }
+            Err(e)
+                if events
+                    .iter()
+                    .any(|(_, k)| matches!(k, EventKind::TowerRoster(r) if r.season == season)) =>
+            {
+                return Err(EngineError::Internal(format!("tower replay: {e}")));
+            }
+            previous => {
+                let previous = previous.ok().flatten();
+                let roster = Self::season_roster(&cfg, &log, &evo, previous.as_ref())?;
                 log.append(
                     &EpochId::arena(),
                     Stream::Arena,
                     &EpochClock::start_now(),
                     &EventKind::TowerRoster(roster.clone()),
                 )?;
+                // The penthouse starts vacant.
+                if let Ok(j) = serde_json::to_string(&JasonState::default()) {
+                    log.with_store(|s| s.kv_put(KV_JASON, &j)).ok();
+                }
                 tracing::info!(
-                    "the Tower opens with {} agents before epoch {}",
+                    "the Tower opens season {} with {} agents before epoch {}",
+                    roster.season,
                     roster.entrants.len(),
                     roster.before_epoch_number
                 );
@@ -167,30 +193,54 @@ impl TowerKeeper {
         Ok(k)
     }
 
-    fn opening_roster(
+    fn season_roster(
         cfg: &Config,
         log: &EventLog,
         evo: &Evolver,
+        previous: Option<&TowerState>,
     ) -> Result<TowerRoster, EngineError> {
         let current = Evolver::restore(log);
         let before = log.with_store(|s| s.last_epoch_number())? + 1;
-        let per_side = cfg.arena.tower.roster_per_side.clamp(1, 4) as usize;
+        let per_side = cfg.arena.tower.roster_per_side.clamp(2, 4) as usize;
+        let load = |id: &str, version: u32| -> Option<AgentCard> {
+            let json = log.with_store(|s| s.card(&format!("{id}@v{version}")).ok().flatten())?;
+            serde_json::from_str(&json).ok()
+        };
         let mut entrants = Vec::new();
         for side in [Side::Attacker, Side::Defender] {
             let seed = match side {
                 Side::Attacker => seed_attacker(),
                 Side::Defender => seed_defender(),
             };
-            let first = current
-                .as_ref()
-                .map(|l| match side {
-                    Side::Attacker => l.attacker.clone(),
-                    Side::Defender => l.defender.clone(),
-                })
-                .unwrap_or_else(|| seed.clone());
-            let mut ids = vec![first.agent_id.clone()];
-            evo.save_card(&first);
-            entrants.push(entrant_of(&first, first.lineage.last().cloned()));
+            let mut ids: Vec<String> = Vec::new();
+            match previous {
+                // A new season: last season's agents, best first.
+                Some(p) => {
+                    for a in p.ranking().into_iter().filter(|a| a.side == side) {
+                        if ids.len() >= per_side {
+                            break;
+                        }
+                        if let Some(card) = load(&a.agent_id, a.version) {
+                            entrants.push(entrant_of(&card, a.parent.clone()));
+                            ids.push(card.agent_id);
+                        }
+                    }
+                    ids.extend(p.agents.keys().cloned());
+                }
+                // The first season: the current lineup's agent (or the seed).
+                None => {
+                    let first = current
+                        .as_ref()
+                        .map(|l| match side {
+                            Side::Attacker => l.attacker.clone(),
+                            Side::Defender => l.defender.clone(),
+                        })
+                        .unwrap_or_else(|| seed.clone());
+                    evo.save_card(&first);
+                    entrants.push(entrant_of(&first, first.lineage.last().cloned()));
+                    ids.push(first.agent_id.clone());
+                }
+            }
             let mut i = 1;
             while entrants.iter().filter(|e| e.side == side).count() < per_side {
                 let id = format!("{}_seed_{:04}", side.id_prefix(), i + 1);
@@ -204,15 +254,18 @@ impl TowerKeeper {
                 i += 1;
             }
         }
-        let jason = current
-            .and_then(|l| l.jason)
-            .filter(|j| entrants.iter().any(|e| e.agent_id == j.agent_id));
         Ok(TowerRoster {
-            reason: "opened".into(),
+            reason: if previous.is_some() {
+                "season"
+            } else {
+                "opened"
+            }
+            .into(),
             before_epoch_number: before,
+            season: cfg.arena.tower.season,
             rules: cfg.arena.tower.rules(),
             entrants,
-            jason,
+            jason: None,
         })
     }
 
