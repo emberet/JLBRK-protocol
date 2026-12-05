@@ -106,7 +106,7 @@ max_posts_per_hour = 12
 big_break_t_leak_ms = 60000
 api_url = "https://api.x.com/2/tweets"
 # Public origin for report links in posts, e.g. "https://jailbreak.example".
-site_url = ""
+site_url = "https://jlbrk.com"
 retry_delay_ms = 5000
 
 [announce.triggers]
