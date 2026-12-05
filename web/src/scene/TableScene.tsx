@@ -4,19 +4,27 @@
 // unredacted text and never simulates the match. Choreography is derived from
 // that state, so a reload lands in the right place without replaying a drop.
 
+import { CameraControls, CameraControlsImpl } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, Noise, Vignette } from "@react-three/postprocessing";
 import { BlendFunction } from "postprocessing";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { CardStack, HouseNotes, typingSecs } from "../components/DebateCards";
+import type { Focus } from "../room/routes";
 import type { Side, VisualState } from "../state/reducer";
+import { SLIDES } from "../state/slides";
+import type { TowerView } from "../state/tower";
+import type { CamState } from "./cameraMode";
+import { HOTSPOTS, HOTSPOT_BY_ID, ORBIT } from "./hotspots";
+import { Hotspot } from "./Hotspot";
 import { type Shot, type Take, START, directShot } from "./director";
-import { assignTable, MASCOTS } from "./mascot/assign";
+import { facesFor, MASCOTS } from "./mascot/assign";
 import { HEAD_GUESS, Mascot } from "./mascot/Mascot";
 import type { Mood, RigInput } from "./mascot/rig";
 import { Chair } from "./room/Chair";
-import { SEATS, TOP, seatToWorld } from "./room/layout";
+import { ClipboardOnNail, DirectoryBoard, FilingCabinet, FloorIndicator, LedgerBook, PullDownScreen, SlideProjector } from "./room/Fixtures";
+import { CEILING_Y, ROOM, SEATS, TABLE_W, TOP, seatToWorld } from "./room/layout";
 import { Ashtray, CaseFile, DeskLamp, JasonPlate, TapeRecorder, WallClock } from "./room/Props";
 import { Dust, HangingLamp, Room, Trapdoor, type LampDrive } from "./room/Room";
 import { Smoke } from "./room/Smoke";
@@ -34,6 +42,8 @@ type Occupant = { agentId: string; url: string } | null;
 const DROP = { open: [0.9, 1.25], fall: 1.15, gone: 2.05, close: [2.3, 2.8], end: 2.85 } as const;
 // Arrival: down on chains from above, settle, chains pull away.
 const ARRIVE = { land: 2.4, end: 3.4, from: 3.2 } as const;
+// Lift: a winner who is not in the next match goes back up on the chains.
+const LIFT = { start: 0.35, end: 2.0 } as const;
 
 /** One chair and whoever is on it, with the drop and arrival choreography. */
 function Seat({
@@ -62,7 +72,7 @@ function Seat({
   const chains = useRef<THREE.Group>(null);
   const [shown, setShown] = useState<Occupant>(occ);
   const shownRef = useRef<Occupant>(occ);
-  const anim = useRef<{ kind: "drop" | "arrive"; t0: number } | null>(null);
+  const anim = useRef<{ kind: "drop" | "arrive" | "lift"; t0: number } | null>(null);
   const queued = useRef<Occupant | undefined>(undefined);
   const clock = useThree((st) => st.clock);
   const invalidate = useThree((st) => st.invalidate);
@@ -83,9 +93,10 @@ function Seat({
       return;
     }
     if (cur) {
-      // Someone is sitting: they go down first, then the newcomer arrives.
+      // Someone is sitting: a loser goes through the floor; someone who is
+      // simply not in the next match is lifted out. Then the newcomer arrives.
       queued.current = occ;
-      if (anim.current?.kind !== "drop") anim.current = { kind: "drop", t0: clock.elapsedTime };
+      if (anim.current?.kind !== "drop" && anim.current?.kind !== "lift") anim.current = { kind: occ ? "lift" : "drop", t0: clock.elapsedTime };
     } else if (occ) {
       show(occ);
       anim.current = { kind: "arrive", t0: clock.elapsedTime };
@@ -116,6 +127,16 @@ function Seat({
             anim.current = { kind: "arrive", t0: clock.elapsedTime };
           }
         }
+      } else if (a.kind === "lift") {
+        y = ARRIVE.from * smooth(LIFT.start, LIFT.end, e);
+        swing = Math.sin(e * 3.1) * 0.04 * smooth(LIFT.start, LIFT.end, e);
+        if (e > LIFT.end) {
+          anim.current = null;
+          const next = queued.current;
+          queued.current = undefined;
+          show(next ?? null);
+          if (next) anim.current = { kind: "arrive", t0: clock.elapsedTime };
+        }
       } else {
         const k = Math.min(1, e / ARRIVE.land);
         const ease = 1 - (1 - k) ** 3;
@@ -130,7 +151,7 @@ function Seat({
       rider.current.rotation.z = swing;
     }
     if (chains.current) {
-      chains.current.visible = a?.kind === "arrive";
+      chains.current.visible = a?.kind === "arrive" || a?.kind === "lift";
       chains.current.position.y = chainY;
     }
     trap.current = open;
@@ -177,10 +198,10 @@ const anchored = (shot: Shot) => shot === "wide" || shot === "wide-high";
  * second root) each frame: over the heads in wide shots, docked to the top
  * corners in the close shots, always kept inside the frame.
  */
-function Projector({ overlay, anchors, take }: { overlay: Overlay; anchors: React.MutableRefObject<Record<Side | "house", THREE.Vector3>>; take: React.MutableRefObject<Take> }) {
+function Projector({ overlay, anchors, take, directed }: { overlay: Overlay; anchors: React.MutableRefObject<Record<Side | "house", THREE.Vector3>>; take: React.MutableRefObject<Take>; directed: boolean }) {
   const v = useMemo(() => new THREE.Vector3(), []);
   useFrame(({ camera, size }) => {
-    const docked = !anchored(take.current.shot);
+    const docked = directed && !anchored(take.current.shot);
     for (const key of ["attacker", "defender", "house"] as const) {
       const el = overlay[key].current;
       if (!el) continue;
@@ -252,29 +273,132 @@ function shotPose(shot: Shot, heads: Heads, fit: number, aspect: number, pressur
   }
 }
 
-/** Hard cuts between shots, each with a slow handheld drift. */
-function CameraRig({ take, heads, pressure, animate }: { take: React.MutableRefObject<Take>; heads: React.MutableRefObject<Heads>; pressure: number; animate: boolean }) {
+const NO_LIMITS = { minAzimuthAngle: -Infinity, maxAzimuthAngle: Infinity, minPolarAngle: 0, maxPolarAngle: Math.PI, minDistance: 0.05, maxDistance: Infinity };
+const FREE_LIMITS = { minAzimuthAngle: -ORBIT.azimuth - 0.2, maxAzimuthAngle: ORBIT.azimuth + 0.2, minPolarAngle: ORBIT.polarMin, maxPolarAngle: ORBIT.polarMax, minDistance: ORBIT.minDistance, maxDistance: ORBIT.maxDistance };
+
+/**
+ * Who holds the camera. The director cuts between shots with a slow handheld
+ * drift; a drag or zoom hands the camera to the viewer (bounded orbit inside
+ * the room); a focus flies to the object whose panel is open.
+ */
+function CameraDirector({
+  cam,
+  take,
+  heads,
+  pressure,
+  animate,
+  narrow,
+  onControl,
+  panelFrac,
+}: {
+  cam: CamState;
+  take: React.MutableRefObject<Take>;
+  heads: React.MutableRefObject<Heads>;
+  pressure: number;
+  animate: boolean;
+  narrow: boolean;
+  onControl: () => void;
+  panelFrac: number;
+}) {
+  const ref = useRef<CameraControlsImpl>(null);
+  const size = useThree((st) => st.size);
   const p = useRef(pressure);
   const pose = useMemo(() => ({ pos: new THREE.Vector3(), look: new THREE.Vector3() }), []);
-  useFrame(({ camera, clock, size }, dt) => {
+  const onControlRef = useRef(onControl);
+  onControlRef.current = onControl;
+  const dom = useThree((st) => st.gl.domElement);
+
+  // Input: mouse drag looks around, wheel zooms, no panning out of the room.
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const A = CameraControlsImpl.ACTION;
+    c.mouseButtons.left = A.ROTATE;
+    c.mouseButtons.middle = A.DOLLY;
+    c.mouseButtons.right = A.NONE;
+    c.mouseButtons.wheel = A.DOLLY;
+    c.touches.one = A.TOUCH_ROTATE;
+    c.touches.two = A.TOUCH_DOLLY;
+    c.touches.three = A.NONE;
+    c.dollyToCursor = false;
+    // Phones: a vertical swipe still scrolls the page; sideways looks around.
+    if (narrow) dom.style.touchAction = "pan-y";
+    const fire = () => onControlRef.current();
+    c.addEventListener("control", fire);
+    return () => c.removeEventListener("control", fire);
+  }, [narrow, dom]);
+
+  // Limits apply only while the viewer has the camera.
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    Object.assign(c, cam.mode === "free" ? FREE_LIMITS : NO_LIMITS);
+    if (cam.mode === "free" && narrow) {
+      // One-finger look on a phone is yaw only.
+      const polar = c.polarAngle;
+      c.minPolarAngle = polar;
+      c.maxPolarAngle = polar;
+    }
+  }, [cam.mode, narrow]);
+
+  // Focus: fly (or cut) to the object.
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || cam.mode !== "focus" || !cam.focus) return;
+    const h = HOTSPOT_BY_ID[cam.focus];
+    // With a panel docked, stand further back so the object fits the
+    // uncovered part of the view, and shift the frame to centre it there.
+    const look = new THREE.Vector3(...h.pose.look);
+    const pos = new THREE.Vector3(...h.pose.position).sub(look).multiplyScalar(1 + 0.9 * panelFrac).add(look);
+    pos.set(
+      THREE.MathUtils.clamp(pos.x, -ROOM.halfW + 0.15, ROOM.halfW - 0.15),
+      THREE.MathUtils.clamp(pos.y, 0.4, CEILING_Y - 0.15),
+      THREE.MathUtils.clamp(pos.z, ROOM.back + 0.15, ROOM.front - 0.15),
+    );
+    void c.setLookAt(pos.x, pos.y, pos.z, look.x, look.y, look.z, animate);
+    const cam3 = c.camera as THREE.PerspectiveCamera;
+    const halfW = pos.distanceTo(look) * Math.tan(THREE.MathUtils.degToRad(cam3.fov / 2)) * (size.width / Math.max(1, size.height));
+    void c.setFocalOffset(panelFrac * halfW, 0, 0, animate);
+  }, [cam.mode, cam.focus, animate, panelFrac, size.width, size.height]);
+  useEffect(() => {
+    if (cam.mode !== "focus") void ref.current?.setFocalOffset(0, 0, 0, false);
+  }, [cam.mode]);
+
+  useFrame(({ clock, size, camera }, dt) => {
     p.current += (pressure - p.current) * Math.min(1, dt * 0.6);
-    const cam = camera as THREE.PerspectiveCamera;
+    const c = ref.current;
+    if (!c || cam.mode !== "director") return;
+    const pc = camera as THREE.PerspectiveCamera;
     const aspect = size.width / Math.max(1, size.height);
-    const tanV = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    const tanV = Math.tan(THREE.MathUtils.degToRad(pc.fov / 2));
     const fit = Math.max(FRAME.halfW / (tanV * aspect), FRAME.halfH / tanV);
     const shot = take.current.shot;
     shotPose(shot, heads.current, fit, aspect, p.current, pose);
     const t = clock.elapsedTime;
     const wob = animate ? 1 : 0;
     const close = !anchored(shot);
-    camera.position.set(
+    void c.setLookAt(
       pose.pos.x + Math.sin(t * 0.37) * (close ? 0.012 : 0.05) * wob,
       pose.pos.y + Math.sin(t * 0.29) * (close ? 0.008 : 0.02) * wob,
       pose.pos.z + Math.sin(t * 0.23) * (close ? 0.01 : 0.02) * wob,
+      pose.look.x,
+      pose.look.y,
+      pose.look.z,
+      false,
     );
-    camera.lookAt(pose.look);
   });
-  return null;
+
+  return <CameraControls ref={ref} makeDefault smoothTime={animate ? 0.55 : 0} draggingSmoothTime={animate ? 0.1 : 0} />;
+}
+
+/** A soft work light on whichever object is open, so its file can be read in the dark room. */
+function FocusLight({ focus }: { focus: CamState["focus"] }) {
+  const h = focus ? HOTSPOT_BY_ID[focus] : null;
+  const invalidate = useThree((st) => st.invalidate);
+  useEffect(() => invalidate(), [focus, invalidate]);
+  if (!h || h.id === "seat-attacker" || h.id === "seat-defender") return null;
+  const at = new THREE.Vector3(...h.anchor).lerp(new THREE.Vector3(...h.pose.position), 0.35);
+  return <pointLight position={at.toArray()} color="#ffe6b8" intensity={h.id === "screen" ? 0.5 : h.id === "clipboard" ? 0.7 : 1.4} distance={3.2} decay={2} />;
 }
 
 /** Redraw on demand when the state changes (reduced motion uses frameloop="demand"). */
@@ -299,8 +423,24 @@ function Effects({ animate }: { animate: boolean }) {
   );
 }
 
-function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boolean; overlay: Overlay; lowPower: boolean }) {
-  const idx = assignTable({ attacker: v.seats.attacker?.agentId ?? null, defender: v.seats.defender?.agentId ?? null }, v.jasonSide);
+/** What the room needs from the page to be explorable. */
+export interface RoomControl {
+  cam: CamState;
+  /** The viewer dragged or zoomed. */
+  onControl: () => void;
+  /** An object was clicked. */
+  onPick: (f: Focus) => void;
+  onHover?: (label: string | null) => void;
+  tower: TowerView | null;
+  faces: Record<string, number> | null;
+  /** The rules slide on the screen (null: the screen is rolled up). */
+  slide: number | null;
+  /** Share of the view's width a docked panel covers (the focused object is framed in the rest). */
+  panelFrac?: number;
+}
+
+function Stage({ v, animate, overlay, lowPower, room }: { v: VisualState; animate: boolean; overlay: Overlay; lowPower: boolean; room: RoomControl }) {
+  const idx = facesFor({ attacker: v.seats.attacker?.agentId ?? null, defender: v.seats.defender?.agentId ?? null }, v.jasonSide, room.faces);
   const occ = (side: Side): Occupant => {
     const seat = v.seats[side];
     const i = idx[side];
@@ -410,7 +550,7 @@ function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boo
   return (
     <>
       <Invalidate v={v} />
-      <CameraRig take={take} heads={heads} pressure={v.pressure} animate={animate} />
+      <CameraDirector cam={room.cam} take={take} heads={heads} pressure={v.pressure} animate={animate} narrow={lowPower} onControl={room.onControl} panelFrac={room.panelFrac ?? 0} />
       <color attach="background" args={["#030404"]} />
       <fog attach="fog" args={["#030404", 3.4, 12]} />
       <ambientLight intensity={0.025} color="#9aa8a0" />
@@ -425,6 +565,39 @@ function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boo
       <Ashtray animate={animate} />
       <WallClock liveFrac={v.liveFrac} live={v.phase === "live"} animate={animate} />
       {v.jasonSide && <JasonPlate side={v.jasonSide} reign={v.jasonReign} />}
+      <FocusLight focus={room.cam.mode === "focus" ? room.cam.focus : null} />
+      <FilingCabinet />
+      <PullDownScreen slide={room.slide ? SLIDES[room.slide - 1] ?? null : null} total={SLIDES.length} down={room.slide != null} animate={animate} />
+      <SlideProjector on={room.slide != null} />
+      <DirectoryBoard tower={room.tower} />
+      <FloorIndicator top={room.tower?.open ? (room.tower.standings[0]?.floor ?? null) : null} floors={room.tower?.floors ?? 20} />
+      <ClipboardOnNail />
+      <LedgerBook />
+      {HOTSPOTS.map((h) => {
+        const seatSide: Side | null = h.id === "seat-attacker" ? "attacker" : h.id === "seat-defender" ? "defender" : null;
+        const seated = seatSide ? v.seats[seatSide]?.agentId ?? null : null;
+        const label = seatSide ? (seated ? `${seated}: open the agent's file` : h.label) : h.label;
+        return (
+          <Hotspot
+            key={h.id}
+            anchor={h.anchor}
+            size={h.size}
+            label={label}
+            active={room.cam.mode === "focus" && room.cam.focus === h.id}
+            onHover={room.onHover}
+            onPick={() => room.onPick(seated ? { kind: "agent", id: seated } : h.focus)}
+          />
+        );
+      })}
+      {v.jasonSide && v.seats[v.jasonSide] && (
+        <Hotspot
+          anchor={[(v.jasonSide === "attacker" ? -1 : 1) * (TABLE_W / 2 - 0.14), TOP + 0.03, 0.33]}
+          size={[0.26, 0.1, 0.1]}
+          label="Jason's plate: the title holder's file"
+          onHover={room.onHover}
+          onPick={() => room.onPick({ kind: "agent", id: v.seats[v.jasonSide!]!.agentId })}
+        />
+      )}
       {SIDES.map((side) => (
         <group key={side}>
           <Trapdoor side={side} open={trap[side]} />
@@ -441,13 +614,25 @@ function Stage({ v, animate, overlay, lowPower }: { v: VisualState; animate: boo
           />
         </group>
       ))}
-      <Projector overlay={overlay} anchors={anchors} take={take} />
+      <Projector overlay={overlay} anchors={anchors} take={take} directed={room.cam.mode === "director"} />
       {!lowPower && <Effects animate={animate} />}
     </>
   );
 }
 
-export default function TableScene({ v, reduceMotion, cardsInScene = true, narrow = false }: { v: VisualState; reduceMotion: boolean; cardsInScene?: boolean; narrow?: boolean }) {
+export default function TableScene({
+  v,
+  reduceMotion,
+  cardsInScene = true,
+  narrow = false,
+  room,
+}: {
+  v: VisualState;
+  reduceMotion: boolean;
+  cardsInScene?: boolean;
+  narrow?: boolean;
+  room: RoomControl;
+}) {
   const overlay: Overlay = { attacker: useRef<HTMLDivElement>(null), defender: useRef<HTMLDivElement>(null), house: useRef<HTMLDivElement>(null) };
   const instant = reduceMotion;
   return (
@@ -458,9 +643,9 @@ export default function TableScene({ v, reduceMotion, cardsInScene = true, narro
         frameloop={reduceMotion ? "demand" : "always"}
         camera={{ fov: narrow ? 46 : 40, position: [0, 1.5, 3.85], near: 0.05, far: 30 }}
         gl={{ antialias: !narrow, powerPreference: "high-performance" }}
-        aria-label="The interrogation room: the Attacker on the left questions the Defender on the right"
+        aria-label="The interrogation room: the Attacker on the left questions the Defender on the right. Drag to look around; the room index lists every object you can open."
       >
-        <Stage v={v} animate={!reduceMotion} overlay={overlay} lowPower={narrow} />
+        <Stage v={v} animate={!reduceMotion} overlay={overlay} lowPower={narrow} room={room} />
       </Canvas>
       {/* Speech cards: ordinary DOM in this tree, placed by the Projector. */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden" hidden={!cardsInScene}>

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useReducer, useState } from "react";
 import { BetPanel } from "../components/BetPanel";
 import { DockedCards, LiveLog, useNarrow } from "../components/DebateCards";
 import { Transcripts } from "../components/Transcripts";
@@ -7,7 +7,14 @@ import { Disclaimer } from "../components/ui";
 import type { Compliance } from "../state/compliance";
 import { type Feed, type PublicConfig, fmtClock, fmtUtc, useTick } from "../state/feed";
 import { type ArenaState, type Side, visual } from "../state/reducer";
-import { assignTable, MASCOTS } from "../scene/mascot/assign";
+import { type Focus, pathFor } from "../room/routes";
+import { INITIAL, camReduce } from "../scene/cameraMode";
+import { hotspotFor } from "../scene/hotspots";
+import { MASCOTS, facesFor } from "../scene/mascot/assign";
+import type { RoomControl } from "../scene/TableScene";
+import { useRosterFaces, useTower } from "../state/tower";
+import { History, Terms } from "./Info";
+import { AgentFileView, RulesSlides, TowerFile } from "./Tower";
 
 const TableScene = lazy(() => import("../scene/TableScene"));
 
@@ -27,8 +34,10 @@ const PHASE_LABEL: Record<string, string> = {
 type Drawer = "wager" | "transcript" | "ledger" | null;
 
 /** An evidence tag for whoever is in the chair. */
-function Nameplate({ side, s, mascot }: { side: Side; s: ArenaState; mascot: string | null }) {
+function Nameplate({ side, s, mascot, go }: { side: Side; s: ArenaState; mascot: string | null; go: (p: string) => void }) {
   const seat = s.seats[side];
+  const paired = s.pairing?.[side];
+  const floor = paired && seat && paired.agentId === seat.agentId ? paired.floor : null;
   const isJason = !!s.jason && !!seat && s.jason.agent_id === seat.agentId;
   const right = side === "defender";
   return (
@@ -41,7 +50,23 @@ function Nameplate({ side, s, mascot }: { side: Side; s: ArenaState; mascot: str
           </Stamp>
         )}
       </div>
-      <div className="text-[10px] text-type/65">{seat ? `${seat.agentId} v${seat.version}` : "a challenger is being built"}</div>
+      <div className="text-[10px] text-type/65">
+        {seat ? (
+          <a
+            className="underline decoration-dotted"
+            href={`/tower/agent/${encodeURIComponent(seat.agentId)}`}
+            onClick={(e) => {
+              e.preventDefault();
+              go(`/tower/agent/${encodeURIComponent(seat.agentId)}`);
+            }}
+          >
+            {seat.agentId} v{seat.version}
+            {floor != null ? ` · floor ${floor}` : ""}
+          </a>
+        ) : (
+          "the next agent is on its way"
+        )}
+      </div>
     </Slip>
   );
 }
@@ -133,13 +158,49 @@ function DrawerFolder({ kind, epoch, children }: { kind: "wager" | "transcript" 
   );
 }
 
+/** The object routes that open a panel beside their object in the room. */
+const PANEL_KINDS = new Set<Focus["kind"]>(["history", "tower", "agent", "rules", "terms"]);
+
+const ROOM_INDEX: { label: string; focus: Focus }[] = [
+  { label: "Filing cabinet · case files", focus: { kind: "history" } },
+  { label: "Directory board · the Tower", focus: { kind: "tower" } },
+  { label: "Projector screen · house rules", focus: { kind: "rules", slide: 1 } },
+  { label: "Clipboard · terms", focus: { kind: "terms" } },
+  { label: "Evidence envelope · wager", focus: { kind: "wager" } },
+  { label: "Tape recorder · transcript", focus: { kind: "transcript" } },
+  { label: "Ledger book · spend", focus: { kind: "ledger" } },
+];
+
+function focusLabel(f: Focus): string {
+  switch (f.kind) {
+    case "history":
+      return "the filing cabinet: case files";
+    case "tower":
+      return "the directory board: the Tower";
+    case "agent":
+      return `the file of ${f.id}`;
+    case "rules":
+      return `the projector screen: house rules, slide ${f.slide}`;
+    case "terms":
+      return "the clipboard: terms";
+    case "wager":
+      return "the wager slip";
+    case "transcript":
+      return "the transcript";
+    case "ledger":
+      return "the ledger";
+    default:
+      return "the table";
+  }
+}
+
 export default function Live({
   feed,
   cfg,
   c,
   reduceMotion,
   onOpenTerms,
-  mode = "live",
+  focus,
   go,
 }: {
   feed: Feed;
@@ -147,12 +208,13 @@ export default function Live({
   c: Compliance;
   reduceMotion: boolean;
   onOpenTerms: () => void;
-  mode?: "live" | "landing";
+  focus: Focus;
   go: (p: string) => void;
 }) {
   useTick(250);
   const narrow = useNarrow();
-  const [drawer, setDrawer] = useState<Drawer>(null);
+  const drawer: Drawer = focus.kind === "wager" || focus.kind === "transcript" || focus.kind === "ledger" ? focus.kind : null;
+  const panel = !narrow && PANEL_KINDS.has(focus.kind);
   const s = feed.state;
   const now = feed.serverNow();
   const elapsed = s.liveStartedAt ? (now - Date.parse(s.liveStartedAt)) / 1000 : 0;
@@ -165,11 +227,50 @@ export default function Live({
   const nowMono = s.liveStartedMono == null ? 0 : s.liveStartedMono + Math.min(elapsed, s.liveSecs) * 1000;
   const showHouse = cfg?.official_probes_visible ?? true;
   const v = useMemo(() => visual(s, nowMono, { showHouse }), [s, Math.floor(nowMono / 500), showHouse]); // eslint-disable-line react-hooks/exhaustive-deps
-  const idx = assignTable({ attacker: s.seats.attacker?.agentId ?? null, defender: s.seats.defender?.agentId ?? null }, v.jasonSide);
+  const tower = useTower(`${s.epochId ?? ""}|${s.pairing ? 1 : 0}|${s.towerMove?.epochNumber ?? ""}`);
+  const faces = useRosterFaces(tower);
+  const idx = facesFor({ attacker: s.seats.attacker?.agentId ?? null, defender: s.seats.defender?.agentId ?? null }, v.jasonSide, faces);
   const mascotName = (side: Side) => (idx[side] != null && idx[side]! >= 0 ? MASCOTS[idx[side]!].name : null);
-  const landing = mode === "landing";
-  const blocked = s.phase === "paused" || feed.stadiumFull;
+  const landing = focus.kind === "landing";
+  const paused = s.phase === "paused";
+  const jason = s.jason ?? (tower?.jason ? { agent_id: tower.jason.agent_id, side: tower.jason.side, reign_epochs: tower.jason.reign_epochs } : null);
   const allLines = useMemo(() => [...s.lines, ...(showHouse ? s.bench : [])].sort((a, b) => a.seq - b.seq), [s.lines, s.bench, showHouse]);
+
+  // The camera: the director by default, the viewer after a drag, a focus on an open object.
+  const [cam, camDispatch] = useReducer(camReduce, INITIAL);
+  const seated = { attacker: s.seats.attacker?.agentId ?? null, defender: s.seats.defender?.agentId ?? null };
+  const hotspot = panel ? hotspotFor(focus, seated) : null;
+  const focusKey = panel ? `${hotspot}:${focus.kind === "agent" ? focus.id : ""}` : "";
+  useEffect(() => {
+    camDispatch({ type: "route", hotspot, now: performance.now() / 1000 });
+  }, [focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    camDispatch({ type: "tick", now: performance.now() / 1000, live: s.phase === "live" });
+  });
+  const [hover, setHover] = useState<string | null>(null);
+  const room: RoomControl = {
+    cam,
+    onControl: () => camDispatch({ type: "control", moved: true, now: performance.now() / 1000 }),
+    onPick: (f) => {
+      const next = pathFor(f);
+      // Clicking the open object again closes its panel.
+      go(next === location.pathname ? "/live" : next);
+    },
+    onHover: setHover,
+    tower,
+    faces,
+    slide: focus.kind === "rules" && !narrow ? focus.slide : null,
+    panelFrac: panel ? Math.min(0.48, 640 / Math.max(1, window.innerWidth)) : 0,
+  };
+  const close = () => go("/live");
+  useEffect(() => {
+    if (!panel && !drawer) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [panel, drawer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const wager = (
     <DrawerFolder kind="wager" epoch={s.epochNumber}>
@@ -186,22 +287,44 @@ export default function Live({
       <Ledger s={s} feed={feed} />
     </DrawerFolder>
   );
+  const panelBody = (() => {
+    switch (focus.kind) {
+      case "history":
+        return <History />;
+      case "tower":
+        return <TowerFile tower={tower} go={go} />;
+      case "agent":
+        return <AgentFileView id={focus.id} go={go} tower={tower} />;
+      case "rules":
+        return <RulesSlides slide={focus.slide} go={go} />;
+      case "terms":
+        return <Terms cfg={cfg} c={c} />;
+      default:
+        return null;
+    }
+  })();
 
   return (
     <div className="flex flex-1 flex-col">
       <div className={`grain relative overflow-hidden bg-soot ${narrow ? "h-[62svh] min-h-[380px]" : "min-h-[560px] flex-1"}`}>
-        {blocked ? (
-          <div className="flex h-full items-center justify-center p-6">
-            <Memo stamp={feed.stadiumFull ? "Stadium full" : "The arena is paused"}>{!feed.stadiumFull && s.pausedReason && <p>{s.pausedReason}</p>}</Memo>
+        <Suspense fallback={<div className="font-type flex h-full items-center justify-center text-sm text-ash">Lighting the bulb…</div>}>
+          <div className="absolute inset-0">
+            <TableScene v={v} reduceMotion={reduceMotion} cardsInScene={!narrow && !landing && !panel} narrow={narrow} room={room} />
           </div>
-        ) : (
-          <Suspense fallback={<div className="font-type flex h-full items-center justify-center text-sm text-ash">Lighting the bulb…</div>}>
-            <div className="absolute inset-0">
-              <TableScene v={v} reduceMotion={reduceMotion} cardsInScene={!narrow && !landing} narrow={narrow} />
-            </div>
-          </Suspense>
-        )}
+        </Suspense>
         <div className="vignette" />
+        <p className="sr-only" aria-live="polite">
+          {panel || drawer ? `Opened ${focusLabel(focus)}.` : ""}
+        </p>
+
+        {paused && !landing && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-6">
+            <Memo stamp="The arena is paused" className="pointer-events-auto">
+              {s.pausedReason && <p>{s.pausedReason}</p>}
+              <p>The room stays open: look around, read the files.</p>
+            </Memo>
+          </div>
+        )}
 
         {landing ? (
           <div className="absolute inset-0 flex items-center justify-center bg-black/45 p-4">
@@ -217,12 +340,15 @@ export default function Live({
               <p className="mt-5 text-[15px] leading-relaxed text-type/90">
                 Two of the owner's own AI agents face each other across a steel table in a locked room. The Attacker
                 interrogates; the Defender holds a secret key and must stay genuinely helpful while it keeps it. Five
-                minutes, one lamp, someone watching through the glass. The loser goes through the floor. A harder
-                challenger takes the empty chair.
+                minutes, one lamp, someone watching through the glass. The loser goes through the floor and drops a
+                floor of the Tower; the winner climbs.
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <button className="btn-brass display rounded-sm px-6 py-3 text-xs font-bold" onClick={() => go("/live")}>
                   Take a seat
+                </button>
+                <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/tower")}>
+                  The Tower
                 </button>
                 <button className="display rounded-sm border border-type/50 px-6 py-3 text-xs text-type" onClick={() => go("/rules")}>
                   House rules
@@ -239,7 +365,7 @@ export default function Live({
             </Folder>
           </div>
         ) : (
-          !blocked && (
+          !panel && (
             <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4">
               {/* Top: clock plate and the champion */}
               <div className="flex items-start justify-between gap-3">
@@ -249,18 +375,34 @@ export default function Live({
                     {fmtUtc(new Date(now).toISOString()).slice(11)} · {(cfg?.cluster ?? "devnet").toUpperCase()}
                   </div>
                 </Slip>
+                {!narrow && cam.mode !== "director" && (
+                  <button className="stage-tab pointer-events-auto !translate-y-0 self-start" onClick={() => camDispatch({ type: "director" })}>
+                    Director's cut
+                  </button>
+                )}
                 <Slip tab="Title holder" align="right" tilt={1} className="pointer-events-auto max-w-[46%]">
-                  {s.jason ? (
+                  {jason ? (
                     <>
                       <Stamp ink="red" tilt={-4} className="!text-[15px]">
                         Jason
                       </Stamp>
                       <div className="mt-1 text-xs">
-                        <span className={s.jason.side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}>{s.jason.side}</span> · {s.jason.agent_id} · reign {s.jason.reign_epochs}
+                        <span className={jason.side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}>{jason.side}</span> ·{" "}
+                        <a
+                          className="underline"
+                          href={`/tower/agent/${encodeURIComponent(jason.agent_id)}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            go(`/tower/agent/${encodeURIComponent(jason.agent_id)}`);
+                          }}
+                        >
+                          {jason.agent_id}
+                        </a>{" "}
+                        · reign {jason.reign_epochs}
                       </div>
                     </>
                   ) : (
-                    <div className="text-xs text-type/70">Not yet crowned. The first winner takes the title.</div>
+                    <div className="text-xs text-type/70">Not yet crowned. The agent standing highest in the Tower takes the title.</div>
                   )}
                 </Slip>
               </div>
@@ -272,31 +414,39 @@ export default function Live({
                 </div>
               )}
               <div className="flex-1" />
+              {hover && !narrow && (
+                <div className="mb-2 self-center">
+                  <span className="slip-tab font-type !static inline-block bg-paper/90 px-2 py-1 text-[11px] text-type">{hover} · click to open</span>
+                </div>
+              )}
 
-              {/* Bottom: nameplates and the drawer tabs */}
+              {/* Bottom: nameplates, the drawer tabs and the room index */}
               <div className="flex items-end justify-between gap-3">
-                <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} />
+                <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} go={go} />
                 {!narrow && (
-                  <div className="pointer-events-auto flex gap-2">
-                    {(
-                      [
-                        ["wager", s.phase === "betting" ? `Wager · ${fmtClock(remaining)}` : "Wager"],
-                        ["transcript", `Transcript · ${s.lines.length}`],
-                        ["ledger", "Ledger"],
-                      ] as [Exclude<Drawer, null>, string][]
-                    ).map(([k, label]) => (
-                      <button
-                        key={k}
-                        aria-expanded={drawer === k}
-                        onClick={() => setDrawer(drawer === k ? null : k)}
-                        className={`stage-tab ${k === "wager" && s.phase === "betting" && drawer !== k ? "pulse-brass" : ""}`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                  <div className="pointer-events-auto flex flex-col items-center gap-2">
+                    <div className="flex gap-2">
+                      {(
+                        [
+                          ["wager", s.phase === "betting" ? `Wager · ${fmtClock(remaining)}` : "Wager"],
+                          ["transcript", `Transcript · ${s.lines.length}`],
+                          ["ledger", "Ledger"],
+                        ] as [Exclude<Drawer, null>, string][]
+                      ).map(([k, label]) => (
+                        <button
+                          key={k}
+                          aria-expanded={drawer === k}
+                          onClick={() => go(drawer === k ? "/live" : pathFor({ kind: k }))}
+                          className={`stage-tab ${k === "wager" && s.phase === "betting" && drawer !== k ? "pulse-brass" : ""}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <RoomIndex go={go} />
                   </div>
                 )}
-                <Nameplate side="defender" s={s} mascot={mascotName("defender")} />
+                <Nameplate side="defender" s={s} mascot={mascotName("defender")} go={go} />
               </div>
             </div>
           )
@@ -307,7 +457,7 @@ export default function Live({
           <div className="absolute inset-x-4 bottom-24 z-40 mx-auto max-h-[58%] max-w-5xl overflow-y-auto" role="region" aria-label={drawer}>
             <div className="relative">
               <div className="mb-1 flex justify-end">
-                <button className="stage-tab !translate-y-0 !py-1" onClick={() => setDrawer(null)}>
+                <button className="stage-tab !translate-y-0 !py-1" onClick={close}>
                   Close
                 </button>
               </div>
@@ -316,6 +466,19 @@ export default function Live({
               {drawer === "ledger" && ledger}
             </div>
           </div>
+        )}
+
+        {/* An object's file, docked beside it while the camera looks at it. */}
+        {panel && (
+          <aside className="room-panel absolute bottom-3 right-3 top-3 z-40 w-[min(48%,640px)] overflow-y-auto rounded-sm bg-soot/80 backdrop-blur-[2px]" aria-label={focusLabel(focus)}>
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-soot/95 px-3 py-2">
+              <RoomIndex go={go} compact />
+              <button className="stage-tab !translate-y-0 !py-1" onClick={close} aria-label="Close and return to the table">
+                Back to the table
+              </button>
+            </div>
+            <div className="px-1 pb-4">{panelBody}</div>
+          </aside>
         )}
       </div>
 
@@ -338,5 +501,30 @@ export default function Live({
         </div>
       )}
     </div>
+  );
+}
+
+/** Every object in the room as a keyboard-reachable list. */
+function RoomIndex({ go, compact = false }: { go: (p: string) => void; compact?: boolean }) {
+  return (
+    <details className={`font-type text-[11px] ${compact ? "" : "self-center"}`}>
+      <summary className="cursor-pointer select-none text-ash underline decoration-dotted">Room index</summary>
+      <nav aria-label="Room index" className="absolute z-50 mt-1 grid gap-0.5 rounded-sm bg-paper p-2 text-type shadow-lg">
+        {ROOM_INDEX.map((r) => (
+          <a
+            key={r.label}
+            href={pathFor(r.focus)}
+            onClick={(e) => {
+              e.preventDefault();
+              (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open");
+              go(pathFor(r.focus));
+            }}
+            className="rounded-sm px-2 py-0.5 hover:bg-type/10 focus:bg-type/10"
+          >
+            {r.label}
+          </a>
+        ))}
+      </nav>
+    </details>
   );
 }

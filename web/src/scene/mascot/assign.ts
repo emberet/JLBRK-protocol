@@ -62,3 +62,38 @@ export function assignTable(
   if (b) out[second] = assignMascot(b, poolSize, out[first]);
   return out;
 }
+
+/**
+ * Faces for a whole roster: the longest-serving agents pick first (by hash,
+ * stepping to the next free face on a collision), so a face never depends on
+ * who sits across the table and never changes while an agent is on the roster.
+ */
+export function assignRoster(agents: { agent_id: string; joined_epoch: number }[], poolSize = MASCOTS.length): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (poolSize <= 0) return out;
+  const taken = new Set<number>();
+  const order = [...agents].sort((a, b) => a.joined_epoch - b.joined_epoch || (a.agent_id < b.agent_id ? -1 : a.agent_id > b.agent_id ? 1 : 0));
+  for (const a of order) {
+    let i = fnv1a(a.agent_id) % poolSize;
+    for (let k = 0; k < poolSize && taken.has(i); k++) i = (i + 1) % poolSize;
+    out[a.agent_id] = i;
+    if (taken.size < poolSize) taken.add(i);
+  }
+  return out;
+}
+
+/** Faces for the two chairs: the roster's if both agents are on it, else `assignTable`. */
+export function facesFor(
+  seats: { attacker: string | null; defender: string | null },
+  jasonSide: "attacker" | "defender" | null,
+  roster: Record<string, number> | null,
+): { attacker: number | null; defender: number | null } {
+  if (roster) {
+    const a = seats.attacker ? roster[seats.attacker] : undefined;
+    const d = seats.defender ? roster[seats.defender] : undefined;
+    if ((seats.attacker == null || a != null) && (seats.defender == null || d != null) && (a == null || d == null || a !== d)) {
+      return { attacker: a ?? null, defender: d ?? null };
+    }
+  }
+  return assignTable(seats, jasonSide);
+}

@@ -3,13 +3,16 @@ import { AgeGate } from "./components/Gates";
 import { Banner } from "./components/ui";
 import { useCompliance } from "./state/compliance";
 import { useArenaFeed, usePublicConfig } from "./state/feed";
+import { useNarrow } from "./components/DebateCards";
 import Live from "./pages/Live";
-import { History, Leaderboard, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
+import { History, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
+import { AgentPage, TowerPage } from "./pages/Tower";
+import { atTable, inRoom, parseRoute } from "./room/routes";
 
 const NAV: [string, string][] = [
   ["/live", "The room"],
   ["/history", "Case files"],
-  ["/leaderboard", "Records"],
+  ["/tower", "The Tower"],
   ["/rules", "Rules"],
   ["/legal/terms", "Terms"],
 ];
@@ -34,9 +37,12 @@ function writePref(key: string, v: boolean) {
 export default function App() {
   const [path, setPath] = useState(location.pathname);
   const go = useCallback((p: string) => {
+    if (p === location.pathname) return;
+    const roomToRoom = inRoom(parseRoute(location.pathname).focus) && inRoom(parseRoute(p).focus);
     history.pushState(null, "", p);
     setPath(p);
-    window.scrollTo(0, 0);
+    // Moving between objects in the room keeps the page where it is.
+    if (!roomToRoom) window.scrollTo(0, 0);
   }, []);
   useEffect(() => {
     const onPop = () => setPath(location.pathname);
@@ -52,32 +58,42 @@ export default function App() {
   );
   const [highContrast, setHighContrast] = useState(() => readPref("jlbrk.high_contrast", false));
 
-  const stage = (mode: "live" | "landing") => (
-    <Live feed={feed} cfg={cfg} c={c} reduceMotion={reduceMotion} onOpenTerms={() => go("/legal/terms")} mode={mode} go={go} />
-  );
-  const onStage = path === "/" || path === "/live" || !["/history", "/leaderboard", "/rules", "/legal/terms", "/systems", "/stadium-full"].includes(path);
+  const narrow = useNarrow();
+  const parsed = parseRoute(path);
+  useEffect(() => {
+    if (parsed.redirect) {
+      history.replaceState(null, "", parsed.redirect);
+      setPath(parsed.redirect);
+    }
+  }, [parsed.redirect]);
+  const focus = parsed.focus;
+  // The room stays mounted across every route it can show; phones get pages
+  // for the objects, the room for the table.
+  const roomShown = inRoom(focus) && (!narrow || atTable(focus)) && !(feed.stadiumFull && focus.kind !== "landing");
+  const onStage = roomShown;
 
   const page = (() => {
-    if (feed.stadiumFull && path === "/live") return <StadiumFull />;
-    switch (path) {
-      case "/":
-        return stage("landing");
-      case "/live":
-        return stage("live");
-      case "/history":
+    if (feed.stadiumFull && focus.kind === "live") return <StadiumFull />;
+    if (roomShown) {
+      return <Live feed={feed} cfg={cfg} c={c} reduceMotion={reduceMotion} onOpenTerms={() => go("/legal/terms")} focus={focus} go={go} />;
+    }
+    switch (focus.kind) {
+      case "history":
         return <History />;
-      case "/leaderboard":
-        return <Leaderboard />;
-      case "/rules":
+      case "tower":
+        return <TowerPage go={go} />;
+      case "agent":
+        return <AgentPage id={focus.id} go={go} />;
+      case "rules":
         return <Rules />;
-      case "/legal/terms":
+      case "terms":
         return <Terms cfg={cfg} c={c} />;
-      case "/systems":
+      case "systems":
         return <Systems />;
-      case "/stadium-full":
+      case "stadium-full":
         return <StadiumFull />;
       default:
-        return stage("landing");
+        return <StadiumFull />;
     }
   })();
 
@@ -117,7 +133,7 @@ export default function App() {
           <a
             key={href}
             href={href}
-            aria-current={path === href ? "page" : undefined}
+            aria-current={path === href || (href === "/tower" && path.startsWith("/tower")) || (href === "/rules" && path.startsWith("/rules")) ? "page" : undefined}
             onClick={(e) => {
               e.preventDefault();
               go(href);

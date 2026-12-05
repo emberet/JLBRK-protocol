@@ -882,3 +882,25 @@ a.folder:focus-visible .folder-tab {
   animation: none !important;
   transition: none !important;
 }
+
+/* An object's file, docked beside it in the room. */
+.room-panel h1 {
+  font-size: 1.85rem;
+  line-height: 1.15;
+}
+.room-panel header {
+  margin-bottom: 1.25rem;
+}
+.room-panel .lg\:grid-cols-3,
+.room-panel .sm\:grid-cols-2 {
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+@media (min-width: 1280px) {
+  .room-panel .lg\:grid-cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.room-panel > div > div[class*="max-w-"] {
+  max-width: none;
+  padding-top: 1rem;
+}
