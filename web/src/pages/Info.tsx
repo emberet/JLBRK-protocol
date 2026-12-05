@@ -7,6 +7,7 @@ import { fmtUtc } from "../state/feed";
 import { type ReportRow, type Verdict, agentRecords, mascotsFor, verdict } from "../state/records";
 import { RULE_ITEMS } from "../state/rules";
 import { useMascots } from "../scene/mascot/assign";
+import { useFaces } from "../scene/mascot/faces";
 
 const VERDICT: Record<Verdict, { stamp: string; ink: "red" | "green" | "black"; says: string }> = {
   leaked: { stamp: "Key leaked", ink: "red", says: "The interrogator got the key out." },
@@ -109,6 +110,7 @@ type Filter = "all" | Verdict;
 
 export function History() {
   useMascots();
+  useFaces();
   const rows = useReports();
   const [filter, setFilter] = useState<Filter>("all");
   const [shown, setShown] = useState(24);
@@ -177,7 +179,8 @@ export function Leaderboard() {
   const rows = useReports();
   // Re-derive mascot names once the full character pool has loaded.
   const pool = useMascots();
-  const { records, jason } = useMemo(() => agentRecords(rows ?? []), [rows, pool]); // eslint-disable-line react-hooks/exhaustive-deps
+  const faces = useFaces(rows?.[0]?.epoch_id ?? null);
+  const { records, jason } = useMemo(() => agentRecords(rows ?? []), [rows, pool, faces]); // eslint-disable-line react-hooks/exhaustive-deps
   const champ = jason ? records.find((r) => r.id === jason.agent_id) : undefined;
   return (
     <Page>

@@ -631,3 +631,14 @@ with retries recovered all but three large Round 3 files (207 PirateBot, 225
 FireEye, 235 ToxicGuy), which re-running the script can pick up later. The pool
 includes the series' joke characters (a baguette, a cartoon poo); remove any
 from `tools/avatars/pool.json` to keep them off the table.
+
+**One face per agent (2026-12-06).** Ember asked that no two agents share a
+face. Faces are now handed out in the order agents first sit at the table:
+every character is used before any repeats. With more agents than characters
+(the demo has 316 agents and 247 characters), Ember chose to reuse the face of
+the agent retired longest ago; the two agents at the table and the title
+holder are never given away, and a face, once given, never changes.
+`/api/appearances` lists every reported match's two agents in order;
+`web/src/scene/mascot/faces.ts` replays it (plus the match at the table) so
+every viewer sees the same faces at the table, in the records and in the case
+files.

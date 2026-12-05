@@ -189,6 +189,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/epochs/current", get(current))
         .route("/api/epochs", get(epochs))
         .route("/api/reports", get(report_index))
+        .route("/api/appearances", get(appearances))
         .route("/api/reports/{epoch_id}", get(report_json))
         .route("/reports/{epoch_id}", get(report_html))
         .route("/stadium-full", get(stadium_full))
@@ -288,6 +289,22 @@ async fn report_index(State(s): State<AppState>) -> Response {
                 })
                 .collect::<Vec<_>>(),
         )
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/// Who sat at the table in every reported epoch, oldest first, as compact
+/// rows `[epoch_number, attacker, defender, title holder or null]`. The web app
+/// hands out character faces from this, so every viewer sees the same faces.
+async fn appearances(State(s): State<AppState>) -> Response {
+    match s.log.with_store(|st| st.report_agents()) {
+        Ok(rows) => Json(json!({
+            "matches": rows
+                .into_iter()
+                .map(|m| json!([m.epoch_number, m.attacker, m.defender, m.jason]))
+                .collect::<Vec<_>>(),
+        }))
         .into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }

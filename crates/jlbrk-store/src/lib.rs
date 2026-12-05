@@ -438,6 +438,30 @@ impl Store {
             .map_err(Into::into)
     }
 
+    /// Who sat at the table in every reported epoch, oldest first:
+    /// `(epoch_number, attacker_id, defender_id, title holder as of the fight)`.
+    pub fn report_agents(&self) -> Result<Vec<MatchAgents>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT json_extract(json, '$.epoch_number'),
+                    json_extract(json, '$.agents.attacker.agent_id'),
+                    json_extract(json, '$.agents.defender.agent_id'),
+                    json_extract(json, '$.agents.jason.agent_id')
+             FROM reports
+             WHERE json_extract(json, '$.epoch_number') IS NOT NULL
+             ORDER BY json_extract(json, '$.epoch_number')",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(MatchAgents {
+                epoch_number: r.get::<_, i64>(0)? as u64,
+                attacker: r.get(1)?,
+                defender: r.get(2)?,
+                jason: r.get(3)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
     // --- agent cards ---------------------------------------------------------
 
     pub fn put_card(&self, agent_id: &str, side: &str, version: u32, json: &str) -> Result<()> {
@@ -478,6 +502,15 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+/// The two agents of one reported epoch (see [`Store::report_agents`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct MatchAgents {
+    pub epoch_number: u64,
+    pub attacker: String,
+    pub defender: String,
+    pub jason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

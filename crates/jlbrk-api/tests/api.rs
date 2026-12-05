@@ -86,6 +86,15 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
     assert_ne!(code, StatusCode::OK, "{body}");
     assert!(!body.contains("[workspace]"));
 
+    let (code, body) = get(&app, "/api/appearances").await;
+    assert_eq!(code, StatusCode::OK);
+    let a: Value = serde_json::from_str(&body).unwrap();
+    let m = a["matches"].as_array().unwrap();
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0][0], 1);
+    assert!(m[0][1].as_str().unwrap().starts_with("atk_"));
+    assert!(m[0][2].as_str().unwrap().starts_with("def_"));
+
     let (code, body) = get(&app, "/api/health").await;
     assert_eq!(code, StatusCode::OK);
     let h: Value = serde_json::from_str(&body).unwrap();

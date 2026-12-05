@@ -10,7 +10,8 @@ import { type ArenaState, type Side, visual } from "../state/reducer";
 import { type Focus, pathFor } from "../room/routes";
 import { INITIAL, camReduce } from "../scene/cameraMode";
 import { hotspotFor } from "../scene/hotspots";
-import { assignTable, useMascots } from "../scene/mascot/assign";
+import { useMascots } from "../scene/mascot/assign";
+import { setLiveMatch, useFaces } from "../scene/mascot/faces";
 import type { RoomControl } from "../scene/TableScene";
 import { agentRecords, useReportRows } from "../state/records";
 import { History, Leaderboard, Terms } from "./Info";
@@ -208,13 +209,24 @@ export default function Live({
   const showHouse = cfg?.official_probes_visible ?? true;
   const v = useMemo(() => visual(s, nowMono, { showHouse }), [s, Math.floor(nowMono / 500), showHouse]); // eslint-disable-line react-hooks/exhaustive-deps
   const mascots = useMascots();
+  const faceOf = useFaces(s.lastReportEpoch);
+  // The match at the table joins the face registry before its report exists
+  // (between matches the seats already belong to the next one).
+  const between = s.phase === "settling" || s.phase === "closed" || s.phase === "aborted";
+  const atk = s.seats.attacker?.agentId ?? null;
+  const def = s.seats.defender?.agentId ?? null;
+  useEffect(() => {
+    setLiveMatch(atk && def && s.epochNumber != null ? { epoch: s.epochNumber + (between ? 1 : 0), attacker: atk, defender: def, jason: s.jason?.agent_id ?? null } : null);
+  }, [atk, def, s.epochNumber, between, s.jason?.agent_id]);
   const reports = useReportRows(s.lastReportEpoch);
   const records = useMemo(() => {
     const { records: rs, jason: j } = agentRecords(reports ?? []);
     return rs.map((r) => ({ id: r.id, side: r.side, wins: r.wins, losses: r.losses, jason: j?.agent_id === r.id }));
-  }, [reports, mascots]); // eslint-disable-line react-hooks/exhaustive-deps
-  const idx = assignTable({ attacker: s.seats.attacker?.agentId ?? null, defender: s.seats.defender?.agentId ?? null }, v.jasonSide, mascots.length);
-  const mascotName = (side: Side) => (idx[side] != null && idx[side]! >= 0 ? (mascots[idx[side]!]?.name ?? null) : null);
+  }, [reports, mascots, faceOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mascotName = (side: Side) => {
+    const seat = s.seats[side];
+    return seat ? (mascots[faceOf(seat.agentId)]?.name ?? null) : null;
+  };
   const landing = focus.kind === "landing";
   const paused = s.phase === "paused";
   const jason = s.jason;
@@ -241,6 +253,7 @@ export default function Live({
     },
     onHover: setHover,
     mascots,
+    faceOf,
     records,
     slide: focus.kind === "rules" && !narrow ? focus.slide : null,
     panelFrac: panel ? Math.min(0.48, 640 / Math.max(1, window.innerWidth)) : 0,

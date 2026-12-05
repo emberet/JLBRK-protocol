@@ -18,7 +18,7 @@ import type { CamState } from "./cameraMode";
 import { HOTSPOTS, HOTSPOT_BY_ID, ORBIT } from "./hotspots";
 import { Hotspot } from "./Hotspot";
 import { type Shot, type Take, START, directShot } from "./director";
-import { type Mascot as Character, assignTable } from "./mascot/assign";
+import type { Mascot as Character } from "./mascot/assign";
 import { HEAD_GUESS, Mascot } from "./mascot/Mascot";
 import type { Mood, RigInput } from "./mascot/rig";
 import { Chair } from "./room/Chair";
@@ -433,6 +433,8 @@ export interface RoomControl {
   onHover?: (label: string | null) => void;
   /** The characters faces are drawn from. */
   mascots: Character[];
+  /** Each agent's face (an index into `mascots`); no two agents share one. */
+  faceOf: (agentId: string) => number;
   /** Service records for the directory board. */
   records: BoardRow[];
   /** The rules slide on the screen (null: the screen is rolled up). */
@@ -442,11 +444,9 @@ export interface RoomControl {
 }
 
 function Stage({ v, animate, overlay, lowPower, room }: { v: VisualState; animate: boolean; overlay: Overlay; lowPower: boolean; room: RoomControl }) {
-  const idx = assignTable({ attacker: v.seats.attacker?.agentId ?? null, defender: v.seats.defender?.agentId ?? null }, v.jasonSide, room.mascots.length);
   const occ = (side: Side): Occupant => {
     const seat = v.seats[side];
-    const i = idx[side];
-    const m = i != null && i >= 0 ? room.mascots[i] : undefined;
+    const m = seat ? room.mascots[room.faceOf(seat.agentId)] : undefined;
     return seat && m ? { agentId: seat.agentId, url: m.url } : null;
   };
 

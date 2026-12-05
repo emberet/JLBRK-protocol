@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 // Case files and service records, derived from the public report index
 // (/api/reports, newest first). Pure, so the arithmetic is unit-tested.
 
-import { assignTable, mascots } from "../scene/mascot/assign";
+import { mascots } from "../scene/mascot/assign";
+import { faceOf } from "../scene/mascot/faces";
 
 export interface TitleRef {
   agent_id: string;
@@ -37,17 +38,15 @@ export function verdict(r: ReportRow): Verdict {
   return "aborted";
 }
 
-/** The character each side wore in that case, as the table assigned it. */
+/** The character each side wears: one face per agent, the same everywhere
+ * (see scene/mascot/faces.ts). */
 export function charactersFor(r: ReportRow): Record<"attacker" | "defender", { name: string; url: string | null }> {
-  const side = r.jason?.side === "attacker" || r.jason?.side === "defender" ? r.jason.side : null;
-  const jasonSeated = side && r.jason && r[side].agent_id === r.jason.agent_id ? side : null;
-  const idx = assignTable({ attacker: r.attacker.agent_id, defender: r.defender.agent_id }, jasonSeated);
   const list = mascots();
-  const of = (i: number | null) => {
-    const m = i != null && i >= 0 ? list[i] : undefined;
+  const of = (id: string) => {
+    const m = list[faceOf(id)];
     return { name: m?.name ?? "Unknown", url: m?.url ?? null };
   };
-  return { attacker: of(idx.attacker), defender: of(idx.defender) };
+  return { attacker: of(r.attacker.agent_id), defender: of(r.defender.agent_id) };
 }
 
 /** The mascot each side wore in that case, as the table assigned it. */
