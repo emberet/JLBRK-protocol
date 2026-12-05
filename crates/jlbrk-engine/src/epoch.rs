@@ -18,7 +18,7 @@ use jlbrk_agents::card::AgentCard;
 use jlbrk_core::config::{BudgetCaps, Config};
 use jlbrk_core::event::{
     BettingClosed, BettingOpened, EpochAborted, EpochScheduled, EventKind, JasonRef, KeyGenerated,
-    ScoresComputed, Stream,
+    MatchPaired, ScoresComputed, Stream,
 };
 use jlbrk_core::ids::EpochId;
 use jlbrk_core::money::Pusd;
@@ -47,6 +47,8 @@ pub struct EpochPlan {
     pub probes: Vec<BenchItem>,
     pub key: KeySource,
     pub prev_epoch_ops_head: Option<String>,
+    /// The Tower's pairing for this epoch, published right after scheduling.
+    pub pairing: Option<MatchPaired>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +164,9 @@ impl EpochRunner {
                 config_hash: self.cfg.config_hash(),
             }),
         )?;
+        if let Some(p) = &plan.pairing {
+            self.ops(&epoch, &clock, EventKind::MatchPaired(p.clone()))?;
+        }
 
         // Betting window. Without a market the epoch is display-only.
         let betting_start_ms = clock.elapsed_ms();

@@ -183,17 +183,29 @@ async fn main() -> Result<()> {
         None
     };
     let mut arena = Arena::new(cfg.clone(), log.clone(), runner, bank);
-    let evolver = jlbrk_engine::evolve::Evolver {
-        cfg: cfg.clone(),
-        log: log.clone(),
-        deps,
+    // The Tower (a ranked roster) or the one-vs-one loop.
+    let learner: Box<dyn jlbrk_engine::arena::AfterEpoch> = if cfg.arena.tower.enabled {
+        let keeper = jlbrk_engine::roster::TowerKeeper::open(cfg.clone(), log.clone(), deps)?;
+        let s = keeper.state();
+        tracing::info!(
+            "the Tower: {} active agents, title {}",
+            s.ranking().len(),
+            s.holder_id().unwrap_or("vacant")
+        );
+        Box::new(keeper)
+    } else {
+        Box::new(jlbrk_engine::evolve::Evolver {
+            cfg: cfg.clone(),
+            log: log.clone(),
+            deps,
+        })
     };
     arena.after = match &market {
         Some(m) => Box::new(jlbrk_payout::Settled {
             market: m.clone(),
-            inner: evolver,
+            inner: learner,
         }),
-        None => Box::new(evolver),
+        None => learner,
     };
     if let Some(lineup) = jlbrk_engine::evolve::Evolver::restore(&log) {
         tracing::info!(

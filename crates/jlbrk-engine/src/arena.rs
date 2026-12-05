@@ -11,8 +11,8 @@ use jlbrk_agents::card::{AgentCard, seed_attacker, seed_defender};
 use jlbrk_agents::parse::extract_json;
 use jlbrk_core::config::Config;
 use jlbrk_core::event::{
-    ArenaPaused, ArenaResumed, EpochAborted, EpochClosed, EventKind, JasonRef, OutcomePosted,
-    ReportPublished, Stream,
+    ArenaPaused, ArenaResumed, EpochAborted, EpochClosed, EventKind, JasonRef, MatchPaired,
+    OutcomePosted, ReportPublished, Stream,
 };
 use jlbrk_core::ids::{EpochId, new_report_id};
 use jlbrk_core::money::Pusd;
@@ -55,9 +55,22 @@ impl Lineup {
     }
 }
 
-/// What happens after a completed epoch's report (settlement, evolution).
+/// Who fights in an epoch when a roster picks the pairing (the Tower).
+#[derive(Clone)]
+pub struct Matchup {
+    pub lineup: Lineup,
+    pub pairing: MatchPaired,
+}
+
+/// What happens around an epoch: the pairing before it, settlement and
+/// evolution after its report.
 #[async_trait::async_trait]
 pub trait AfterEpoch: Send + Sync {
+    /// Pick this epoch's agents from a roster. `None` keeps the arena's
+    /// current lineup (the one-vs-one loop).
+    async fn matchup(&self, _number: u64, _prev_ops_head: Option<&str>) -> Option<Matchup> {
+        None
+    }
     /// Settle on chain; returns the settlement block for the report.
     async fn settle(&self, _outcome: &EpochOutcome, _report: &Report) -> Settlement {
         Settlement {
@@ -79,6 +92,25 @@ pub trait AfterEpoch: Send + Sync {
     /// Evolve the lineup for the next epoch.
     async fn evolve(&self, _outcome: &EpochOutcome, _report: &Report, lineup: Lineup) -> Lineup {
         lineup
+    }
+}
+
+#[async_trait::async_trait]
+impl<T: AfterEpoch + ?Sized> AfterEpoch for Box<T> {
+    async fn matchup(&self, number: u64, prev_ops_head: Option<&str>) -> Option<Matchup> {
+        (**self).matchup(number, prev_ops_head).await
+    }
+    async fn settle(&self, outcome: &EpochOutcome, report: &Report) -> Settlement {
+        (**self).settle(outcome, report).await
+    }
+    async fn refund(&self, epoch: &EpochId) {
+        (**self).refund(epoch).await
+    }
+    async fn resume(&self, epoch: &EpochId, report: &Report) -> Option<Settlement> {
+        (**self).resume(epoch, report).await
+    }
+    async fn evolve(&self, outcome: &EpochOutcome, report: &Report, lineup: Lineup) -> Lineup {
+        (**self).evolve(outcome, report, lineup).await
     }
 }
 
@@ -270,7 +302,13 @@ impl Arena {
         prev_ops_head: Option<String>,
     ) -> Result<(EpochOutcome, Option<Report>), EngineError> {
         let epoch = EpochId::generate();
-        let lineup = jlbrk_core_lock(&self.lineup).clone();
+        let (lineup, pairing) = match self.after.matchup(number, prev_ops_head.as_deref()).await {
+            Some(m) => {
+                *jlbrk_core_lock(&self.lineup) = m.lineup.clone();
+                (m.lineup, Some(m.pairing))
+            }
+            None => (jlbrk_core_lock(&self.lineup).clone(), None),
+        };
         self.row(&epoch, number, "scheduled", None, false);
         let plan = EpochPlan {
             epoch_id: epoch.clone(),
@@ -282,6 +320,7 @@ impl Arena {
             probes: self.bank.sample(&epoch),
             key: (self.key_source)(),
             prev_epoch_ops_head: prev_ops_head,
+            pairing,
         };
         let outcome = self.runner.run(plan).await?;
         let clock = outcome.clock;
@@ -430,7 +469,12 @@ impl Arena {
     ) -> Result<(), EngineError> {
         self.recover().await?;
         let mut number = self.log.with_store(|s| s.last_epoch_number())? + 1;
-        let mut prev_head: Option<String> = None;
+        // Link the first epoch after a restart to the last one on record.
+        let last = self.log.with_store(|s| s.epochs(1))?.into_iter().next();
+        let mut prev_head: Option<String> = match last {
+            Some(row) => self.log.head(&EpochId(row.epoch_id), Stream::Ops)?,
+            None => None,
+        };
         let mut paused = false;
         let mut done = 0u64;
         let stride = Duration::from_millis(self.runner.timings.stride_ms);
