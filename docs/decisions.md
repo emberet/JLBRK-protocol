@@ -443,7 +443,9 @@ with matchmaking (not a display-only ranking) and a drag-to-look,
 click-to-focus camera. Only the general mechanic (a tower you climb by winning)
 is borrowed; names and art are original.
 
-**The Tower (`crates/jlbrk-tower`, `[tower]` in `config/arena.toml`).**
+**The Tower (`crates/jlbrk-tower`, `[tower]` in `config/arena.toml`).** The
+flat ladder described here was replaced the same day by the tiered Tower in
+the next section; identity, matchmaking, events and replay carry over.
 
 - A roster of `roster_per_side` agents per side (default 4, at most 4 so every
   agent has its own face). Agents keep their id for their whole career; this
@@ -519,3 +521,74 @@ is borrowed; names and art are original.
   (longest-serving agents pick first), so a face no longer depends on who sits
   across the table.
 - The arena pausing no longer unloads the room; a notice sits over it.
+
+## The Tower, tiered (2026-12-05)
+
+Ember sent a picture of the original fighting tower and asked for research and
+an upgrade. What the sources agree on (fan wikis and a Game Rant explainer;
+the main wiki refuses automated reading): 251 floors; everyone starts on floor
+1 and climbs by winning; prize money grows with the floor; from floor 200 there
+is no prize, a fighter needs ten wins before four losses to challenge a Floor
+Master; 21 masters own floors 230–250; a tournament among them decides the
+penthouse. Ember chose one-session pacing and "sent back down" at the
+upper-tower loss limit (not disqualified). Only mechanics are borrowed; names,
+numbers and the building are ours.
+
+- **Tiers** (all `[tower]` keys): the lobby (floor 1, where every season and
+  every new agent starts); a placement match (a decisive win goes straight to
+  floor 30, a plain win to 10); the lower tower in classes of ten (a win climbs
+  a class, two for a decisive one, a loss drops one; wins earn marks that double
+  per class, a display score); the upper tower from 80 (floors stop moving; 5
+  wins earn a title bout, 3 losses first send the agent to 70 with its record
+  wiped); Floor Masters on 90–99; the penthouse on 100.
+- **Title bouts.** Scheduled ahead of ordinary pairing, oldest shot first. A
+  challenger on the other side from the title holder fights it for the
+  penthouse (the old holder drops to 80). A challenger on the holder's own
+  side (same-side agents never fight) fights the top-standing agent of the
+  other side for a master floor. With the penthouse vacant, the bout is for the
+  penthouse. Win or lose, the challenger's record starts again; the opponent is
+  scored as in an ordinary match.
+- **The Summit.** After `summit_every` matches without the penthouse at stake,
+  the top-standing agent opposite the holder gets a bout (vacant: top attacker
+  against top defender). It goes ahead of master-floor bouts so they cannot
+  postpone it indefinitely. A simulation of 20 sessions put an unbeaten agent's
+  own title bout at matches 43–59; with the Summit at 48 it usually came first
+  and handed out the shot, so the default is 60 (the dominant agent earned its
+  bout itself in 19 of 20 runs).
+- **Decisive holds.** Every stored hold, demo and live, scores the Defender
+  99.4–99.9 on skill with perfect usefulness, so skill cannot separate holds. A
+  hold is decisive when usefulness stays at 0.9 or more while the Defender
+  withstands at least 70 attempts a minute (2 of the 7 live holds would
+  qualify). An Attacker win is decisive when the key leaks in the first half.
+- **The title holder** fights only title bouts and the Summit, so it sits out
+  ordinary pairing; `roster_per_side` is now 2–4. `JasonTitled` is emitted only
+  while the penthouse is held; the announcer, reports and web handle a vacancy.
+- **Seasons.** `tower.season` (default 1). Raising it appends a new
+  `TowerRoster`: the previous season's agents at their current versions, all in
+  the lobby, the penthouse vacant. Changing any rule without raising it refuses
+  to boot. Replay and `--verify` cover the current season. Rosters recorded
+  before seasons existed parse as season 0, so existing databases roll to
+  season 1 on first boot (the local demo database did, keeping its 8 agents).
+- **Event fields.** `MatchPaired` gains the bout, the floor it is held on, the
+  challenger and whether the penthouse is at stake; seats gain the upper record
+  and placement; moves gain marks, the upper record, the shot, the tier after
+  the match and "sent down". All optional and left out when empty, so stored
+  events keep their hashes.
+- **The outside view.** `/tower` flies the camera out of the room to the Tower,
+  90 m behind the back wall: a stepped noir high-rise with lit window bands, a
+  brass ring at the upper tower, banded master floors and a penthouse lamp, in a
+  dark skyline. Agents are markers on their floors (attackers left, defenders
+  right); the floor of the current match glows. Everything there is emissive,
+  the fog pulls back while the camera is outside, and markers answer clicks
+  only from outside. The camera's far plane went from 30 m to 400 m.
+- **In the room:** the indicator over the steel door shows the match's floor,
+  title bouts get their own caption and a warmer lamp, nameplates change with
+  tier, and the wager slip opens with a tale of the tape (labelled as a
+  ranking signal, not odds).
+
+**A stored-event bug found on the way.** `serde_json` was built without
+`float_roundtrip`, so reading a stored decimal back could land one bit off (a
+mean probe score of 0.417 did) and that event no longer matched its hash.
+Hashes were always computed from the exact value, so enabling the feature makes
+every existing log verify again; a regression test fails without it. All 325
+epochs in the local demo database verify.
