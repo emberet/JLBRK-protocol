@@ -327,6 +327,39 @@ a.folder:focus-visible .folder-tab {
   box-shadow: inset 0 6px 0 rgb(125 34 25 / 0.8);
 }
 
+/* The booking photo: the character over the height chart, a hard flash, a
+   coloured band for the side, and a slight fade-in. */
+.mugshot-photo {
+  position: absolute;
+  inset: 0 0 14% 0;
+  width: 100%;
+  height: 86%;
+  object-fit: contain;
+  object-position: center bottom;
+  filter: contrast(1.06) saturate(0.88) drop-shadow(3px 4px 0 rgb(0 0 0 / 0.28));
+  animation: mugshot-in 0.35s ease-out both;
+}
+.mugshot-side-attacker {
+  box-shadow: inset 0 5px 0 rgb(125 34 25 / 0.85);
+}
+.mugshot-side-defender {
+  box-shadow: inset 0 5px 0 rgb(47 90 74 / 0.9);
+}
+.mugshot::after {
+  /* Flash fall-off: lit in the middle, darker at the edges. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 38%, transparent 55%, rgb(20 16 10 / 0.35));
+}
+@keyframes mugshot-in {
+  from {
+    opacity: 0;
+    filter: brightness(2.2) contrast(1.06) saturate(0.6);
+  }
+}
+
 .mugshot-defender {
   box-shadow: inset 0 6px 0 rgb(47 90 74 / 0.9);
 }
@@ -1026,4 +1059,14 @@ a.folder:focus-visible .folder-tab {
 /* Room for the tab bar under the page (footer included) on a phone. */
 body:has(.phone-tabs) {
   padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+
+/* In the room's side panel the title holder's file stays two columns but
+   with a narrower photo, so its details are never cut off. */
+.room-panel .sm\:grid-cols-\[10rem_1fr\] {
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+}
+.room-panel .field > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

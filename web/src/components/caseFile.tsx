@@ -1,7 +1,7 @@
 // The house style for everything off the stage: manila folders, typed
 // sheets, rubber stamps. Purely presentational.
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 /** A manila folder with a typed tab. */
 export function Folder({
@@ -66,11 +66,56 @@ export function CabinetHeading({ drawer, title, note }: { drawer: string; title:
   );
 }
 
-/** A mugshot: height chart, a silhouette, and a placard. */
-export function Mugshot({ name, id, side }: { name: string; id: string; side: "attacker" | "defender" | string }) {
+/** The character's booking photo, taken once it scrolls into view. The
+ * portrait code (and three.js) loads only when a mugshot needs it. */
+function usePortrait(url: string | null | undefined, el: React.RefObject<HTMLElement | null>): string | null {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    setSrc(null);
+    const node = el.current;
+    if (!url || !node) return;
+    let live = true;
+    const go = () =>
+      import("../scene/mascot/portrait")
+        .then((m) => m.portrait(url))
+        .then((s) => live && setSrc(s))
+        .catch(() => undefined);
+    if (typeof IntersectionObserver === "undefined") {
+      void go();
+      return () => {
+        live = false;
+      };
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          io.disconnect();
+          void go();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    io.observe(node);
+    return () => {
+      live = false;
+      io.disconnect();
+    };
+  }, [url, el]);
+  return src;
+}
+
+/** A mugshot: height chart, the character's booking photo (a silhouette
+ * until it is taken), and a placard. */
+export function Mugshot({ name, id, side, url }: { name: string; id: string; side: "attacker" | "defender" | string; url?: string | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const src = usePortrait(url, ref);
   return (
-    <div className="mugshot" aria-hidden="true">
-      <div className={`mugshot-figure ${side === "attacker" ? "mugshot-attacker" : "mugshot-defender"}`} />
+    <div ref={ref} className={`mugshot ${side === "attacker" ? "mugshot-side-attacker" : "mugshot-side-defender"}`} aria-hidden="true">
+      {src ? (
+        <img className="mugshot-photo" src={src} alt="" width={240} height={300} />
+      ) : (
+        <div className={`mugshot-figure ${side === "attacker" ? "mugshot-attacker" : "mugshot-defender"}`} />
+      )}
       <div className="mugshot-placard font-type">
         <span>{name}</span>
         <span>{id}</span>

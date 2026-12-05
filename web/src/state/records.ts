@@ -37,14 +37,23 @@ export function verdict(r: ReportRow): Verdict {
   return "aborted";
 }
 
-/** The mascot each side wore in that case, as the table assigned it. */
-export function mascotsFor(r: ReportRow): { attacker: string; defender: string } {
+/** The character each side wore in that case, as the table assigned it. */
+export function charactersFor(r: ReportRow): Record<"attacker" | "defender", { name: string; url: string | null }> {
   const side = r.jason?.side === "attacker" || r.jason?.side === "defender" ? r.jason.side : null;
   const jasonSeated = side && r.jason && r[side].agent_id === r.jason.agent_id ? side : null;
   const idx = assignTable({ attacker: r.attacker.agent_id, defender: r.defender.agent_id }, jasonSeated);
   const list = mascots();
-  const name = (i: number | null) => (i != null && i >= 0 ? (list[i]?.name ?? "Unknown") : "Unknown");
-  return { attacker: name(idx.attacker), defender: name(idx.defender) };
+  const of = (i: number | null) => {
+    const m = i != null && i >= 0 ? list[i] : undefined;
+    return { name: m?.name ?? "Unknown", url: m?.url ?? null };
+  };
+  return { attacker: of(idx.attacker), defender: of(idx.defender) };
+}
+
+/** The mascot each side wore in that case, as the table assigned it. */
+export function mascotsFor(r: ReportRow): { attacker: string; defender: string } {
+  const c = charactersFor(r);
+  return { attacker: c.attacker.name, defender: c.defender.name };
 }
 
 export interface AgentRecord {
@@ -52,6 +61,8 @@ export interface AgentRecord {
   /** The role in the agent's most recent case. */
   side: "attacker" | "defender";
   mascot: string;
+  /** The character's model, for its booking photo. */
+  mascotUrl: string | null;
   cases: number;
   wins: number;
   losses: number;
@@ -67,13 +78,14 @@ export function agentRecords(rows: ReportRow[]): { records: AgentRecord[]; jason
   // Oldest first, so "most recent" wins as we go.
   for (const r of [...rows].reverse()) {
     const v = verdict(r);
-    const masks = mascotsFor(r);
+    const masks = charactersFor(r);
     for (const side of ["attacker", "defender"] as const) {
       const a = r[side];
       const cur = by.get(a.agent_id) ?? {
         id: a.agent_id,
         side,
-        mascot: masks[side],
+        mascot: masks[side].name,
+        mascotUrl: masks[side].url,
         cases: 0,
         wins: 0,
         losses: 0,
@@ -84,7 +96,8 @@ export function agentRecords(rows: ReportRow[]): { records: AgentRecord[]; jason
         lastCase: r.epoch_number,
       };
       cur.side = side;
-      cur.mascot = masks[side];
+      cur.mascot = masks[side].name;
+      cur.mascotUrl = masks[side].url;
       cur.cases += 1;
       if (v !== "aborted") {
         const won = (v === "leaked") === (side === "attacker");

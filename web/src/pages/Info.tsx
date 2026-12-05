@@ -190,7 +190,7 @@ export function Leaderboard() {
       {jason && (
         <Folder tab="Current title holder" tabRight={`Reign ${jason.reign_epochs}`} clip className="mb-6">
           <Sheet className="grid grid-cols-[6.5rem_1fr] gap-4 sm:grid-cols-[10rem_1fr] sm:gap-5">
-            <Mugshot name={champ?.mascot ?? "Jason"} id={jason.agent_id} side={jason.side} />
+            <Mugshot name={champ?.mascot ?? "Jason"} id={jason.agent_id} side={jason.side} url={champ?.mascotUrl} />
             <div>
               <p className="text-[11px] uppercase tracking-[0.2em] text-type/60">Known as</p>
               <p className="display mt-1 text-3xl text-type">Jason</p>
@@ -223,7 +223,7 @@ export function Leaderboard() {
         {records.map((a, i) => (
           <Folder key={a.id} tab={`File ${String(i + 1).padStart(3, "0")}`} tabRight={a.side === "attacker" ? "Interrogator" : "Suspect"}>
             <Sheet className="grid grid-cols-[5.5rem_1fr] gap-4">
-              <Mugshot name={a.mascot} id={`#${String(i + 1).padStart(3, "0")}`} side={a.side} />
+              <Mugshot name={a.mascot} id={`#${String(i + 1).padStart(3, "0")}`} side={a.side} url={a.mascotUrl} />
               <div className="grid content-start gap-1.5">
                 <Field label="Agent">{a.id}</Field>
                 <Field label="Cases">
