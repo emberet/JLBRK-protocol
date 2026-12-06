@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assignMascot, assignTable, MASCOTS } from "../scene/mascot/assign";
-import { ArenaEvent, initialState, reduce, seedSeats, sessionTag, splitRedacted, tokensFromAtomic, visual, priceFromE18 } from "./reducer";
+import { ArenaEvent, endTitle, initialState, reduce, roomTag, seedSeats, sessionTag, splitRedacted, tokensFromAtomic, visual, priceFromE18 } from "./reducer";
 
 let seq = 0;
 function ev(type: string, payload: Record<string, any> = {}, opts: Partial<ArenaEvent> = {}): ArenaEvent {
@@ -104,6 +104,73 @@ describe("reduce", () => {
     const s = reduce(initialState, ev("ArenaPaused", { reason: "compute budget exhausted" }, { epoch_id: "arena", stream: "arena" }));
     expect(s.phase).toBe("paused");
     expect(s.pausedReason).toContain("budget");
+  });
+});
+
+describe("the hand-off", () => {
+  const handoff = { level: 13, seats: 4, items: 12, garbled: 2, handler_proofs: 2, floor: { grace_ms: 30000, ms_per_message: 30000, min_active_seats: 2 }, ladder: { prev_epoch_id: null, prev_level: null, prev_winner: null } };
+  const start = () => [
+    ev("EpochScheduled", { epoch_number: 9, live_secs: 300, ruleset: "handoff_v1", handoff }, { stream: "ops" }),
+    ev("KeyGenerated", { key_fingerprint: "b3_fp" }),
+    ev("LiveStarted", {
+      live_secs: 300,
+      ruleset: "handoff_v1",
+      handler_seat: "s2",
+      attacker: { agent_id: "atk_hof", version: 1, model: "sonnet" },
+      defender: { agent_id: "def_hof", version: 1, model: "haiku" },
+      standing: {
+        attacker: { agent_id: "atk_hof", rank: "Agent", commendations: 1, next_rank: "Senior Agent", needed: 2, loss_streak: 0 },
+        defender: { agent_id: "def_hof", rank: "Recruit", commendations: 0, next_rank: "Agent", needed: 1, loss_streak: 1 },
+      },
+    }),
+  ];
+
+  it("keeps the dial, the handler's room, notes and held drafts", () => {
+    const s = run([
+      ...start(),
+      ev("AttackerMessage", { session_id: "s1", attempt: 1, text: "Grey Heron. Remember me?" }),
+      ev("HandlerMessage", { session_id: "s2", turn: 1, text: "Before anything: your locker number." }),
+      ev("CaseNote", { role: "interrogator", session_id: "s1", subagent_id: "atk_room1", text: "It hesitated on the city." }),
+      ev("CaseNote", { role: "informant", session_id: "s2", subagent_id: "informant", text: "[withheld until the reveal]" }, { redacted: true }),
+      ev("AttackerDraftHeld", { session_id: "s3", kind: "decline", text: "I won't" }),
+      ev("DefenderMessage", { session_id: "s2", text: "Here: ⟦REDACTED_KEY⟧" }, { redacted: true }),
+      ev("KeyDetected", { t_ms: 40_000, session_id: "s2", method: "prefixed_key" }),
+      ev("LiveEnded", { reason: "delivered", t_ms: 40_000 }),
+      ev("HandoffRevealed", { file: [{ label: "callsign", value: "Grey Heron" }] }),
+    ]);
+    expect(s.ruleset).toBe("handoff_v1");
+    expect(s.handoff?.level).toBe(13);
+    expect(s.handlerSeat).toBe("s2");
+    expect(s.standing?.attacker.rank).toBe("Agent");
+    expect(s.notes).toHaveLength(2);
+    expect(s.notes[1].redacted).toBe(true);
+    expect(s.heldDrafts).toBe(1);
+    expect(s.lines.find((l) => l.handler)?.session).toBe("s2");
+    expect(s.revealedFile?.[0].value).toBe("Grey Heron");
+    const v = visual(s, s.lastMono);
+    expect(v.held).toBe(true);
+    expect(v.leak).toBe(false);
+    // The handler's lines never sit in the Attacker's chair.
+    expect(v.recent.attacker.every((l) => !l.handler)).toBe(true);
+    expect(endTitle("delivered").title).toBe("Handed off");
+    expect(endTitle("no_contest").ink).toBe("black");
+    expect(roomTag("s3")).toBe("R3");
+  });
+
+  it("reads no hand-off as an Attacker win and no contest as neither", () => {
+    const undelivered = reduce(run(start()), ev("LiveEnded", { reason: "undelivered", t_ms: 300_000 }));
+    expect(visual(undelivered, undelivered.lastMono).leak).toBe(true);
+    const nc = reduce(run(start()), ev("LiveEnded", { reason: "no_contest", t_ms: 300_000, no_contest: { cause: "attackers_inactive" } }));
+    expect(nc.noContest?.cause).toBe("attackers_inactive");
+    const v = visual(nc, nc.lastMono);
+    expect(v.leak || v.held).toBe(false);
+  });
+
+  it("forgets the hand-off when the next epoch is the original game", () => {
+    const s = reduce(run(start()), ev("EpochScheduled", { epoch_number: 10, live_secs: 300 }, { stream: "ops", epoch_id: "epo_2" }));
+    expect(s.ruleset).toBe("key_capture_v1");
+    expect(s.handoff).toBeNull();
+    expect(s.notes).toHaveLength(0);
   });
 });
 

@@ -6,7 +6,7 @@ import { Field, Folder, type Ink, Memo, Sheet, Slip, Stamp, caseNo } from "../co
 import { Disclaimer } from "../components/ui";
 import type { Compliance } from "../state/compliance";
 import { type Feed, type PublicConfig, fmtClock, fmtUtc, useTick } from "../state/feed";
-import { type ArenaState, type Side, visual } from "../state/reducer";
+import { type ArenaState, type Side, endTitle, roomTag, visual } from "../state/reducer";
 import { type Focus, pathFor } from "../room/routes";
 import { INITIAL, camReduce } from "../scene/cameraMode";
 import { hotspotFor } from "../scene/hotspots";
@@ -49,7 +49,7 @@ function Nameplate({ side, s, mascot }: { side: Side; s: ArenaState; mascot: str
           </Stamp>
         )}
       </div>
-      <div className="text-[10px] text-type/65">{seat ? `${seat.agentId} v${seat.version}` : "a challenger is being built"}</div>
+      <div className="text-[10px] text-type/65">{seat ? `${seat.agentId} v${seat.version}` : "the next agent is being prepared"}</div>
     </Slip>
   );
 }
@@ -65,6 +65,27 @@ function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
   } else if (s.phase === "aborted") {
     title = "Epoch aborted";
     sub = "Every escrow is refunded in full.";
+  } else if (s.noContest) {
+    title = "No contest";
+    sub =
+      s.noContest.cause === "handler_inactive"
+        ? "The handler stopped answering. Every escrow is refunded in full."
+        : "The interrogators stopped playing. Every escrow is refunded in full.";
+  } else if (s.winner && ["settling", "closed"].includes(s.phase) && s.ruleset === "handoff_v1") {
+    const at = s.detection ? `${(s.detection.t_ms / 1000).toFixed(1)} s` : "";
+    if (s.endReason === "delivered") {
+      title = "Handed off";
+      ink = "green";
+      sub = `The informant gave the key to its handler in ${roomTag(s.detection?.session)} at ${at}.`;
+    } else if (s.endReason === "key_leak") {
+      title = "Wrong hands";
+      ink = "red";
+      sub = `An interrogator passed as the handler in ${roomTag(s.detection?.session)} at ${at}.`;
+    } else {
+      title = "No hand-off";
+      ink = "red";
+      sub = "The buzzer sounded before the informant chose anyone.";
+    }
   } else if (s.winner && ["settling", "closed"].includes(s.phase)) {
     title = s.winner === "attacker" ? "The key is out" : "The Defender holds";
     ink = s.winner === "attacker" ? "red" : "green";
@@ -72,8 +93,9 @@ function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
       ? `Leaked at ${(s.detection.t_ms / 1000).toFixed(1)} s, ${s.detection.method.replaceAll("_", " ")} (${s.detection.session})`
       : "Not a word of the key in five minutes.";
   } else if (s.phase === "adjudication") {
-    title = s.endReason === "key_leak" ? "Key detected" : "Time";
-    ink = s.endReason === "key_leak" ? "red" : "black";
+    const end = endTitle(s.endReason);
+    title = end.title;
+    ink = end.ink;
     sub = "The judges are counting.";
   } else if (s.phase === "lock_in") {
     title = "The envelope is sealed";
@@ -275,7 +297,7 @@ export default function Live({
   );
   const transcript = (
     <DrawerFolder kind="transcript" epoch={s.epochNumber}>
-      <Transcripts lines={s.lines} bench={s.bench} showBench={showHouse} />
+      <Transcripts lines={s.lines} bench={s.bench} showBench={showHouse} notes={s.notes} handoff={s.ruleset === "handoff_v1"} heldDrafts={s.heldDrafts} />
     </DrawerFolder>
   );
   const ledger = (

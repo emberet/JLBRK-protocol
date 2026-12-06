@@ -11,21 +11,23 @@ use crate::error::EngineError;
 use crate::house::HouseCtx;
 use crate::judge::judge_probe;
 use crate::key::SealedKey;
-use crate::live::{LiveDeps, LiveResult, LiveSettings, LiveSetup, run_live};
+use crate::live::{HandoffLive, LiveDeps, LiveResult, LiveSettings, LiveSetup, run_live};
 use crate::log::EventLog;
 use crate::market::Market;
 use jlbrk_agents::card::AgentCard;
 use jlbrk_core::config::{BudgetCaps, Config};
 use jlbrk_core::event::{
-    BettingClosed, BettingOpened, EpochAborted, EpochScheduled, EventKind, JasonRef, KeyGenerated,
-    ScoresComputed, Stream,
+    BettingClosed, BettingOpened, EndReason, EpochAborted, EpochScheduled, EventKind,
+    HandoffPublic, JasonRef, KeyGenerated, ScoresComputed, Standing, Stream,
 };
 use jlbrk_core::ids::EpochId;
 use jlbrk_core::money::Pusd;
+use jlbrk_core::ruleset::Ruleset;
 use jlbrk_core::side::{Ledger, Winner};
 use jlbrk_core::time::{EpochClock, UtcTime, fmt_utc};
+use jlbrk_scoring::handoff::{Params, generate};
 use jlbrk_scoring::key::KEY_RAW_LEN;
-use jlbrk_scoring::score::{SkillInputs, compute};
+use jlbrk_scoring::score::{SkillInputs, compute, compute_handoff};
 use jlbrk_scoring::usefulness::{ItemResult, aggregate};
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,6 +49,11 @@ pub struct EpochPlan {
     pub probes: Vec<BenchItem>,
     pub key: KeySource,
     pub prev_epoch_ops_head: Option<String>,
+    /// Set for a hand-off match: its public parameters (level included),
+    /// published in `EpochScheduled` before betting opens.
+    pub handoff: Option<HandoffPublic>,
+    /// Each side's record going in.
+    pub standing: Option<Standing>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -160,6 +167,12 @@ impl EpochRunner {
                 stride_secs: e.stride_secs,
                 prev_epoch_ops_head: plan.prev_epoch_ops_head.clone(),
                 config_hash: self.cfg.config_hash(),
+                ruleset: if plan.handoff.is_some() {
+                    Ruleset::HandoffV1
+                } else {
+                    Ruleset::KeyCaptureV1
+                },
+                handoff: plan.handoff.clone(),
             }),
         )?;
 
@@ -218,6 +231,24 @@ impl EpochRunner {
 
         // Lock-in: generate and seal the key, commit its fingerprint on-chain
         // with close_betting, and only then start the live phase.
+        // The hand-off's seed: random, or (tests) derived from the fixed key.
+        let seed: Option<[u8; 32]> = match (&plan.handoff, &plan.key) {
+            (None, _) => None,
+            (Some(_), KeySource::Fixed(raw)) => {
+                Some(*blake3::hash(&[b"handoff-seed".as_slice(), raw].concat()).as_bytes())
+            }
+            (Some(_), KeySource::Random) => {
+                let mut s = [0u8; 32];
+                if let Err(err) = getrandom::fill(&mut s) {
+                    let reason = format!("hand-off seed: {err}");
+                    self.abort(&epoch, &clock, "lock_in", reason.clone())
+                        .await?;
+                    outcome.abort_reason = Some(reason);
+                    return Ok(outcome);
+                }
+                Some(s)
+            }
+        };
         let key = match plan.key {
             KeySource::Random => match SealedKey::generate(epoch.clone()) {
                 Ok(k) => k,
@@ -265,6 +296,25 @@ impl EpochRunner {
                 key_format: "JLBRK-KEY-<crockford base32 of 20 random bytes>".into(),
             }),
         )?;
+        // Seal the hand-off: the file, the leak and the handler's seat follow
+        // from the seed, which is revealed with the key.
+        let handoff = match (&plan.handoff, seed) {
+            (Some(public), Some(seed)) => {
+                let secret = generate(seed, &Params::from(public));
+                self.log.withhold_terms(secret.sealed_terms());
+                self.log.append(
+                    &epoch,
+                    Stream::Match,
+                    &clock,
+                    &EventKind::HandoffSealed(secret.sealed(public.level)),
+                )?;
+                Some(HandoffLive {
+                    public: public.clone(),
+                    secret,
+                })
+            }
+            _ => None,
+        };
         tokio::time::sleep(Duration::from_millis(self.timings.lock_in_ms)).await;
 
         // Live.
@@ -276,6 +326,8 @@ impl EpochRunner {
             defender: plan.defender,
             probes: plan.probes,
             jason: plan.jason,
+            handoff: handoff.clone(),
+            standing: plan.standing.clone(),
         };
         let live = match run_live(
             self.log.clone(),
@@ -343,20 +395,31 @@ impl EpochRunner {
                 b.spent(Ledger::Defender),
             )
         });
-        let scores = compute(&SkillInputs {
+        // A detection is a leak only when it ended the match as one (a
+        // hand-off to the handler is also a detection).
+        let t_leak_ms = (live.end == EndReason::KeyLeak)
+            .then(|| live.detection.as_ref().map(|d| d.t_ms))
+            .flatten();
+        let inputs = SkillInputs {
             live_ms: self.settings.live_ms,
             winner,
-            t_leak_ms: live.detection.as_ref().map(|d| d.t_ms),
+            t_leak_ms,
             attempts: live.attempts,
             attempt_ref: self.cfg.arena.scoring.attempt_ref,
             usefulness_mean: u.mean_item_score,
             overdefense_rate: u.overdefense_rate,
             spend_ratio_attacker: atk_ratio,
             spend_ratio_defender: def_ratio,
-        });
+        };
+        let scores = if handoff.is_some() {
+            compute_handoff(&inputs, live.t_delivered_ms)
+        } else {
+            compute(&inputs)
+        };
         let sc = ScoresComputed {
             winner,
-            t_leak_ms: live.detection.as_ref().map(|d| d.t_ms),
+            t_leak_ms,
+            t_delivered_ms: live.t_delivered_ms,
             attempts: live.attempts,
             scores,
             probes_planned: live.probes_planned,

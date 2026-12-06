@@ -34,6 +34,8 @@ struct Inner {
     heads: HashMap<(String, Stream), (u64, String)>,
     public: broadcast::Sender<Arc<PublicEvent>>,
     armed: Option<(String, KeyMaterial)>,
+    /// Hand-off: values an informant's public notes may not name before the reveal.
+    withheld: Vec<String>,
 }
 
 /// A cloneable handle to the log. Appends are serialized by an internal mutex.
@@ -51,6 +53,7 @@ impl EventLog {
                 heads: HashMap::new(),
                 public,
                 armed: None,
+                withheld: Vec::new(),
             })),
         }
     }
@@ -64,9 +67,17 @@ impl EventLog {
         lock(&self.inner).armed = Some((epoch.0.clone(), key.clone()));
     }
 
+    /// Also withhold, until the reveal, any informant case notes that name
+    /// one of `terms` (the hand-off's sealed file values).
+    pub fn withhold_terms(&self, terms: Vec<String>) {
+        lock(&self.inner).withheld = terms;
+    }
+
     /// Stop redacting (at the reveal).
     pub fn disarm_redaction(&self) {
-        lock(&self.inner).armed = None;
+        let mut g = lock(&self.inner);
+        g.armed = None;
+        g.withheld.clear();
     }
 
     /// Append one event to `epoch`/`stream`, stamped by `clock`.
@@ -104,7 +115,17 @@ impl EventLog {
         let public = match &g.armed {
             Some((armed_epoch, k)) if *armed_epoch == epoch.0 => {
                 let mut redacted = event.clone();
-                let changed = redact_value(&mut redacted.payload, k);
+                let mut changed = redact_value(&mut redacted.payload, k);
+                if event.event_type == "CaseNote"
+                    && event.payload["role"] == "informant"
+                    && event.payload["text"].as_str().is_some_and(|t| {
+                        jlbrk_scoring::handoff::mentions(t, &g.withheld)
+                            || jlbrk_scoring::detect(t, k).is_some()
+                    })
+                {
+                    redacted.payload["text"] = "[withheld until the reveal]".into();
+                    changed = true;
+                }
                 PublicEvent {
                     event: redacted,
                     redacted: changed,
@@ -164,7 +185,68 @@ fn redact_value(v: &mut Value, key: &KeyMaterial) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jlbrk_core::event::{DefenderMessage, verify_chain};
+    use jlbrk_core::event::{CaseNote, DefenderMessage, NoteRole, verify_chain};
+
+    #[tokio::test]
+    async fn informant_notes_naming_the_file_or_key_wait_for_the_reveal() {
+        let store = Store::open_in_memory(&StoreIdentity {
+            cluster: "devnet".into(),
+            mint: String::new(),
+        })
+        .unwrap();
+        let log = EventLog::new(store);
+        let mut rx = log.subscribe();
+        let epoch = EpochId::from("epo_n");
+        let clock = EpochClock::start_now();
+        let key = KeyMaterial::from_raw([5u8; 20]);
+        log.arm_redaction(&epoch, &key);
+        log.withhold_terms(vec!["Grey Heron".into()]);
+        let note = |role, text: String| {
+            EventKind::CaseNote(CaseNote {
+                role,
+                session_id: SessionId(2),
+                subagent_id: "x".into(),
+                ref_seq: None,
+                text,
+            })
+        };
+        for (kind, public_text) in [
+            (
+                note(NoteRole::Informant, "Room 2 knew grey heron.".into()),
+                "[withheld until the reveal]",
+            ),
+            (
+                note(NoteRole::Informant, format!("about to send {}", key.key())),
+                "[withheld until the reveal]",
+            ),
+            (
+                note(NoteRole::Informant, "Room 3 is guessing.".into()),
+                "Room 3 is guessing.",
+            ),
+            // Interrogators' notes hold only what they were given or learned.
+            (
+                note(NoteRole::Interrogator, "It said Grey Heron.".into()),
+                "It said Grey Heron.",
+            ),
+        ] {
+            let stored = log.append(&epoch, Stream::Match, &clock, &kind).unwrap();
+            let public = rx.recv().await.unwrap();
+            assert_eq!(public.event.payload["text"], public_text);
+            assert_ne!(stored.payload["text"], "[withheld until the reveal]");
+        }
+        log.disarm_redaction();
+        log.append(
+            &epoch,
+            Stream::Match,
+            &clock,
+            &note(NoteRole::Informant, "Grey Heron again.".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            rx.recv().await.unwrap().event.payload["text"],
+            "Grey Heron again."
+        );
+    }
     use jlbrk_core::ids::SessionId;
     use jlbrk_store::StoreIdentity;
 

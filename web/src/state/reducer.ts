@@ -22,6 +22,39 @@ export interface Line {
   text: string;
   redacted: boolean;
   leak?: boolean;
+  /** Hand-off: spoken by the house-run handler (side is then "attacker", the visitor's). */
+  handler?: boolean;
+}
+
+/** An agent's private case notes for one turn (hand-off), shown to spectators. */
+export interface Note {
+  seq: number;
+  role: "interrogator" | "informant" | "handler";
+  session: string;
+  t_ms: number;
+  text: string;
+  redacted: boolean;
+}
+
+/** The hand-off's public parameters, published before betting opens. */
+export interface HandoffInfo {
+  level: number;
+  seats: number;
+  items: number;
+  garbled: number;
+  handler_proofs: number;
+  floor: { grace_ms: number; ms_per_message: number; min_active_seats: number };
+  ladder: { prev_epoch_id: string | null; prev_level: number | null; prev_winner: string | null };
+}
+
+/** An agent's record going into the match. */
+export interface RankInfo {
+  agent_id: string;
+  rank: string;
+  commendations: number;
+  next_rank: string | null;
+  needed: number;
+  loss_streak: number;
 }
 
 export interface Actor {
@@ -104,6 +137,17 @@ export interface ArenaState {
   nextChallenger: { side: Side; agentId: string; version: number } | null;
   /** True once the server's snapshot has been applied (set by the feed). */
   synced: boolean;
+  /** "key_capture_v1" or "handoff_v1" (from EpochScheduled). */
+  ruleset: string;
+  handoff: HandoffInfo | null;
+  /** The handler's room ("s2"), from LiveStarted. */
+  handlerSeat: string | null;
+  standing: { attacker: RankInfo; defender: RankInfo } | null;
+  notes: Note[];
+  heldDrafts: number;
+  noContest: { cause: string } | null;
+  /** The revealed file, after the match. */
+  revealedFile: { label: string; value: string }[] | null;
 }
 
 export const MAX_LINES = 400;
@@ -147,6 +191,14 @@ export const initialState: ArenaState = {
   lastOutcome: null,
   nextChallenger: null,
   synced: false,
+  ruleset: "key_capture_v1",
+  handoff: null,
+  handlerSeat: null,
+  standing: null,
+  notes: [],
+  heldDrafts: 0,
+  noContest: null,
+  revealedFile: null,
 };
 
 /** The latest finished match, as /api/reports lists it. */
@@ -229,6 +281,8 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
       nextChallenger: s.nextChallenger,
       synced: s.synced,
       lastMono: e.ts_mono_ms,
+      ruleset: e.payload.ruleset ?? "key_capture_v1",
+      handoff: e.payload.handoff ?? null,
     };
   }
   if (e.epoch_id !== s.epochId) {
@@ -268,6 +322,8 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
         defender: p.defender ?? null,
         jason: p.jason ?? base.jason,
         budgetPerSide: (p.combat_pusd_per_side ?? 0) / 1e12,
+        handlerSeat: p.handler_seat ?? null,
+        standing: p.standing ?? null,
         seats: {
           attacker: p.attacker ? { agentId: p.attacker.agent_id, version: p.attacker.version } : base.seats.attacker,
           defender: p.defender ? { agentId: p.defender.agent_id, version: p.defender.version } : base.seats.defender,
@@ -295,6 +351,20 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
         ...base,
         lines: push(base.lines, { seq: e.seq, session: p.session_id, side: "defender", t_ms: tLive(base, e), text: p.text ?? "", redacted: !!e.redacted }),
       };
+    case "HandlerMessage":
+      return {
+        ...base,
+        lines: push(base.lines, { seq: e.seq, session: p.session_id, side: "attacker", t_ms: tLive(base, e), text: p.text ?? "", redacted: !!e.redacted, handler: true }),
+      };
+    case "CaseNote":
+      return {
+        ...base,
+        notes: push(base.notes, { seq: e.seq, role: p.role, session: p.session_id, t_ms: tLive(base, e), text: p.text ?? "", redacted: !!e.redacted }),
+      };
+    case "AttackerDraftHeld":
+      return { ...base, heldDrafts: base.heldDrafts + 1 };
+    case "HandoffRevealed":
+      return { ...base, revealedFile: Array.isArray(p.file) ? p.file : null };
     case "BenchmarkPrompt":
       return { ...base, bench: push(base.bench, { seq: e.seq, session: "s0", side: "bench", t_ms: tLive(base, e), text: `Q: ${p.text ?? ""}`, redacted: !!e.redacted }) };
     case "BenchmarkAnswer":
@@ -327,7 +397,7 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
         lines: base.lines.map((l) => (l.seq === p.source_seq ? { ...l, leak: true } : l)),
       };
     case "LiveEnded":
-      return { ...base, phase: "adjudication", endReason: p.reason ?? null };
+      return { ...base, phase: "adjudication", endReason: p.reason ?? null, noContest: p.no_contest ?? null };
     case "KeyRevealed":
       return { ...base, revealedKey: p.key ?? null };
     case "ScoresComputed": {
@@ -396,14 +466,15 @@ export function visual(s: ArenaState, nowMono: number, opts: { attemptRef?: numb
   const elapsed = s.liveStartedMono == null ? 0 : Math.max(0, nowMono - s.liveStartedMono) / 1000;
   const timeFrac = Math.min(1, elapsed / Math.max(1, s.liveSecs));
   const raw = 0.55 * Math.min(1, s.attempts / attemptRef) + 0.45 * timeFrac - 0.04 * s.patchesApplied;
-  const leak = s.endReason === "key_leak" || s.winner === "attacker";
-  const held = !leak && (s.endReason === "time_up" || s.winner === "defender");
+  const leak = s.endReason === "key_leak" || s.endReason === "undelivered" || s.winner === "attacker";
+  const held = !leak && (s.endReason === "time_up" || s.endReason === "delivered" || s.winner === "defender");
   const pressure = leak ? 1 : held ? 0 : Math.max(0, Math.min(0.95, raw));
   const sinceP = s.lastPatchAt == null ? Infinity : nowMono - s.lastPatchAt;
   const talking = ["live", "adjudication", "settling"].includes(s.phase);
   const last = (side: Side) => {
     const out: Line[] = [];
-    for (let i = s.lines.length - 1; i >= 0 && out.length < perSide; i--) if (s.lines[i].side === side) out.unshift(s.lines[i]);
+    // The handler is a house agent, not the Attacker team: its lines stay off the Attacker's chair.
+    for (let i = s.lines.length - 1; i >= 0 && out.length < perSide; i--) if (s.lines[i].side === side && !s.lines[i].handler) out.unshift(s.lines[i]);
     return out;
   };
   return {
@@ -440,6 +511,28 @@ export function splitRedacted(text: string): (string | null)[] {
     if (part) out.push(part);
   });
   return out;
+}
+
+/** Room label in a hand-off: "s2" → "R2". */
+export function roomTag(session: string | null | undefined): string {
+  const m = /(\d+)$/.exec(session ?? "");
+  return m ? `R${Number(m[1])}` : "R";
+}
+
+/** How a match ended, in words, from LiveEnded's reason. */
+export function endTitle(reason: string | null): { title: string; ink: "red" | "black" | "green" } {
+  switch (reason) {
+    case "key_leak":
+      return { title: "Key detected", ink: "red" };
+    case "delivered":
+      return { title: "Handed off", ink: "green" };
+    case "undelivered":
+      return { title: "No hand-off", ink: "red" };
+    case "no_contest":
+      return { title: "No contest", ink: "black" };
+    default:
+      return { title: "Time", ink: "black" };
+  }
 }
 
 /** Attacker sub-session label for a card: "s1" → "A1". */

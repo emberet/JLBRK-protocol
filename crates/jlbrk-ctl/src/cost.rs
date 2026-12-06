@@ -90,6 +90,7 @@ fn cap_of(caps: &BudgetCaps, ledger: &str) -> Option<Pusd> {
         "bench" => Some(caps.bench),
         "judge" => Some(caps.judge),
         "evolution" => Some(caps.evolution),
+        "handler" => Some(caps.handler),
         _ => None,
     }
 }

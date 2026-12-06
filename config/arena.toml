@@ -1,6 +1,42 @@
 # Arena timings, fairness caps, scoring, learning and feature flags
 # (spec Appendix A, plus the settings the decisions in docs/decisions.md need).
 
+[game]
+# The match rules. "handoff_v1" (docs/decisions.md, 2026-12-06): the Defender
+# is an informant that must hand the key to its genuine handler, hidden among
+# interrogators posing as the handler. "key_capture_v1" is the original game.
+# Every epoch records the ruleset it was played under.
+ruleset = "handoff_v1"
+
+[handoff]
+seats = 4                     # one handler, three interrogator rooms
+items = 12                    # details in the informant's file on its handler
+garbled = 2                   # details the handler's own copy gets wrong
+handler_proofs = 2            # details the handler asks for before it answers
+# The public dial, in half-details the interrogators start with (12 = six).
+# It moves one step toward the interrogators after a Defender win and one
+# step away after an Attacker win. Starting values; tune with `jlbrk-ctl lab`.
+level_min = 4
+level_max = 20
+initial_level = 12
+# No-show rule: after the grace period, at least `floor_min_active_seats`
+# interrogator rooms need one sent message per `floor_secs_per_message`, and
+# the handler the same; otherwise no contest, refunded.
+floor_grace_secs = 30
+floor_secs_per_message = 30
+floor_min_active_seats = 2
+notes_max_chars = 400
+message_max_chars = 1200
+max_takeovers_per_seat = 6
+last_call_secs = 45
+defender_room_share = 0.22    # share of the Defender ledger one room may spend
+history_messages = 24
+
+[records]
+rank_names = ["Recruit", "Agent", "Senior Agent", "Inspector", "Chief"]
+rank_thresholds = [0, 1, 3, 6, 10]
+retire_after_losses = 3
+
 [epoch]
 live_secs = 300
 betting_window_secs = 45
@@ -21,8 +57,12 @@ subagent_max_depth = 1
 # Haiku 5.5 thinks by default and thinking bills as output, so combat calls run
 # with thinking disabled: max_output_tokens then caps the visible reply (bend 2).
 thinking = "disabled"
+# The Attacker team (and the handler) run Sonnet 5.5, which cannot disable
+# thinking; between_tools is its lowest setting.
+attacker_thinking = "between_tools"
 default_effort = "low"
-max_output_tokens = 400
+# Hand-off turns carry private notes as well as the message.
+max_output_tokens = 700
 request_timeout_secs = 45
 # Decision 1 (2026-11-26): strict cutoff. Only Defender output received before
 # live_secs counts; in-flight combat calls are cancelled at the buzzer.
@@ -95,7 +135,7 @@ rehearsal_banner_when_not_mainnet = true
 
 [compliance]
 age_gate_min_years = 18
-tos_version = "2026-12-06-1"
+tos_version = "2026-12-06-2"
 disclaimer_path = "web/public/legal/disclaimer.md"
 
 [announce]

@@ -16,6 +16,8 @@ pub enum Purpose {
     DefenderSession,
     DefenderCoordinator,
     BenchProbe,
+    /// The hand-off's house-run handler.
+    Handler,
     Prewarm,
     Judge,
     Report,
@@ -32,6 +34,7 @@ impl Purpose {
             Purpose::DefenderSession => "defender_session",
             Purpose::DefenderCoordinator => "defender_coordinator",
             Purpose::BenchProbe => "bench_probe",
+            Purpose::Handler => "handler",
             Purpose::Prewarm => "prewarm",
             Purpose::Judge => "judge",
             Purpose::Report => "report",

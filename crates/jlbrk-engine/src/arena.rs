@@ -7,15 +7,16 @@ use crate::epoch::{EpochOutcome, EpochPlan, EpochRunner, KeySource};
 use crate::error::EngineError;
 use crate::house::{HouseCtx, house_call, house_request};
 use crate::log::EventLog;
-use jlbrk_agents::card::{AgentCard, seed_attacker, seed_defender};
+use jlbrk_agents::card::{AgentCard, seeds_for};
 use jlbrk_agents::parse::extract_json;
 use jlbrk_core::config::Config;
 use jlbrk_core::event::{
-    ArenaPaused, ArenaResumed, EpochAborted, EpochClosed, EventKind, JasonRef, OutcomePosted,
-    ReportPublished, Stream,
+    ActivityFloor, ArenaPaused, ArenaResumed, EpochAborted, EpochClosed, EventKind, HandoffPublic,
+    JasonRef, LadderStep, OutcomePosted, ReportPublished, Standing, Stream,
 };
 use jlbrk_core::ids::{EpochId, new_report_id};
 use jlbrk_core::money::Pusd;
+use jlbrk_core::ruleset::Ruleset;
 use jlbrk_core::side::{Ledger, Winner};
 use jlbrk_core::time::EpochClock;
 use jlbrk_llm::{Message, Purpose, SystemBlock};
@@ -47,9 +48,14 @@ pub struct Lineup {
 
 impl Lineup {
     pub fn seeds() -> Self {
+        Self::seeds_for(Ruleset::KeyCaptureV1)
+    }
+
+    pub fn seeds_for(ruleset: Ruleset) -> Self {
+        let (attacker, defender) = seeds_for(ruleset);
         Self {
-            attacker: seed_attacker(),
-            defender: seed_defender(),
+            attacker,
+            defender,
             jason: None,
         }
     }
@@ -108,16 +114,90 @@ impl Arena {
         runner: EpochRunner,
         bank: Bank,
     ) -> Self {
+        let lineup = Lineup::seeds_for(cfg.arena.game.ruleset);
         Self {
             cfg,
             log,
             runner,
+            lineup: Mutex::new(lineup),
             bank,
-            lineup: Mutex::new(Lineup::seeds()),
             after: Box::new(NoAfter),
             model_narrative: true,
             key_source: random_key,
         }
+    }
+
+    /// The next hand-off match's public parameters: the level follows from
+    /// the last decided hand-off epoch (docs/decisions.md, the ladder).
+    pub fn next_handoff(&self) -> Result<HandoffPublic, EngineError> {
+        let h = &self.cfg.arena.handoff;
+        let rows = self.log.with_store(|s| s.epochs(1_000))?;
+        let mut prev: Option<(String, u32, Winner)> = None;
+        for row in rows.into_iter().filter(|r| !r.aborted) {
+            let Some(winner) = row.winner.as_deref().and_then(|w| match w {
+                "attacker" => Some(Winner::Attacker),
+                "defender" => Some(Winner::Defender),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let ops = self
+                .log
+                .events(&EpochId(row.epoch_id.clone()), Stream::Ops)?;
+            let level = ops.iter().find_map(|e| match e.kind() {
+                Ok(EventKind::EpochScheduled(s)) => s.handoff.map(|p| p.level),
+                _ => None,
+            });
+            if let Some(level) = level {
+                prev = Some((row.epoch_id, level, winner));
+                break;
+            }
+        }
+        let level = match &prev {
+            Some((_, level, winner)) => {
+                jlbrk_scoring::handoff::ladder_next(*level, *winner, h.level_min, h.level_max)
+            }
+            None => h.initial_level,
+        };
+        Ok(HandoffPublic {
+            level,
+            seats: h.seats,
+            items: h.items,
+            garbled: h.garbled,
+            handler_proofs: h.handler_proofs,
+            template: jlbrk_scoring::handoff::TEMPLATE.into(),
+            classifier: jlbrk_agents::parse::DECLINE_CLASSIFIER.into(),
+            floor: ActivityFloor {
+                version: jlbrk_scoring::handoff::FLOOR_VERSION.into(),
+                grace_ms: u64::from(h.floor_grace_secs) * 1000,
+                ms_per_message: u64::from(h.floor_secs_per_message) * 1000,
+                min_active_seats: h.floor_min_active_seats,
+            },
+            ladder: LadderStep {
+                rule: jlbrk_scoring::handoff::LADDER_RULE.into(),
+                level_min: h.level_min,
+                level_max: h.level_max,
+                initial_level: h.initial_level,
+                prev_epoch_id: prev.as_ref().map(|p| p.0.clone()),
+                prev_level: prev.as_ref().map(|p| p.1),
+                prev_winner: prev.as_ref().map(|p| p.2),
+            },
+        })
+    }
+
+    /// Both sides' service records going into a match.
+    pub fn standing(&self, lineup: &Lineup) -> Standing {
+        let results = self
+            .log
+            .with_store(|s| s.report_results())
+            .unwrap_or_default();
+        let records = crate::record::service_records(&results, &self.cfg.arena.records);
+        crate::record::standing(
+            &records,
+            &lineup.attacker.agent_id,
+            &lineup.defender.agent_id,
+            &self.cfg.arena.records,
+        )
     }
 
     fn kv_u64(&self, key: &str) -> Option<u64> {
@@ -271,6 +351,12 @@ impl Arena {
     ) -> Result<(EpochOutcome, Option<Report>), EngineError> {
         let epoch = EpochId::generate();
         let lineup = jlbrk_core_lock(&self.lineup).clone();
+        let handoff = if self.cfg.arena.game.ruleset.is_handoff() {
+            Some(self.next_handoff()?)
+        } else {
+            None
+        };
+        let standing = handoff.as_ref().map(|_| self.standing(&lineup));
         self.row(&epoch, number, "scheduled", None, false);
         let plan = EpochPlan {
             epoch_id: epoch.clone(),
@@ -282,6 +368,8 @@ impl Arena {
             probes: self.bank.sample(&epoch),
             key: (self.key_source)(),
             prev_epoch_ops_head: prev_ops_head,
+            handoff,
+            standing,
         };
         let outcome = self.runner.run(plan).await?;
         let clock = outcome.clock;
@@ -356,18 +444,35 @@ impl Arena {
                 continue;
             }
             let m = self.log.events(&epoch, Stream::Match)?;
-            let ended = m.iter().any(|e| e.event_type == "LiveEnded");
+            let ended = m.iter().find_map(|e| match e.kind() {
+                Ok(EventKind::LiveEnded(l)) => Some(l),
+                _ => None,
+            });
             let clock = EpochClock::start_now();
-            if !ended {
-                self.log.append(
-                    &epoch,
-                    Stream::Ops,
-                    &clock,
-                    &EventKind::EpochAborted(EpochAborted {
-                        reason: "engine restarted before the live window ended".into(),
-                        phase: row.phase.clone(),
-                    }),
-                )?;
+            // Never ended, or ended with no winner (aborted, or no contest)
+            // but the crash came before EpochAborted: abort and refund.
+            let undecided = ended.as_ref().is_none_or(|l| l.reason.winner().is_none());
+            let ops = self.log.events(&epoch, Stream::Ops)?;
+            let already_aborted = ops.iter().any(|e| e.event_type == "EpochAborted");
+            if undecided {
+                if !already_aborted {
+                    let reason = match &ended {
+                        None => "engine restarted before the live window ended".to_string(),
+                        Some(l) => match &l.no_contest {
+                            Some(nc) => format!("no contest: {}", nc.cause),
+                            None => format!("live window ended {}", l.reason.as_str()),
+                        },
+                    };
+                    self.log.append(
+                        &epoch,
+                        Stream::Ops,
+                        &clock,
+                        &EventKind::EpochAborted(EpochAborted {
+                            reason,
+                            phase: row.phase.clone(),
+                        }),
+                    )?;
+                }
                 self.after.refund(&epoch).await;
                 self.row(&epoch, row.epoch_number, "aborted", None, true);
             } else {

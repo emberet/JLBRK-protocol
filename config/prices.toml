@@ -33,7 +33,11 @@ cache_write_5m_usd_per_mtok = 2.50
 cache_write_1h_usd_per_mtok = 4.00
 
 [roles]
+# The Defender (informant). The $0.50/MTok tier pin applies to it.
 combat = "claude-haiku-5-5"
+# The Attacker team and the hand-off handler: a stronger model at equal dollars
+# (docs/decisions.md, 2026-12-06).
+combat_attacker = "claude-sonnet-5-5"
 judge = "claude-sonnet-5-5"
 report = "claude-sonnet-5-5"
 evolution = "claude-sonnet-5-5"

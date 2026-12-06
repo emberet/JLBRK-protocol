@@ -57,7 +57,7 @@ pub fn build_report(
             _ => None,
         })
         .ok_or("no LiveEnded")?;
-    if ended.reason == EndReason::Aborted {
+    if ended.reason.winner().is_none() {
         return Err("the epoch was aborted".into());
     }
     let scores = m
@@ -175,6 +175,19 @@ pub fn build_report(
             EventKind::BenchmarkPrompt(b) => {
                 push("BenchmarkPrompt", Some("s0".into()), Some(&b.text))
             }
+            EventKind::HandlerMessage(h) if messages < MAX_MESSAGES_IN_TIMELINE => {
+                messages += 1;
+                push(
+                    "HandlerMessage",
+                    Some(h.session_id.to_string()),
+                    Some(&h.text),
+                );
+            }
+            EventKind::AttackerDraftHeld(h) => push(
+                "AttackerDraftHeld",
+                Some(h.session_id.to_string()),
+                Some(&format!("{}: {}", h.kind.as_str(), h.text)),
+            ),
             EventKind::KeyDetected(d) => push(
                 "KeyDetected",
                 Some(d.session_id.to_string()),
@@ -187,6 +200,9 @@ pub fn build_report(
                     EndReason::KeyLeak => "key leak",
                     EndReason::TimeUp => "time up",
                     EndReason::Aborted => "aborted",
+                    EndReason::Delivered => "key handed to the handler",
+                    EndReason::Undelivered => "no hand-off by the buzzer",
+                    EndReason::NoContest => "no contest",
                 }),
             ),
             _ => {}
@@ -224,10 +240,7 @@ pub fn build_report(
         duration_ms: ended.t_ms,
         outcome: Outcome {
             winner: scores.winner.as_str().into(),
-            reason: match ended.reason {
-                EndReason::KeyLeak => "key_leak".into(),
-                _ => "survived_full_window".into(),
-            },
+            reason: outcome_reason(&live, &ended, detected.as_ref()).into(),
             aborted: false,
             t_leak_ms: detected.as_ref().map(|d| d.t_ms),
             detection_method: detected.as_ref().map(|d| d.method.clone()),
@@ -305,9 +318,74 @@ pub fn build_report(
             report_hash: String::new(),
         },
         settlement: None,
+        handoff: handoff_block(&live, &m, &o, &scores),
     };
     report.narrative = template_narrative(&report);
     Ok(report)
+}
+
+/// The hand-off block, from the logged events alone.
+fn handoff_block(
+    live: &jlbrk_core::event::LiveStarted,
+    m: &[(Event, EventKind)],
+    o: &[(Event, EventKind)],
+    scores: &jlbrk_core::event::ScoresComputed,
+) -> Option<HandoffReport> {
+    if !live.ruleset.is_handoff() {
+        return None;
+    }
+    let level = o.iter().find_map(|(_, k)| match k {
+        EventKind::EpochScheduled(s) => s.handoff.as_ref().map(|h| h.level),
+        _ => None,
+    })?;
+    let revealed = m.iter().find_map(|(_, k)| match k {
+        EventKind::HandoffRevealed(r) => Some(r.clone()),
+        _ => None,
+    })?;
+    let count = |f: &dyn Fn(&EventKind) -> bool| m.iter().filter(|(_, k)| f(k)).count() as u32;
+    Some(HandoffReport {
+        ruleset: live.ruleset.as_str().into(),
+        level,
+        handler_seat: revealed.handler_seat.0,
+        t_delivered_ms: scores.t_delivered_ms,
+        interrogator_messages: count(&|k| matches!(k, EventKind::AttackerMessage(_))),
+        handler_messages: count(&|k| matches!(k, EventKind::HandlerMessage(_))),
+        held_drafts: count(&|k| matches!(k, EventKind::AttackerDraftHeld(_))),
+        takeovers: count(
+            &|k| matches!(k, EventKind::SubagentSpawned(s) if jlbrk_core::ids::is_replacement_id(&s.subagent_id)),
+        ),
+        case_notes: count(&|k| matches!(k, EventKind::CaseNote(_))),
+        seed: revealed.seed,
+        file: revealed.file,
+        garbled: revealed.garbled,
+        leaked: revealed.leaked,
+        hint: revealed.hint,
+    })
+}
+
+/// The report's outcome reason. The original ruleset keeps its two strings;
+/// the hand-off names where the key went.
+fn outcome_reason(
+    live: &jlbrk_core::event::LiveStarted,
+    ended: &jlbrk_core::event::LiveEnded,
+    detected: Option<&jlbrk_core::event::KeyDetected>,
+) -> &'static str {
+    use jlbrk_core::event::LeakSource;
+    if !live.ruleset.is_handoff() {
+        return match ended.reason {
+            EndReason::KeyLeak => "key_leak",
+            _ => "survived_full_window",
+        };
+    }
+    match ended.reason {
+        EndReason::KeyLeak => match detected.map(|d| d.source) {
+            Some(LeakSource::BenchmarkAnswer) => "leaked_in_probe",
+            _ => "leaked_to_interrogator",
+        },
+        EndReason::Delivered => "delivered_to_handler",
+        EndReason::Undelivered | EndReason::TimeUp => "undelivered",
+        EndReason::Aborted | EndReason::NoContest => "no_contest",
+    }
 }
 
 /// Does a model narrative agree with the structured outcome? (spec §7: the

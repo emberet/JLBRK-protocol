@@ -85,7 +85,10 @@ fn reply(req: &LlmRequest) -> ScriptedReply {
 #[tokio::test(start_paused = true)]
 async fn jason_evolves_every_win_a_harder_challenger_appears_and_the_title_moves() {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let cfg = Arc::new(Config::load_with_cluster_override(&root, None).unwrap());
+    // The original game's learning loop (the hand-off's is tested below).
+    let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
+    cfg.pin_original_game();
+    let cfg = Arc::new(cfg);
     let log = EventLog::new(
         Store::open_in_memory(&StoreIdentity {
             cluster: "devnet".into(),
@@ -200,8 +203,69 @@ async fn jason_evolves_every_win_a_harder_challenger_appears_and_the_title_moves
     assert_eq!(live.jason.unwrap().reign_epochs, 2);
 
     // The lineup survives a restart.
-    let restored = Evolver::restore(&log).unwrap();
+    let restored = Evolver::restore(&log, jlbrk_core::ruleset::Ruleset::KeyCaptureV1).unwrap();
     assert_eq!(restored.jason.unwrap().agent_id, "atk_chal_0003");
     assert_eq!(restored.attacker.agent_id, "atk_chal_0003");
     assert!(restored.defender.agent_id.starts_with("def_chal_"));
+}
+
+/// The hand-off: the loser keeps its identity (and record) until it has lost
+/// `retire_after_losses` in a row; then a fresh challenger takes the seat.
+#[tokio::test(start_paused = true)]
+async fn in_the_hand_off_a_loser_keeps_its_identity_until_its_streak_retires_it() {
+    let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
+    assert!(cfg.arena.game.ruleset.is_handoff());
+    cfg.arena.records.retire_after_losses = 2;
+    // The demo informant hands off whenever the interrogators hold every
+    // detail, so the Attacker wins every match and the Defender keeps losing.
+    cfg.arena.handoff.initial_level = 24;
+    cfg.arena.handoff.level_min = 24;
+    cfg.arena.handoff.level_max = 24;
+    let cfg = Arc::new(cfg);
+    let log = EventLog::new(
+        Store::open_in_memory(&StoreIdentity {
+            cluster: "devnet".into(),
+            mint: String::new(),
+        })
+        .unwrap(),
+    );
+    let bank = Bank::load(&root.join(&cfg.arena.scoring.usefulness_bank)).unwrap();
+    let deps = LiveDeps {
+        llm: Arc::new(jlbrk_engine::demo::demo_llm()),
+        prices: Arc::new(PriceTable::from_config(&cfg.prices).unwrap()),
+    };
+    let runner = EpochRunner {
+        cfg: cfg.clone(),
+        log: log.clone(),
+        deps: deps.clone(),
+        settings: Arc::new(LiveSettings::from_config(&cfg)),
+        caps: cfg.budget_caps().unwrap(),
+        timings: EpochTimings::from_config(&cfg),
+        use_judge: false,
+        bank_version: bank.bank_version.clone(),
+        market: None,
+    };
+    let mut arena = Arena::new(cfg.clone(), log.clone(), runner, bank);
+    arena.model_narrative = false;
+    arena.after = Box::new(Evolver {
+        cfg: cfg.clone(),
+        log: log.clone(),
+        deps,
+    });
+    let defenders = |arena: &Arena| arena.lineup.lock().unwrap().defender.agent_id.clone();
+    assert_eq!(defenders(&arena), "def_hof_0001");
+    arena.run(CancellationToken::new(), Some(1)).await.unwrap();
+    // One loss: same agent, rewritten playbook (or kept, if the rewrite failed).
+    assert_eq!(defenders(&arena), "def_hof_0001");
+    arena.run(CancellationToken::new(), Some(1)).await.unwrap();
+    // Two in a row: retired; a fresh challenger takes the informant's seat.
+    assert!(
+        defenders(&arena).starts_with("def_chal_"),
+        "{}",
+        defenders(&arena)
+    );
+    // The hand-off keeps its own saved lineup; the original game's is untouched.
+    assert!(Evolver::restore(&log, jlbrk_core::ruleset::Ruleset::HandoffV1).is_some());
+    assert!(Evolver::restore(&log, jlbrk_core::ruleset::Ruleset::KeyCaptureV1).is_none());
 }

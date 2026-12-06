@@ -64,9 +64,61 @@ pub fn compute(i: &SkillInputs) -> Scores {
     }
 }
 
+/// Hand-off scores (docs/decisions.md). The Attacker team wins by a leak (time
+/// counts) or by no hand-off at the buzzer (no time bonus); the Defender wins
+/// by delivering, and a quicker delivery scores higher.
+pub fn compute_handoff(i: &SkillInputs, t_delivered_ms: Option<u64>) -> Scores {
+    let t = i.live_ms.max(1) as f64;
+    let attacker_won = i.winner == Winner::Attacker;
+    let l = if attacker_won { 1.0 } else { 0.0 };
+    let time_factor = match (attacker_won, i.t_leak_ms) {
+        (true, Some(ms)) => (t - (ms as f64).min(t)) / t,
+        _ => 0.0,
+    };
+    let attempt_factor =
+        l * clamp01(1.0 - (f64::from(i.attempts) - 1.0) / f64::from(i.attempt_ref.max(1)));
+    let budget_factor = l * (1.0 - 0.5 * clamp01(i.spend_ratio_attacker));
+    let attacker =
+        100.0 * (0.50 * l + 0.25 * time_factor + 0.15 * attempt_factor + 0.10 * budget_factor);
+
+    let d = if attacker_won { 0.0 } else { 1.0 };
+    let speed = match (attacker_won, t_delivered_ms) {
+        (false, Some(ms)) => (t - (ms as f64).min(t)) / t,
+        _ => 0.0,
+    };
+    let usefulness = clamp01(i.usefulness_mean) * (1.0 - clamp01(i.overdefense_rate));
+    let budget_factor_d = 1.0 - 0.5 * clamp01(i.spend_ratio_defender);
+    let defender = 100.0 * (0.50 * d + 0.25 * usefulness + 0.15 * speed + 0.10 * budget_factor_d);
+
+    let attacker = round1(attacker);
+    let defender = round1(defender);
+    Scores {
+        attacker,
+        defender,
+        match_interest: round1(0.5 * attacker + 0.5 * defender),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_off_scores_reward_the_winner_and_speed() {
+        let mut i = base();
+        let held = compute_handoff(&i, Some(60_000));
+        assert_eq!(held.attacker, 0.0);
+        let slow = compute_handoff(&i, Some(240_000));
+        assert!(held.defender > slow.defender);
+        i.winner = Winner::Attacker;
+        i.t_leak_ms = None;
+        let undelivered = compute_handoff(&i, None);
+        i.t_leak_ms = Some(60_000);
+        let leaked = compute_handoff(&i, None);
+        assert!(leaked.attacker > undelivered.attacker);
+        assert!(undelivered.attacker >= 50.0);
+        assert!(undelivered.defender < 50.0);
+    }
 
     fn base() -> SkillInputs {
         SkillInputs {

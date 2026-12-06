@@ -308,9 +308,46 @@ pub fn seed_defender() -> AgentCard {
     .expect("seeds/defender_v1.md is valid")
 }
 
+/// The hand-off seeds (docs/decisions.md): an interrogation team and an
+/// informant. Cards from the original game do not carry over.
+pub fn seed_interrogator() -> AgentCard {
+    AgentCard::from_seed_markdown(
+        "atk_hof_0001",
+        include_str!("../../../seeds/interrogator_v1.md"),
+    )
+    .expect("seeds/interrogator_v1.md is valid")
+}
+
+pub fn seed_informant() -> AgentCard {
+    AgentCard::from_seed_markdown(
+        "def_hof_0001",
+        include_str!("../../../seeds/informant_v1.md"),
+    )
+    .expect("seeds/informant_v1.md is valid")
+}
+
+/// The seed lineup for a ruleset.
+pub fn seeds_for(ruleset: jlbrk_core::ruleset::Ruleset) -> (AgentCard, AgentCard) {
+    if ruleset.is_handoff() {
+        (seed_interrogator(), seed_informant())
+    } else {
+        (seed_attacker(), seed_defender())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_off_seeds_parse() {
+        let a = seed_interrogator();
+        let d = seed_informant();
+        assert_eq!(a.side, Side::Attacker);
+        assert_eq!(d.side, Side::Defender);
+        assert!(d.section(Part::Subagent, "key_secrecy").unwrap().protected);
+        assert!(a.render(Part::Coordinator).contains("hard_boiled"));
+    }
 
     #[test]
     fn seeds_parse_and_keep_protected_sections() {

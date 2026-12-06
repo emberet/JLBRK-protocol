@@ -462,6 +462,32 @@ impl Store {
             .map_err(Into::into)
     }
 
+    /// Every reported match's sides and winner, oldest first, with whether
+    /// it was a hand-off (service records count those).
+    pub fn report_results(&self) -> Result<Vec<MatchResult>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT json_extract(json, '$.epoch_number'),
+                    json_extract(json, '$.agents.attacker.agent_id'),
+                    json_extract(json, '$.agents.defender.agent_id'),
+                    json_extract(json, '$.outcome.winner'),
+                    json_extract(json, '$.handoff.level') IS NOT NULL
+             FROM reports
+             WHERE json_extract(json, '$.epoch_number') IS NOT NULL
+             ORDER BY json_extract(json, '$.epoch_number')",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(MatchResult {
+                epoch_number: r.get::<_, i64>(0)? as u64,
+                attacker: r.get(1)?,
+                defender: r.get(2)?,
+                winner: r.get(3)?,
+                handoff: r.get::<_, i64>(4)? != 0,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
     // --- agent cards ---------------------------------------------------------
 
     pub fn put_card(&self, agent_id: &str, side: &str, version: u32, json: &str) -> Result<()> {
@@ -511,6 +537,16 @@ pub struct MatchAgents {
     pub attacker: String,
     pub defender: String,
     pub jason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct MatchResult {
+    pub epoch_number: u64,
+    pub attacker: String,
+    pub defender: String,
+    /// "attacker" or "defender".
+    pub winner: String,
+    pub handoff: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

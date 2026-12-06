@@ -98,11 +98,15 @@ network checks and is never green.
   rehearsal server, open it in your browser with Phantom (or another Wallet
   Standard wallet) on devnet, pass the 18+ gate, sign the Terms message, and
   enter $1 on one side. It should appear on the wager slip and settle with the epoch.
-- **Live-model balance.** In seven live epochs so far the Defender won every
-  time. Pari-mutuel betting still works, but a side that never wins makes a
-  dull market. Run a few live epochs on devnet (`--session-cap-usd` small) and
-  look at the split before opening real bets; `[betting] enabled = false`
-  lets mainnet open display-only first.
+- **Live-model balance (the hand-off).** Under the original game the Defender
+  won all 12 live matches; the hand-off (docs/decisions.md, 2026-12-06)
+  replaced it. Before opening real bets, run the live lab in stages, each with
+  its own cap: `jlbrk-ctl lab --level 12 --matches 3 --live-secs 120 --usd-cap 2`
+  (do the interrogators play?), then a sweep of five levels, then full-length
+  matches at two levels. Go live only if the two ends of the dial bracket 50%,
+  no contest stays under 10%, and the informant hands off in most matches.
+  A match costs an estimated $0.55–0.65 (the epoch cap is $1.40), about $65
+  for 12 hours. `[betting] enabled = false` lets mainnet open display-only first.
 - **The public address.** `jlbrk.com` reaches whatever listens on this
   machine's port 8787 (the Cloudflare tunnel). Stop any demo server there
   before step 8, and expect the rehearsal banner to disappear only on the

@@ -5,6 +5,7 @@
 //! prompt are allowed.
 
 pub mod card;
+pub mod handoff;
 pub mod parse;
 pub mod patch;
 pub mod prompt;

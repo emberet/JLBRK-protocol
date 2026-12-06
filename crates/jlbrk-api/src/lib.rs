@@ -43,6 +43,15 @@ pub struct LiveSnapshot {
     pub scores: Option<Value>,
     pub last_report_epoch: Option<String>,
     pub paused_reason: Option<String>,
+    /// The rules of this epoch ("key_capture_v1" or "handoff_v1").
+    pub ruleset: Option<String>,
+    /// Hand-off: the public parameters, level included (from EpochScheduled).
+    pub handoff: Option<Value>,
+    /// Hand-off: the handler's room, shown once betting has closed.
+    pub handler_seat: Option<Value>,
+    /// Both sides' records going in.
+    pub standing: Option<Value>,
+    pub end_reason: Option<String>,
     #[serde(skip)]
     pub recent: VecDeque<Arc<PublicEvent>>,
 }
@@ -83,6 +92,13 @@ impl LiveSnapshot {
                 self.phase = "scheduled".into();
                 self.epoch_number = pl["epoch_number"].as_u64();
                 self.live_secs = pl["live_secs"].as_u64().map(|v| v as u32);
+                self.ruleset = Some(
+                    pl["ruleset"]
+                        .as_str()
+                        .unwrap_or("key_capture_v1")
+                        .to_string(),
+                );
+                self.handoff = (!pl["handoff"].is_null()).then(|| pl["handoff"].clone());
             }
             "BettingOpened" => {
                 self.phase = "betting".into();
@@ -100,8 +116,14 @@ impl LiveSnapshot {
                 self.attacker = Some(pl["attacker"].clone());
                 self.defender = Some(pl["defender"].clone());
                 self.jason = (!pl["jason"].is_null()).then(|| pl["jason"].clone());
+                self.handler_seat =
+                    (!pl["handler_seat"].is_null()).then(|| pl["handler_seat"].clone());
+                self.standing = (!pl["standing"].is_null()).then(|| pl["standing"].clone());
             }
-            "LiveEnded" => self.phase = "adjudication".into(),
+            "LiveEnded" => {
+                self.phase = "adjudication".into();
+                self.end_reason = pl["reason"].as_str().map(str::to_string);
+            }
             "ScoresComputed" => {
                 self.phase = "settling".into();
                 self.winner = pl["winner"].as_str().map(str::to_string);
@@ -190,6 +212,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/epochs", get(epochs))
         .route("/api/reports", get(report_index))
         .route("/api/appearances", get(appearances))
+        .route("/api/records", get(records))
         .route("/api/reports/{epoch_id}", get(report_json))
         .route("/reports/{epoch_id}", get(report_html))
         .route("/stadium-full", get(stadium_full))
@@ -241,7 +264,32 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
         "token": {"symbol": s.cfg.cluster.token.symbol, "mint": s.cfg.cluster.token.mint, "buy_url": s.cfg.cluster.token.buy_url},
         "epoch": {"live_secs": a.epoch.live_secs, "betting_window_secs": a.epoch.betting_window_secs, "stride_secs": a.epoch.stride_secs},
         "max_sessions": a.fairness.max_sessions,
+        "ruleset": a.game.ruleset.as_str(),
+        "handoff": a.game.ruleset.is_handoff().then(|| json!({
+            "seats": a.handoff.seats,
+            "items": a.handoff.items,
+            "garbled": a.handoff.garbled,
+            "level_min": a.handoff.level_min,
+            "level_max": a.handoff.level_max,
+        })),
+        "records": {
+            "rank_names": a.records.rank_names,
+            "rank_thresholds": a.records.rank_thresholds,
+            "retire_after_losses": a.records.retire_after_losses,
+        },
     }))
+}
+
+/// Service records from hand-off matches: commendations, ranks, streaks.
+async fn records(State(s): State<AppState>) -> Response {
+    match s.log.with_store(|st| st.report_results()) {
+        Ok(results) => Json(jlbrk_engine::record::service_records(
+            &results,
+            &s.cfg.arena.records,
+        ))
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 async fn current(State(s): State<AppState>) -> Json<Value> {
@@ -285,6 +333,10 @@ async fn report_index(State(s): State<AppState>) -> Response {
                         "attempts": r.attempts, "scores": r.scores, "jason": r.agents.jason,
                         "attacker": r.agents.attacker, "defender": r.agents.defender,
                         "started_at": r.started_at, "ended_at": r.ended_at,
+                        "handoff": r.handoff.as_ref().map(|h| json!({
+                            "level": h.level, "handler_seat": h.handler_seat,
+                            "t_delivered_ms": h.t_delivered_ms, "held_drafts": h.held_drafts,
+                        })),
                     }))
                 })
                 .collect::<Vec<_>>(),

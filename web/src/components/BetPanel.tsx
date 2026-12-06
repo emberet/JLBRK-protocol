@@ -1,9 +1,38 @@
 import { useEffect, useState } from "react";
 import type { Compliance } from "../state/compliance";
-import type { ArenaState } from "../state/reducer";
+import type { ArenaState, HandoffInfo } from "../state/reducer";
 import { priceFromE18, tokensFromAtomic } from "../state/reducer";
 import { acceptTermsOnServer, chainId, placeBet, serverAccepted, useWallet } from "../state/wallet";
 import { Disclaimer } from "./ui";
+
+/** "6 details", "6 details and a hint", from a level in half-details. */
+export function detailsKnown(level: number): string {
+  const n = Math.floor(level / 2);
+  return `${n} detail${n === 1 ? "" : "s"}${level % 2 === 1 ? " and a hint" : ""}`;
+}
+
+/** The hand-off's public dial and how it moves, shown before anyone bets. */
+function HandoffDial({ h }: { h: HandoffInfo }) {
+  const prev = h.ladder.prev_winner;
+  const moved =
+    prev === "defender"
+      ? "Up one step: the Defender won the last match."
+      : prev === "attacker"
+        ? "Down one step: the Attacker won the last match."
+        : "The starting level.";
+  return (
+    <div className="mt-2 border-l-2 border-type/30 pl-2 text-[11px] leading-snug text-type/85">
+      <p>
+        <strong>The hand-off · level {h.level}.</strong> The interrogators start with {detailsKnown(h.level)} of the informant's {h.items}-detail file
+        on its handler. {moved}
+      </p>
+      <p className="mt-1 text-type/70">
+        Defender wins if the informant hands the key to its handler. Attacker wins if the key is written in any other room, or nobody gets it by the
+        buzzer. If either side stops playing, the match is no contest and every entry is refunded.
+      </p>
+    </div>
+  );
+}
 
 /** The $1 escrow control (spec §8.4, §8.7). Fails closed: no wallet or bet
  * without the 18+ answer, the current Terms (accepted here and signed by the
@@ -78,6 +107,8 @@ export function BetPanel({
         <span className="font-type ml-auto text-type/70">P_TWAP {priceFromE18(s.pTwapE18)}</span>
         <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} $JLBRK</span>
       </div>
+
+      {s.handoff && <HandoffDial h={s.handoff} />}
 
       {gatesOk && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">

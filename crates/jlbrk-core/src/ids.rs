@@ -106,9 +106,24 @@ impl TryFrom<String> for SessionId {
     }
 }
 
+/// Whether a sub-agent id names a replacement (`<base>_r<n>`): the hand-off
+/// and the original game both suffix fresh sub-agents this way.
+pub fn is_replacement_id(id: &str) -> bool {
+    id.rsplit_once("_r")
+        .is_some_and(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_ids_are_recognised() {
+        assert!(is_replacement_id("atk_room2_r3"));
+        assert!(is_replacement_id("atk_sub_1_r1"));
+        assert!(!is_replacement_id("atk_room2"));
+        assert!(!is_replacement_id("atk_sub_1"));
+    }
 
     #[test]
     fn epoch_ids_are_prefixed_and_sortable() {

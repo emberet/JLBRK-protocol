@@ -17,6 +17,25 @@
       ],
       "port": 8787,
       "url": "http://127.0.0.1:8787"
+    },
+    {
+      "name": "jlbrk-handoff-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "JLBRK_CLUSTER_CONFIG=data/handoff-demo/cluster.toml",
+        "cargo",
+        "run",
+        "-q",
+        "-p",
+        "jlbrk-api",
+        "--",
+        "--demo",
+        "--fast",
+        "--port",
+        "8790"
+      ],
+      "port": 8790,
+      "url": "http://127.0.0.1:8790"
     }
   ]
 }

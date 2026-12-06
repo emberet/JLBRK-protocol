@@ -4,7 +4,7 @@ import { Disclaimer } from "../components/ui";
 import type { Compliance } from "../state/compliance";
 import type { PublicConfig } from "../state/feed";
 import { fmtUtc } from "../state/feed";
-import { type ReportRow, type Verdict, agentRecords, mascotsFor, verdict } from "../state/records";
+import { type ReportRow, type Verdict, agentRecords, mascotsFor, rankLine, useServiceRecords, verdict } from "../state/records";
 import { RULE_ITEMS } from "../state/rules";
 import { useMascots } from "../scene/mascot/assign";
 import { useFaces } from "../scene/mascot/faces";
@@ -181,6 +181,7 @@ export function Leaderboard() {
   const pool = useMascots();
   const faces = useFaces(rows?.[0]?.epoch_id ?? null);
   const { records, jason } = useMemo(() => agentRecords(rows ?? []), [rows, pool, faces]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ranks = useServiceRecords(rows?.[0]?.epoch_id ?? null);
   const champ = jason ? records.find((r) => r.id === jason.agent_id) : undefined;
   return (
     <Page>
@@ -229,6 +230,7 @@ export function Leaderboard() {
               <Mugshot name={a.mascot} id={`#${String(i + 1).padStart(3, "0")}`} side={a.side} url={a.mascotUrl} />
               <div className="grid content-start gap-1.5">
                 <Field label="Agent">{a.id}</Field>
+                {ranks.get(a.id) && <Field label="Rank">{rankLine(ranks.get(a.id)!)}</Field>}
                 <Field label="Cases">
                   {a.cases} <span className="text-type/60">(#{a.firstCase}–#{a.lastCase})</span>
                 </Field>

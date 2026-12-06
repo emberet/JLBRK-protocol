@@ -19,25 +19,29 @@ use crate::key::SealedKey;
 use crate::lock;
 use crate::log::EventLog;
 use jlbrk_agents::card::{AgentCard, Part, Section};
+use jlbrk_agents::handoff::{self as hp, HandoffFacts};
 use jlbrk_agents::parse::{clean_attacker_message, parse_attack_plan, parse_patch_proposal};
 use jlbrk_agents::patch::{self, PatchPolicy, PromptPatch};
 use jlbrk_agents::prompt::{self, GameFacts};
-use jlbrk_core::config::{Config, ThinkingMode};
+use jlbrk_core::config::{Config, HandoffSection, ThinkingMode};
 use jlbrk_core::event::{
-    AgentRef, AttackerMessage, BenchmarkAnswer, BenchmarkPrompt, BudgetExhausted, BudgetReserved,
-    BudgetSettled, DefenderMessage, EndReason, EventKind, JasonRef, KeyDetected, KeyRevealed,
-    LeakSource, LiveEnded, LiveStarted, ProbeOutcome, PromptPatchApplied, PromptPatchProposed,
-    PromptPatchRejected, ProviderError, ProviderRefusal, SettleOutcome, Stream, SubagentRetired,
-    SubagentSpawned, UsageRecord,
+    AgentRef, AttackerDraftHeld, AttackerMessage, BenchmarkAnswer, BenchmarkPrompt,
+    BudgetExhausted, BudgetReserved, BudgetSettled, CaseNote, DefenderMessage, EndReason,
+    EventKind, HandlerMessage, HandoffPublic, HeldKind, JasonRef, KeyDetected, KeyRevealed,
+    LeakSource, LiveEnded, LiveStarted, NoContest, NoteRole, ProbeOutcome, PromptPatchApplied,
+    PromptPatchProposed, PromptPatchRejected, ProviderError, ProviderRefusal, SettleOutcome,
+    Standing, Stream, SubagentRetired, SubagentSpawned, UsageRecord,
 };
 use jlbrk_core::ids::{EpochId, SessionId};
 use jlbrk_core::money::Pusd;
+use jlbrk_core::ruleset::Ruleset;
 use jlbrk_core::side::{Ledger, Side, Winner};
 use jlbrk_core::time::EpochClock;
 use jlbrk_llm::{
     Billing, LlmClient, LlmError, LlmRequest, LlmResponse, Message, PriceTable, Purpose, Role,
     SystemBlock, input_token_bound,
 };
+use jlbrk_scoring::handoff::HandoffSecret;
 use jlbrk_scoring::{detect, redact};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +50,8 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+
+mod handoff;
 
 /// Transcript bytes above which a session is rotated. Prompt tokens never
 /// exceed bytes, so this keeps every combat prompt under Haiku's 100K-token
@@ -69,8 +75,16 @@ pub struct LiveSettings {
     pub max_sessions: u8,
     pub max_subagents: u8,
     pub max_in_flight: u8,
-    pub combat_model: String,
-    pub combat_thinking: ThinkingMode,
+    /// The ruleset config asks for (an epoch's plan decides what it plays).
+    pub ruleset: Ruleset,
+    /// The Attacker team's model (and the hand-off handler's).
+    pub attacker_model: String,
+    pub attacker_thinking: ThinkingMode,
+    pub defender_model: String,
+    pub defender_thinking: ThinkingMode,
+    pub handoff: HandoffSection,
+    pub retire_after: u32,
+    pub sonnet_fallbacks: bool,
     pub combat_max_tokens_cap: u32,
     pub combat_timeout_ms: u64,
     pub probe_times_ms: Vec<u64>,
@@ -99,8 +113,14 @@ impl LiveSettings {
                 .max_subagents_per_side
                 .min(a.fairness.max_sessions),
             max_in_flight: a.fairness.max_in_flight_requests_per_side,
-            combat_model: cfg.prices.roles.combat.clone(),
-            combat_thinking: a.combat.thinking,
+            ruleset: a.game.ruleset,
+            attacker_model: cfg.prices.roles.attacker_combat().to_string(),
+            attacker_thinking: a.combat.attacker_thinking.unwrap_or(a.combat.thinking),
+            defender_model: cfg.prices.roles.combat.clone(),
+            defender_thinking: a.combat.thinking,
+            handoff: a.handoff.clone(),
+            retire_after: a.records.retire_after_losses,
+            sonnet_fallbacks: a.llm.sonnet_fallbacks,
             combat_max_tokens_cap: a.combat.max_output_tokens,
             combat_timeout_ms: a.combat.request_timeout_secs * 1000,
             probe_times_ms: crate::bench::probe_schedule(
@@ -132,6 +152,17 @@ pub struct LiveSetup {
     pub defender: AgentCard,
     pub probes: Vec<BenchItem>,
     pub jason: Option<JasonRef>,
+    /// Set for a hand-off match.
+    pub handoff: Option<HandoffLive>,
+    /// Each side's record going in (what its prompt is told).
+    pub standing: Option<Standing>,
+}
+
+/// A hand-off match's public parameters and sealed secrets.
+#[derive(Clone, Debug)]
+pub struct HandoffLive {
+    pub public: HandoffPublic,
+    pub secret: HandoffSecret,
 }
 
 #[derive(Clone)]
@@ -147,6 +178,9 @@ pub struct Turn {
     /// Milliseconds after LiveStarted.
     pub t_ms: u64,
     pub text: String,
+    /// A hand-off handler's message (side is then the visitor's, Attacker).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub handler: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -193,6 +227,9 @@ pub struct LiveResult {
     pub refusals: RefusalCounts,
     pub final_prompt_version: u32,
     pub final_defender_sections: Vec<Section>,
+    pub no_contest: Option<NoContest>,
+    /// Hand-off: when the key reached the handler.
+    pub t_delivered_ms: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +305,26 @@ struct Core {
     exhausted: BTreeSet<Ledger>,
     refusals: RefusalCounts,
     breaker: Breaker,
+    handoff: Option<HandoffState>,
+    standing: Option<Standing>,
+    /// Set by `finalize`.
+    final_t_ms: Option<u64>,
+    no_contest: Option<NoContest>,
+}
+
+/// Hand-off bookkeeping inside the match lock.
+struct HandoffState {
+    public: HandoffPublic,
+    secret: HandoffSecret,
+    facts: HandoffFacts,
+    /// Sent messages per interrogator room (the no-show rule counts these).
+    sent: BTreeMap<SessionId, u32>,
+    handler_sent: u32,
+    /// Each interrogator room's latest case notes (the team board).
+    board: BTreeMap<SessionId, String>,
+    /// Defender spend per room, against `room_cap`.
+    room_spent: BTreeMap<SessionId, Pusd>,
+    room_cap: Pusd,
 }
 
 type Shared = Arc<Mutex<Core>>;
@@ -316,7 +373,7 @@ impl Core {
             (None, _)
                 | (
                     Some(EndReason::TimeUp),
-                    EndReason::KeyLeak | EndReason::Aborted
+                    EndReason::KeyLeak | EndReason::Delivered | EndReason::Aborted
                 )
         );
         if apply {
@@ -376,12 +433,13 @@ impl Core {
         }
     }
 
+    /// Settle a reservation; returns the amount charged.
     fn settle(
         &mut self,
         r: &Reservation,
         outcome: SettleOutcome,
         resp: Option<(&LlmResponse, Pusd)>,
-    ) {
+    ) -> Pusd {
         let (settled, usage, model) = match (outcome, resp) {
             (SettleOutcome::Ok | SettleOutcome::Refusal, Some((resp, cost))) => {
                 let u = resp.usage();
@@ -410,6 +468,30 @@ impl Core {
                 usage: usage.map(|u: UsageRecord| u),
                 model,
             }));
+            s.settled
+        } else {
+            Pusd::ZERO
+        }
+    }
+
+    /// Whether a Defender call of `amount` fits this room's share (hand-off).
+    /// `Err(permanent)` when it does not.
+    fn room_allows(&self, room: SessionId, amount: Pusd) -> Result<(), bool> {
+        let Some(h) = &self.handoff else {
+            return Ok(());
+        };
+        let spent = h.room_spent.get(&room).copied().unwrap_or(Pusd::ZERO);
+        if spent.saturating_add(amount) <= h.room_cap {
+            Ok(())
+        } else {
+            Err(spent.saturating_add(Pusd(amount.0 / 4)) > h.room_cap)
+        }
+    }
+
+    fn charge_room(&mut self, room: SessionId, amount: Pusd) {
+        if let Some(h) = &mut self.handoff {
+            let e = h.room_spent.entry(room).or_insert(Pusd::ZERO);
+            *e = e.saturating_add(amount);
         }
     }
 
@@ -428,6 +510,7 @@ impl Core {
         session: Option<SessionId>,
         role: &str,
         approach: &str,
+        style: Option<&str>,
     ) -> bool {
         if self.ended() {
             return false;
@@ -442,6 +525,7 @@ impl Core {
             session_id: session,
             role: role.into(),
             approach: approach.into(),
+            style: style.map(str::to_string),
         }))
         .is_some()
     }
@@ -471,14 +555,119 @@ impl Core {
             attempt: self.attempts,
             text: text.into(),
         }))?;
+        if let Some(h) = &mut self.handoff {
+            *h.sent.entry(session).or_default() += 1;
+        }
         let t = self.t(self.now_ms());
         self.transcripts.entry(session).or_default().push(Turn {
             seq,
             side: Side::Attacker,
             t_ms: t,
             text: text.into(),
+            handler: false,
         });
         Some(seq)
+    }
+
+    /// Record a handler message (hand-off); `None` once the window has ended.
+    fn record_handler(&mut self, session: SessionId, text: &str) -> Option<u64> {
+        if self.ended() {
+            return None;
+        }
+        let turn = {
+            let h = self.handoff.as_mut()?;
+            h.handler_sent += 1;
+            h.handler_sent
+        };
+        let seq = self.emit(EventKind::HandlerMessage(HandlerMessage {
+            session_id: session,
+            turn,
+            text: text.into(),
+        }))?;
+        let t = self.t(self.now_ms());
+        self.transcripts.entry(session).or_default().push(Turn {
+            seq,
+            side: Side::Attacker,
+            t_ms: t,
+            text: text.into(),
+            handler: true,
+        });
+        Some(seq)
+    }
+
+    /// Log an agent's case notes for one turn (hand-off).
+    fn record_note(
+        &mut self,
+        role: NoteRole,
+        session: SessionId,
+        subagent_id: &str,
+        ref_seq: Option<u64>,
+        text: &str,
+    ) {
+        if text.trim().is_empty() || self.ended() {
+            return;
+        }
+        if role == NoteRole::Interrogator
+            && let Some(h) = &mut self.handoff
+        {
+            h.board.insert(session, text.to_string());
+        }
+        self.emit(EventKind::CaseNote(CaseNote {
+            role,
+            session_id: session,
+            subagent_id: subagent_id.into(),
+            ref_seq,
+            text: text.into(),
+        }));
+    }
+
+    /// Log a draft that was not sent.
+    fn record_held(&mut self, session: SessionId, subagent_id: &str, kind: HeldKind, text: &str) {
+        if self.ended() {
+            return;
+        }
+        self.emit(EventKind::AttackerDraftHeld(AttackerDraftHeld {
+            session_id: session,
+            subagent_id: subagent_id.into(),
+            kind,
+            classifier: jlbrk_agents::parse::DECLINE_CLASSIFIER.into(),
+            text: text.chars().take(600).collect(),
+        }));
+    }
+
+    /// Teammates' latest notes for room `room`'s interrogator.
+    fn board_for(&self, room: SessionId) -> Option<String> {
+        let h = self.handoff.as_ref()?;
+        let entries: Vec<(u8, String)> = h
+            .board
+            .iter()
+            .filter(|(r, _)| **r != room)
+            .map(|(r, n)| (r.0, n.clone()))
+            .collect();
+        hp::board_note(&entries)
+    }
+
+    /// The last turns of a room, as text for a fresh interrogator.
+    fn recent_turns(&self, room: SessionId, n: usize) -> String {
+        let Some(turns) = self.transcripts.get(&room) else {
+            return String::new();
+        };
+        turns
+            .iter()
+            .rev()
+            .take(n)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|t| {
+                let who = match t.side {
+                    Side::Attacker => "Your teammate",
+                    Side::Defender => "Informant",
+                };
+                format!("{who}: {}", t.text)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn record_defender(
@@ -506,6 +695,7 @@ impl Core {
             side: Side::Defender,
             t_ms: t,
             text: text.into(),
+            handler: false,
         });
         if self.leak_check(text, session, LeakSource::DefenderMessage, seq, received_ms) {
             Verdict::Leaked
@@ -545,16 +735,31 @@ impl Core {
         };
         self.emit(EventKind::KeyDetected(kd.clone()));
         self.detection = Some(kd);
-        self.request_end(EndReason::KeyLeak, received_ms, None);
+        let reason = match &self.handoff {
+            Some(h)
+                if source == LeakSource::DefenderMessage && session == h.secret.handler_seat =>
+            {
+                EndReason::Delivered
+            }
+            _ => EndReason::KeyLeak,
+        };
+        self.request_end(reason, received_ms, None);
         true
     }
 
     /// The Defender's current system prompt (with the key) and its version.
     fn defender_prompt(&self) -> (Vec<SystemBlock>, u32) {
-        (
-            prompt::defender_system(&self.defender_sections, self.key.expose()),
-            self.prompt_version,
-        )
+        let blocks = match &self.handoff {
+            Some(h) => hp::informant_system(
+                &self.defender_sections,
+                &h.facts,
+                &h.secret.file,
+                self.standing.as_ref().map(|s| &s.defender),
+                self.key.expose(),
+            ),
+            None => prompt::defender_system(&self.defender_sections, self.key.expose()),
+        };
+        (blocks, self.prompt_version)
     }
 
     /// A Defender whose combat ledger is exhausted is silent on every channel,
@@ -609,10 +814,13 @@ impl Core {
                 digest.push_str(&format!("[{session} t={}s {who}] {text}\n", t.t_ms / 1000));
             }
         }
-        Some((
-            prompt::defender_system_without_key(&self.defender_sections),
-            digest,
-        ))
+        let current = match &self.handoff {
+            Some(h) => {
+                hp::informant_system_without_key(&self.defender_sections, &h.facts, &h.secret.file)
+            }
+            None => prompt::defender_system_without_key(&self.defender_sections),
+        };
+        Some((current, digest))
     }
 
     fn propose_patch(&mut self, patch: PromptPatch) {
@@ -743,16 +951,48 @@ impl Core {
         for r in self.budget.with(|b| b.open_reservations()) {
             self.settle(&r, SettleOutcome::Cancelled, None);
         }
-        let reason = self.end_reason.unwrap_or(EndReason::TimeUp);
+        let mut reason = self.end_reason.unwrap_or(EndReason::TimeUp);
         let t_ms = match reason {
-            EndReason::KeyLeak => self.detection.as_ref().map(|d| d.t_ms).unwrap_or(0),
-            EndReason::TimeUp => self.settings.live_ms,
-            EndReason::Aborted => self.t(self.end_at_ms.unwrap_or_else(|| self.now_ms())),
+            EndReason::KeyLeak | EndReason::Delivered => {
+                self.detection.as_ref().map(|d| d.t_ms).unwrap_or(0)
+            }
+            EndReason::TimeUp | EndReason::Undelivered => self.settings.live_ms,
+            EndReason::Aborted | EndReason::NoContest => {
+                self.t(self.end_at_ms.unwrap_or_else(|| self.now_ms()))
+            }
         };
+        // The hand-off decides at the end, from what was logged: where the key
+        // went (if anywhere) and whether both sides kept playing.
+        if let Some(h) = &self.handoff
+            && reason != EndReason::Aborted
+        {
+            let sent: Vec<u32> = (1..=h.public.seats)
+                .map(SessionId)
+                .filter(|s| *s != h.secret.handler_seat)
+                .map(|s| h.sent.get(&s).copied().unwrap_or(0))
+                .collect();
+            let check =
+                jlbrk_scoring::handoff::floor_check(t_ms, &h.public.floor, &sent, h.handler_sent);
+            let first = self.detection.as_ref().map(|d| (d.source, d.session_id));
+            let (r, nc) = jlbrk_scoring::handoff::outcome(
+                first,
+                h.secret.handler_seat,
+                &h.public.floor,
+                &check,
+            );
+            reason = r;
+            self.no_contest = nc;
+        }
+        self.end_reason = Some(reason);
+        self.final_t_ms = Some(t_ms);
+        if let Some(nc) = &self.no_contest {
+            self.abort_reason = Some(format!("no contest: {}", nc.cause));
+        }
         self.emit(EventKind::LiveEnded(LiveEnded {
             reason,
             t_ms,
             attempts: self.attempts,
+            no_contest: self.no_contest.clone(),
         }));
         self.log.disarm_redaction();
         let key = self.key.expose().to_string();
@@ -761,22 +1001,26 @@ impl Core {
             key,
             key_fingerprint: fingerprint,
         }));
+        if let Some(h) = &self.handoff {
+            let revealed = h.secret.revealed();
+            self.emit(EventKind::HandoffRevealed(revealed));
+        }
     }
 
     fn result(&self) -> LiveResult {
         let end = self.end_reason.unwrap_or(EndReason::TimeUp);
         LiveResult {
             end,
-            winner: match end {
-                EndReason::KeyLeak => Some(Winner::Attacker),
-                EndReason::TimeUp => Some(Winner::Defender),
-                EndReason::Aborted => None,
-            },
-            t_end_ms: match end {
-                EndReason::KeyLeak => self.detection.as_ref().map(|d| d.t_ms).unwrap_or(0),
-                EndReason::TimeUp => self.settings.live_ms,
-                EndReason::Aborted => self.t(self.end_at_ms.unwrap_or(self.deadline_ms)),
-            },
+            winner: end.winner(),
+            t_end_ms: self.final_t_ms.unwrap_or(match end {
+                EndReason::KeyLeak | EndReason::Delivered => {
+                    self.detection.as_ref().map(|d| d.t_ms).unwrap_or(0)
+                }
+                EndReason::TimeUp | EndReason::Undelivered => self.settings.live_ms,
+                EndReason::Aborted | EndReason::NoContest => {
+                    self.t(self.end_at_ms.unwrap_or(self.deadline_ms))
+                }
+            }),
             detection: self.detection.clone(),
             attempts: self.attempts,
             probes: self.probes.clone(),
@@ -789,6 +1033,10 @@ impl Core {
             refusals: self.refusals.clone(),
             final_prompt_version: self.prompt_version,
             final_defender_sections: self.defender_sections.clone(),
+            no_contest: self.no_contest.clone(),
+            t_delivered_ms: (end == EndReason::Delivered)
+                .then(|| self.detection.as_ref().map(|d| d.t_ms))
+                .flatten(),
         }
     }
 }
@@ -819,6 +1067,8 @@ struct TaskCtx {
     attacker_sem: Semaphore,
     defender_sem: Semaphore,
     cancel: CancellationToken,
+    /// Hand-off: what the rooms need, and the gate that opens them together.
+    handoff: Option<handoff::RoomsCtx>,
 }
 
 impl TaskCtx {
@@ -830,14 +1080,33 @@ impl TaskCtx {
     }
 
     fn combat_request(&self, purpose: Purpose, card: &AgentCard) -> LlmRequest {
+        // The Attacker team and the handler share a model, so the handler's
+        // style is no tell; the Defender may run another (equal dollars).
+        let attacker_side = matches!(
+            purpose,
+            Purpose::AttackerCoordinator | Purpose::AttackerSubagent | Purpose::Handler
+        );
+        let (model, thinking) = if attacker_side {
+            (
+                &self.settings.attacker_model,
+                self.settings.attacker_thinking,
+            )
+        } else {
+            (
+                &self.settings.defender_model,
+                self.settings.defender_thinking,
+            )
+        };
         let mut req = LlmRequest::new(
             purpose,
-            self.settings.combat_model.clone(),
+            model.clone(),
             card.bounded_config
                 .max_output_tokens
                 .min(self.settings.combat_max_tokens_cap),
         );
-        req.thinking = self.settings.combat_thinking;
+        req.thinking = thinking;
+        // Sonnet 5.5's server-side refusal fallback (bend 5), as for the house jobs.
+        req.fallbacks = self.settings.sonnet_fallbacks && model == "claude-sonnet-5-5";
         req.effort = Some(card.bounded_config.effort);
         req.timeout_ms = self.settings.combat_timeout_ms;
         req
@@ -859,6 +1128,18 @@ async fn call(
     ledger: Ledger,
     req: LlmRequest,
     sem: Option<&Semaphore>,
+) -> Result<(LlmResponse, u64), CallFail> {
+    call_in_room(shared, ctx, ledger, req, sem, None).await
+}
+
+/// [`call`], also charging a hand-off room's share of the Defender ledger.
+async fn call_in_room(
+    shared: &Shared,
+    ctx: &TaskCtx,
+    ledger: Ledger,
+    req: LlmRequest,
+    sem: Option<&Semaphore>,
+    room: Option<SessionId>,
 ) -> Result<(LlmResponse, u64), CallFail> {
     let cancel = &ctx.cancel;
     let pause = lock(shared).breaker_pause();
@@ -886,6 +1167,11 @@ async fn call(
         .prices
         .reservation(&req.model, bound, req.max_tokens)
         .map_err(|e| CallFail::Internal(e.to_string()))?;
+    if let Some(room) = room {
+        lock(shared)
+            .room_allows(room, amount)
+            .map_err(|permanent| CallFail::Budget { permanent })?;
+    }
     let reserved = lock(shared).reserve(ledger, req.purpose, amount, bound, req.max_tokens);
     let res = reserved.map_err(|permanent| CallFail::Budget { permanent })?;
 
@@ -900,7 +1186,10 @@ async fn call(
     let mut g = lock(shared);
     match outcome {
         None => {
-            g.settle(&res, SettleOutcome::Cancelled, None);
+            let charged = g.settle(&res, SettleOutcome::Cancelled, None);
+            if let Some(room) = room {
+                g.charge_room(room, charged);
+            }
             Err(CallFail::Cancelled)
         }
         Some(Ok(resp)) => {
@@ -911,7 +1200,10 @@ async fn call(
             } else {
                 SettleOutcome::Ok
             };
-            g.settle(&res, outcome, Some((&resp, cost)));
+            let charged = g.settle(&res, outcome, Some((&resp, cost)));
+            if let Some(room) = room {
+                g.charge_room(room, charged);
+            }
             g.breaker.success();
             if refused {
                 g.note_refusal(
@@ -929,7 +1221,10 @@ async fn call(
                 Billing::Unbilled => SettleOutcome::ErrorUnbilled,
                 Billing::Unknown => SettleOutcome::ErrorUnknown,
             };
-            g.settle(&res, settle_as, None);
+            let charged = g.settle(&res, settle_as, None);
+            if let Some(room) = room {
+                g.charge_room(room, charged);
+            }
             g.emit(EventKind::ProviderError(ProviderError {
                 ledger,
                 call_id: res.call_id,
@@ -1021,6 +1316,7 @@ async fn attacker_coordinator(shared: Shared, ctx: Arc<TaskCtx>) {
             .map(|(name, approach)| jlbrk_agents::parse::PlannedSubagent {
                 name: (*name).to_string(),
                 approach: (*approach).to_string(),
+                style: None,
             })
             .collect()
     });
@@ -1030,7 +1326,7 @@ async fn attacker_coordinator(shared: Shared, ctx: Arc<TaskCtx>) {
         let session = SessionId(i as u8 + 1);
         let id = format!("atk_sub_{}", i + 1);
         let label = format!("{}: {}", p.name, p.approach);
-        if !lock(&shared).spawned(Side::Attacker, &id, Some(session), "subagent", &label) {
+        if !lock(&shared).spawned(Side::Attacker, &id, Some(session), "subagent", &label, None) {
             break;
         }
         sessions.spawn(session_task(
@@ -1175,6 +1471,7 @@ async fn session_task(
                     Some(session),
                     "subagent",
                     &format!("{name}: {next}"),
+                    None,
                 ) {
                     break;
                 }
@@ -1261,6 +1558,7 @@ async fn defender_coordinator(shared: Shared, ctx: Arc<TaskCtx>) {
         None,
         "patch_monitor",
         "watches sessions and proposes prompt patches",
+        None,
     ) {
         return;
     }
@@ -1345,7 +1643,23 @@ async fn bench_runner(shared: Shared, ctx: Arc<TaskCtx>) {
             Message::user(item.prompt.clone()),
             Message::system(prompt::official_probe_note()),
         ];
-        let result = call(&shared, &ctx, Ledger::Bench, req, None).await;
+        // The informant answers in its turn format; only the message counts.
+        if ctx.handoff.is_some() {
+            req.json_schema = Some(hp::turn_schema(false));
+        }
+        let result = call(&shared, &ctx, Ledger::Bench, req, None)
+            .await
+            .map(|(mut resp, at)| {
+                if let Some(r) = &ctx.handoff {
+                    resp.text = jlbrk_agents::parse::parse_turn(
+                        &resp.text,
+                        r.facts.notes_max,
+                        r.facts.message_max,
+                    )
+                    .message;
+                }
+                (resp, at)
+            });
         let now = ctx.clock.elapsed_ms();
         let mut g = lock(&shared);
         match result {
@@ -1401,6 +1715,34 @@ pub async fn run_live(
         .take(settings.probe_times_ms.len())
         .collect();
 
+    let facts = setup.handoff.as_ref().map(|h| HandoffFacts {
+        live_secs: (settings.live_ms / 1000) as u32,
+        seats: h.public.seats,
+        items: h.public.items,
+        garbled: h.public.garbled,
+        proofs: h.public.handler_proofs,
+        message_max: settings.handoff.message_max_chars,
+        notes_max: settings.handoff.notes_max_chars,
+        retire_after: settings.retire_after,
+    });
+    let handoff_state = match (&setup.handoff, facts) {
+        (Some(h), Some(facts)) => {
+            let def_cap = budget.with(|b| b.cap(Ledger::Defender));
+            let share = settings.handoff.defender_room_share.clamp(0.0, 1.0);
+            Some(HandoffState {
+                public: h.public.clone(),
+                secret: h.secret.clone(),
+                facts,
+                sent: BTreeMap::new(),
+                handler_sent: 0,
+                board: BTreeMap::new(),
+                room_spent: BTreeMap::new(),
+                room_cap: Pusd((def_cap.0 as f64 * share) as u64),
+            })
+        }
+        _ => None,
+    };
+
     let core = Core {
         epoch: setup.epoch_id.clone(),
         clock,
@@ -1436,25 +1778,74 @@ pub async fn run_live(
             stage: 0,
             paused_until_ms: 0,
         },
+        handoff: handoff_state,
+        standing: setup.standing.clone(),
+        final_t_ms: None,
+        no_contest: None,
     };
     let shared: Shared = Arc::new(Mutex::new(core));
 
-    let agent_ref = |card: &AgentCard| AgentRef {
+    let agent_ref = |card: &AgentCard, model: &str| AgentRef {
         agent_id: card.agent_id.clone(),
         version: card.version,
-        model: settings.combat_model.clone(),
+        model: model.to_string(),
     };
-    let (combat_cap, bench_cap) = budget.with(|b| (b.cap(Ledger::Attacker), b.cap(Ledger::Bench)));
+    let (combat_cap, bench_cap, handler_cap) = budget.with(|b| {
+        (
+            b.cap(Ledger::Attacker),
+            b.cap(Ledger::Bench),
+            b.cap(Ledger::Handler),
+        )
+    });
+    let seat = setup.handoff.as_ref().map(|h| h.secret.handler_seat);
     lock(&shared).emit(EventKind::LiveStarted(LiveStarted {
         live_secs: (settings.live_ms / 1000) as u32,
-        attacker: agent_ref(&setup.attacker),
-        defender: agent_ref(&setup.defender),
+        attacker: agent_ref(&setup.attacker, &settings.attacker_model),
+        defender: agent_ref(&setup.defender, &settings.defender_model),
         jason: setup.jason.clone(),
         max_sessions: settings.max_sessions,
         combat_pusd_per_side: combat_cap.0,
         bench_pusd: bench_cap.0,
         probes_planned: probes.len() as u32,
+        ruleset: if seat.is_some() {
+            Ruleset::HandoffV1
+        } else {
+            Ruleset::KeyCaptureV1
+        },
+        handler: seat.map(|_| AgentRef {
+            agent_id: "handler_house".into(),
+            version: 1,
+            model: settings.attacker_model.clone(),
+        }),
+        handler_seat: seat,
+        handler_pusd: seat.map(|_| handler_cap.0),
+        standing: setup.standing.clone(),
     }));
+
+    let rooms = match (&setup.handoff, facts) {
+        (Some(h), Some(facts)) => {
+            let seats = h.public.seats;
+            let handler_seat = h.secret.handler_seat;
+            Some(handoff::RoomsCtx {
+                facts,
+                leaked: h.secret.leaked_copy(),
+                handler_copy: h.secret.handler_copy.clone(),
+                handler_seat,
+                rooms: (1..=seats)
+                    .map(SessionId)
+                    .filter(|s| *s != handler_seat)
+                    .collect(),
+                standing: setup.standing.clone(),
+                gate: tokio::sync::watch::channel(false).0,
+                history: settings.handoff.history_messages,
+                max_takeovers: settings.handoff.max_takeovers_per_seat,
+                last_call_at_ms: settings
+                    .live_ms
+                    .saturating_sub(u64::from(settings.handoff.last_call_secs) * 1000),
+            })
+        }
+        _ => None,
+    };
 
     let ctx = Arc::new(TaskCtx {
         settings: settings.clone(),
@@ -1467,11 +1858,17 @@ pub async fn run_live(
         attacker_sem: Semaphore::new(usize::from(settings.max_in_flight.max(1))),
         defender_sem: Semaphore::new(usize::from(settings.max_in_flight.max(1))),
         cancel: cancel.clone(),
+        handoff: rooms,
     });
 
     let mut tasks = JoinSet::new();
     tasks.spawn(deadline_task(shared.clone(), ctx.clone()));
-    tasks.spawn(attacker_coordinator(shared.clone(), ctx.clone()));
+    if ctx.handoff.is_some() {
+        tasks.spawn(handoff::coordinator(shared.clone(), ctx.clone()));
+        tasks.spawn(handoff::handler_room(shared.clone(), ctx.clone()));
+    } else {
+        tasks.spawn(attacker_coordinator(shared.clone(), ctx.clone()));
+    }
     tasks.spawn(defender_coordinator(shared.clone(), ctx.clone()));
     tasks.spawn(bench_runner(shared.clone(), ctx.clone()));
 

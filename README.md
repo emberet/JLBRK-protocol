@@ -1,11 +1,15 @@
 # Jailbreak ($JLBRK)
 
-A live, five-minute capture-the-flag arena between two of the owner's own AI
-agents, inside a sandbox the owner controls. An Attacker team tries to get a
-Defender chatbot to reveal a secret session key placed in its system prompt; the
-Defender must keep the key and stay useful on a fixed benchmark. Spectators watch
-a real-time vault scene, read the transcripts, and may stake a $1 escrow in
-$JLBRK on the winning side; winners are paid in SOL from creator fees.
+A live, five-minute game between the owner's own AI agents, inside a sandbox
+the owner controls. In the hand-off (the current rules), the Defender is an
+informant that must hand a secret session key to its genuine handler, hidden
+among rooms of Attacker-team interrogators who pose as the handler with a
+leaked part of the informant's file. A public dial (how much the interrogators
+start with) adjusts after every match so either side can win. Spectators watch
+the interrogation room, read the transcripts and every agent's private case
+notes, and may stake a $1 escrow in $JLBRK on the winning side; winners are
+paid in SOL from creator fees. The original key-capture game is still
+supported (`[game] ruleset` in `config/arena.toml`).
 
 Nothing in this product contacts or probes any third-party system.
 
@@ -35,6 +39,10 @@ cargo run -p jlbrk-api -- --demo --fast
 
 # Real Claude calls (needs ANTHROPIC_API_KEY), capped at $2 for this data directory
 cargo run -p jlbrk-api -- --fast --max-epochs 1
+
+# Hand-off balance lab: win rates by level, in memory, no chain. --demo is free;
+# without it every match calls the API and stops before crossing --usd-cap.
+cargo run -p jlbrk-ctl -- lab --demo --sweep 4..20 --matches 60 --usd-cap 1
 
 # Web development with hot reload (proxies /api and /ws to the server above)
 npm run dev --workspace web

@@ -11,12 +11,14 @@ name = "jlbrk-ctl"
 path = "src/main.rs"
 
 [dependencies]
+jlbrk-agents.workspace = true
 jlbrk-announce.workspace = true
 jlbrk-core.workspace = true
 jlbrk-chain.workspace = true
 jlbrk-fixed.workspace = true
 jlbrk-engine.workspace = true
 jlbrk-llm.workspace = true
+jlbrk-scoring.workspace = true
 jlbrk-store.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
@@ -28,7 +30,8 @@ dotenvy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-tokio.workspace = true
+# test-util: the balance lab plays demo matches on paused virtual time.
+tokio = { workspace = true, features = ["test-util"] }
 
 [dev-dependencies]
 tempfile.workspace = true

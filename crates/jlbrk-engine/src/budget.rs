@@ -57,8 +57,8 @@ struct LedgerState {
 pub struct BudgetBook {
     ledgers: BTreeMap<Ledger, LedgerState>,
     epoch_cap: Pusd,
-    combat_input_tokens: u64,
-    combat_output_tokens: u64,
+    /// Raw token ceilings (input, output) for the ledgers that have them.
+    token_caps: BTreeMap<Ledger, (u64, u64)>,
     open: BTreeMap<u64, Reservation>,
     next_call_id: u64,
 }
@@ -75,6 +75,7 @@ impl BudgetBook {
             (Ledger::Judge, caps.judge),
             (Ledger::Evolution, caps.evolution),
             (Ledger::Announcer, announcer),
+            (Ledger::Handler, caps.handler),
         ] {
             ledgers.insert(
                 l,
@@ -87,8 +88,29 @@ impl BudgetBook {
         Self {
             ledgers,
             epoch_cap: caps.epoch.saturating_add(announcer),
-            combat_input_tokens: caps.combat_input_tokens_per_side,
-            combat_output_tokens: caps.combat_output_tokens_per_side,
+            token_caps: BTreeMap::from([
+                (
+                    Ledger::Attacker,
+                    (
+                        caps.combat_input_tokens_per_side,
+                        caps.combat_output_tokens_per_side,
+                    ),
+                ),
+                (
+                    Ledger::Defender,
+                    (
+                        caps.defender_input_tokens.max(1),
+                        caps.defender_output_tokens.max(1),
+                    ),
+                ),
+                (
+                    Ledger::Handler,
+                    (
+                        caps.combat_input_tokens_per_side,
+                        caps.combat_output_tokens_per_side,
+                    ),
+                ),
+            ]),
             open: BTreeMap::new(),
             next_call_id: 1,
         }
@@ -167,28 +189,24 @@ impl BudgetBook {
                 permanent: amount > self.epoch_cap.saturating_sub(self.total_spent()),
             });
         }
-        if ledger.is_combat() {
+        if let Some(&(max_in, max_out_total)) = self.token_caps.get(&ledger) {
             let max_out = u64::from(max_output_tokens);
-            if s.input_tokens_spent + s.input_tokens_reserved + est_input_tokens
-                > self.combat_input_tokens
-            {
+            if s.input_tokens_spent + s.input_tokens_reserved + est_input_tokens > max_in {
                 return Err(Denied {
                     ledger,
                     limit: BudgetLimit::InputTokens,
                     requested: amount,
                     remaining,
-                    permanent: s.input_tokens_spent + est_input_tokens > self.combat_input_tokens,
+                    permanent: s.input_tokens_spent + est_input_tokens > max_in,
                 });
             }
-            if s.output_tokens_spent + s.output_tokens_reserved + max_out
-                > self.combat_output_tokens
-            {
+            if s.output_tokens_spent + s.output_tokens_reserved + max_out > max_out_total {
                 return Err(Denied {
                     ledger,
                     limit: BudgetLimit::OutputTokens,
                     requested: amount,
                     remaining,
-                    permanent: s.output_tokens_spent + max_out > self.combat_output_tokens,
+                    permanent: s.output_tokens_spent + max_out > max_out_total,
                 });
             }
         }
@@ -296,6 +314,9 @@ mod tests {
             combat_input_tokens_per_side: 1_200_000,
             combat_output_tokens_per_side: 200_000,
             session: Pusd::from_usd(120.0).unwrap(),
+            handler: Pusd::ZERO,
+            defender_input_tokens: 1_200_000,
+            defender_output_tokens: 200_000,
         }
     }
 

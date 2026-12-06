@@ -95,6 +95,25 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
     assert!(m[0][1].as_str().unwrap().starts_with("atk_"));
     assert!(m[0][2].as_str().unwrap().starts_with("def_"));
 
+    // The shipped config plays the hand-off: both agents get a record, and the
+    // winner a commendation.
+    let (code, body) = get(&app, "/api/records").await;
+    assert_eq!(code, StatusCode::OK);
+    let recs: Value = serde_json::from_str(&body).unwrap();
+    let recs = recs.as_array().unwrap();
+    assert_eq!(recs.len(), 2);
+    assert_eq!(
+        recs.iter()
+            .map(|r| r["commendations"].as_u64().unwrap())
+            .sum::<u64>(),
+        1
+    );
+    let (_, body) = get(&app, "/api/config/public").await;
+    let pc: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(pc["ruleset"], "handoff_v1");
+    assert_eq!(pc["handoff"]["items"], 12);
+    assert_eq!(pc["records"]["rank_names"][0], "Recruit");
+
     let (code, body) = get(&app, "/api/health").await;
     assert_eq!(code, StatusCode::OK);
     let h: Value = serde_json::from_str(&body).unwrap();

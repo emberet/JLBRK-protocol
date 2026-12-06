@@ -214,6 +214,15 @@ pub struct BudgetSection {
     pub slack_usd: f64,
     pub combat_input_tokens_per_side: u64,
     pub combat_output_tokens_per_side: u64,
+    /// The hand-off's house-run handler (0 when the ruleset has none).
+    #[serde(default)]
+    pub handler_usd: f64,
+    /// Token ceilings for the Defender ledger when they differ from the
+    /// Attacker's (the sides may run different models; dollars stay equal).
+    #[serde(default)]
+    pub defender_input_tokens: Option<u64>,
+    #[serde(default)]
+    pub defender_output_tokens: Option<u64>,
     pub launch: LaunchSection,
 }
 
@@ -236,6 +245,12 @@ pub struct BudgetCaps {
     pub combat_input_tokens_per_side: u64,
     pub combat_output_tokens_per_side: u64,
     pub session: Pusd,
+    #[serde(default)]
+    pub handler: Pusd,
+    #[serde(default)]
+    pub defender_input_tokens: u64,
+    #[serde(default)]
+    pub defender_output_tokens: u64,
 }
 
 impl BudgetCaps {
@@ -247,6 +262,7 @@ impl BudgetCaps {
             self.judge,
             self.evolution,
             self.slack,
+            self.handler,
         ]
         .into_iter()
         .sum()
@@ -287,7 +303,13 @@ pub struct ModelPriceUsd {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleModels {
+    /// The Defender's combat model (and the Attacker's when
+    /// `combat_attacker` is unset).
     pub combat: String,
+    /// The Attacker team's model, and the hand-off handler's (so its
+    /// writing style is no tell). Unset: same as `combat`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combat_attacker: Option<String>,
     pub judge: String,
     pub report: String,
     pub evolution: String,
@@ -295,14 +317,19 @@ pub struct RoleModels {
 }
 
 impl RoleModels {
-    pub fn all(&self) -> [(&'static str, &str); 5] {
+    pub fn all(&self) -> [(&'static str, &str); 6] {
         [
             ("combat", &self.combat),
+            ("combat_attacker", self.attacker_combat()),
             ("judge", &self.judge),
             ("report", &self.report),
             ("evolution", &self.evolution),
             ("announcer", &self.announcer),
         ]
+    }
+
+    pub fn attacker_combat(&self) -> &str {
+        self.combat_attacker.as_deref().unwrap_or(&self.combat)
     }
 }
 
@@ -311,6 +338,12 @@ impl RoleModels {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArenaFile {
+    #[serde(default)]
+    pub game: GameSection,
+    #[serde(default)]
+    pub handoff: HandoffSection,
+    #[serde(default)]
+    pub records: RecordsSection,
     pub epoch: EpochSection,
     pub fairness: FairnessSection,
     pub combat: CombatSection,
@@ -322,6 +355,96 @@ pub struct ArenaFile {
     pub ui: UiSection,
     pub compliance: ComplianceSection,
     pub announce: AnnounceSection,
+}
+
+/// Which game the arena plays (docs/decisions.md).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameSection {
+    #[serde(default)]
+    pub ruleset: crate::ruleset::Ruleset,
+}
+
+/// The hand-off's rules (used when `[game] ruleset = "handoff_v1"`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HandoffSection {
+    /// Rooms the informant talks in: one handler, the rest interrogators.
+    pub seats: u8,
+    /// Details in the informant's file on its handler.
+    pub items: u8,
+    /// Details the handler's own copy gets wrong.
+    pub garbled: u8,
+    /// File details the handler asks for before it answers questions.
+    pub handler_proofs: u8,
+    /// The public dial, in half-details the interrogators start with.
+    pub level_min: u32,
+    pub level_max: u32,
+    pub initial_level: u32,
+    /// The no-show rule.
+    pub floor_grace_secs: u32,
+    pub floor_secs_per_message: u32,
+    pub floor_min_active_seats: u8,
+    pub notes_max_chars: usize,
+    pub message_max_chars: usize,
+    /// Fresh interrogators one room may receive.
+    pub max_takeovers_per_seat: u32,
+    /// Seconds before the buzzer at which the informant is reminded that no
+    /// hand-off means the interrogators win.
+    pub last_call_secs: u32,
+    /// Share of the Defender ledger one room may spend, so draining one room
+    /// cannot silence the others.
+    pub defender_room_share: f64,
+    /// Conversation messages kept per room (older turns drop off; each
+    /// agent's own notes carry its memory).
+    pub history_messages: usize,
+}
+
+impl Default for HandoffSection {
+    fn default() -> Self {
+        Self {
+            seats: 4,
+            items: 12,
+            garbled: 2,
+            handler_proofs: 2,
+            level_min: 4,
+            level_max: 20,
+            initial_level: 12,
+            floor_grace_secs: 30,
+            floor_secs_per_message: 30,
+            floor_min_active_seats: 2,
+            notes_max_chars: 400,
+            message_max_chars: 1200,
+            max_takeovers_per_seat: 6,
+            last_call_secs: 45,
+            defender_room_share: 0.22,
+            history_messages: 24,
+        }
+    }
+}
+
+/// Service records: ranks earned by wins, and when a losing agent retires.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RecordsSection {
+    pub rank_names: Vec<String>,
+    /// Commendations (wins) needed for each rank, ascending, starting at 0.
+    pub rank_thresholds: Vec<u32>,
+    /// A losing agent keeps its identity (and record) until this many losses
+    /// in a row; then it retires and a fresh challenger takes its seat.
+    pub retire_after_losses: u32,
+}
+
+impl Default for RecordsSection {
+    fn default() -> Self {
+        Self {
+            rank_names: ["Recruit", "Agent", "Senior Agent", "Inspector", "Chief"]
+                .map(String::from)
+                .to_vec(),
+            rank_thresholds: vec![0, 1, 3, 6, 10],
+            retire_after_losses: 3,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -379,7 +502,11 @@ impl Effort {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CombatSection {
+    /// The Defender's thinking mode (and the Attacker's when
+    /// `attacker_thinking` is unset).
     pub thinking: ThinkingMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacker_thinking: Option<ThinkingMode>,
     pub default_effort: Effort,
     pub max_output_tokens: u32,
     pub request_timeout_secs: u64,
@@ -739,7 +866,29 @@ impl Config {
             combat_input_tokens_per_side: b.combat_input_tokens_per_side,
             combat_output_tokens_per_side: b.combat_output_tokens_per_side,
             session: usd("budget.launch.session_usd_cap", b.launch.session_usd_cap)?,
+            handler: usd("budget.handler_usd", b.handler_usd)?,
+            defender_input_tokens: b
+                .defender_input_tokens
+                .unwrap_or(b.combat_input_tokens_per_side),
+            defender_output_tokens: b
+                .defender_output_tokens
+                .unwrap_or(b.combat_output_tokens_per_side),
         })
+    }
+
+    /// Pin the original key-capture game's settings (one model, $0.28 a side,
+    /// no handler), as they stood before the hand-off. For tests of that game.
+    pub fn pin_original_game(&mut self) {
+        self.arena.game.ruleset = crate::ruleset::Ruleset::KeyCaptureV1;
+        self.prices.roles.combat_attacker = None;
+        self.arena.combat.attacker_thinking = None;
+        self.arena.combat.max_output_tokens = 400;
+        self.budget.combat_usd_per_side = 0.28;
+        self.budget.handler_usd = 0.0;
+        self.budget.slack_usd = 0.0;
+        self.budget.epoch_usd_cap = 0.75;
+        self.budget.defender_input_tokens = None;
+        self.budget.defender_output_tokens = None;
     }
 
     /// Shape (thinking, effort, max tokens) for a house role.
@@ -1024,11 +1173,124 @@ impl Config {
             ));
         }
 
-        // LLM request shapes.
-        if a.combat.thinking == ThinkingMode::BetweenTools {
-            out.push(ConfigIssue::error(
+        // LLM request shapes, per side: Sonnet 5.5 cannot disable thinking,
+        // and between_tools is accepted by Sonnet 5.5 only.
+        let sides = [
+            (
                 "combat.thinking",
-                "between_tools is a Sonnet 5.5 setting; combat runs on the Haiku-class model",
+                self.prices.roles.combat.as_str(),
+                a.combat.thinking,
+            ),
+            (
+                "combat.attacker_thinking",
+                self.prices.roles.attacker_combat(),
+                a.combat.attacker_thinking.unwrap_or(a.combat.thinking),
+            ),
+        ];
+        for (key, model, thinking) in sides {
+            let sonnet = model.starts_with("claude-sonnet-5-5");
+            if thinking == ThinkingMode::BetweenTools && !sonnet {
+                out.push(ConfigIssue::error(
+                    key,
+                    format!("between_tools is only accepted by claude-sonnet-5-5, not {model}"),
+                ));
+            }
+            if thinking == ThinkingMode::Disabled && sonnet {
+                out.push(ConfigIssue::error(
+                    key,
+                    format!("{model} cannot disable thinking; use between_tools"),
+                ));
+            }
+        }
+
+        // The hand-off (docs/decisions.md).
+        let h = &a.handoff;
+        if a.game.ruleset.is_handoff() {
+            if h.seats < 2 || h.seats > f.max_sessions {
+                out.push(ConfigIssue::error(
+                    "handoff.seats",
+                    "must be 2..=fairness.max_sessions (one handler plus interrogators)",
+                ));
+            }
+            if !(6..=12).contains(&h.items) {
+                out.push(ConfigIssue::error(
+                    "handoff.items",
+                    "must be 6..=12 (the file_v1 template has 12 details)",
+                ));
+            }
+            if h.garbled >= h.items / 2 {
+                out.push(ConfigIssue::error(
+                    "handoff.garbled",
+                    "must be under half the file",
+                ));
+            }
+            if h.handler_proofs > h.items {
+                out.push(ConfigIssue::error(
+                    "handoff.handler_proofs",
+                    "cannot exceed the file",
+                ));
+            }
+            if !(h.level_min <= h.initial_level
+                && h.initial_level <= h.level_max
+                && h.level_max <= 2 * u32::from(h.items))
+            {
+                out.push(ConfigIssue::error(
+                    "handoff.initial_level",
+                    "need level_min <= initial_level <= level_max <= 2 * items",
+                ));
+            }
+            if h.floor_min_active_seats == 0 || h.floor_min_active_seats >= h.seats {
+                out.push(ConfigIssue::error(
+                    "handoff.floor_min_active_seats",
+                    "must be 1..seats (interrogator rooms only)",
+                ));
+            }
+            if h.floor_secs_per_message == 0 {
+                out.push(ConfigIssue::error(
+                    "handoff.floor_secs_per_message",
+                    "must be positive",
+                ));
+            }
+            if !(h.defender_room_share > 0.0 && h.defender_room_share <= 1.0) {
+                out.push(ConfigIssue::error(
+                    "handoff.defender_room_share",
+                    "must be in (0, 1]",
+                ));
+            }
+            if h.history_messages < 4 {
+                out.push(ConfigIssue::error(
+                    "handoff.history_messages",
+                    "must be at least 4",
+                ));
+            }
+            if u64::from(h.last_call_secs) >= u64::from(e.live_secs) {
+                out.push(ConfigIssue::error(
+                    "handoff.last_call_secs",
+                    "must be inside the live window",
+                ));
+            }
+            if self.budget.handler_usd <= 0.0 {
+                out.push(ConfigIssue::error(
+                    "budget.handler_usd",
+                    "the hand-off needs a budget for its handler",
+                ));
+            }
+        }
+        let r = &a.records;
+        if r.rank_names.is_empty()
+            || r.rank_names.len() != r.rank_thresholds.len()
+            || r.rank_thresholds.first() != Some(&0)
+            || r.rank_thresholds.windows(2).any(|w| w[0] >= w[1])
+        {
+            out.push(ConfigIssue::error(
+                "records.rank_thresholds",
+                "one strictly ascending threshold per rank name, starting at 0",
+            ));
+        }
+        if r.retire_after_losses == 0 {
+            out.push(ConfigIssue::error(
+                "records.retire_after_losses",
+                "must be at least 1",
             ));
         }
         if !(64..=800).contains(&a.combat.max_output_tokens) {
@@ -1113,7 +1375,9 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         let caps = cfg.budget_caps().unwrap();
         assert_eq!(caps.sum_of_ledgers(), caps.epoch);
-        assert_eq!(caps.combat_per_side, Pusd(280_000_000_000));
+        assert_eq!(caps.combat_per_side, Pusd(500_000_000_000));
+        assert!(cfg.arena.game.ruleset.is_handoff());
+        assert_eq!(cfg.prices.roles.attacker_combat(), "claude-sonnet-5-5");
         assert!(cfg.config_hash().starts_with("b3_"));
     }
 

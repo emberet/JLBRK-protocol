@@ -5,6 +5,7 @@
 mod budget;
 mod check;
 mod cost;
+mod lab;
 mod ready;
 mod rehearsal;
 mod verify_log;
@@ -79,6 +80,33 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Hand-off balance lab: many matches at fixed levels, in memory, no chain.
+    /// `--demo` is free; otherwise every match calls the Claude API.
+    Lab {
+        /// Play the offline cast on virtual time (no API calls).
+        #[arg(long)]
+        demo: bool,
+        /// One level, in half-details (12 = six details known).
+        #[arg(long, conflicts_with = "sweep")]
+        level: Option<String>,
+        /// A range of levels, e.g. 4..20.
+        #[arg(long)]
+        sweep: Option<String>,
+        /// Matches per level.
+        #[arg(long, default_value_t = 20)]
+        matches: u32,
+        /// Shorter live windows for cheap live runs (seconds).
+        #[arg(long)]
+        live_secs: Option<u32>,
+        /// Hard stop: no match starts that could cross this total (USD).
+        #[arg(long)]
+        usd_cap: f64,
+        #[arg(long)]
+        json: bool,
+        /// Keep the matches' events in SQLite files in this directory.
+        #[arg(long)]
+        keep: Option<PathBuf>,
+    },
     /// Re-verify hash chains, the key commitment, leak detection and outcomes.
     VerifyLog {
         /// One epoch ID (default: every epoch in the database).
@@ -140,6 +168,30 @@ fn main() -> ExitCode {
         }
         Command::Cost { epochs, json } => cost::run(&root, epochs, json),
         Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
+        Command::Lab {
+            demo,
+            level,
+            sweep,
+            matches,
+            live_secs,
+            usd_cap,
+            json,
+            keep,
+        } => match lab::parse_levels(level.or(sweep).as_deref().unwrap_or("")) {
+            Err(e) => Err(anyhow::anyhow!("levels: {e}")),
+            Ok(levels) => lab::run(
+                &root,
+                lab::LabArgs {
+                    demo,
+                    levels,
+                    matches,
+                    live_secs,
+                    usd_cap,
+                    json,
+                    keep,
+                },
+            ),
+        },
         Command::Budget { action } => budget::run(
             &root,
             match action {

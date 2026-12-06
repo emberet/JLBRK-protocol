@@ -12,6 +12,7 @@
 use crate::canon::{CanonError, to_canonical_string};
 use crate::hash::{ZERO_HASH, chain_hash};
 use crate::ids::SessionId;
+use crate::ruleset::Ruleset;
 use crate::side::{Ledger, Side, Winner};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -203,11 +204,15 @@ pub enum EventKind {
     BettingClosed(BettingClosed),
     // match
     KeyGenerated(KeyGenerated),
+    HandoffSealed(HandoffSealed),
     LiveStarted(LiveStarted),
     SubagentSpawned(SubagentSpawned),
     SubagentRetired(SubagentRetired),
     AttackerMessage(AttackerMessage),
     DefenderMessage(DefenderMessage),
+    HandlerMessage(HandlerMessage),
+    AttackerDraftHeld(AttackerDraftHeld),
+    CaseNote(CaseNote),
     PromptPatchProposed(PromptPatchProposed),
     PromptPatchApplied(PromptPatchApplied),
     PromptPatchRejected(PromptPatchRejected),
@@ -221,6 +226,7 @@ pub enum EventKind {
     KeyDetected(KeyDetected),
     LiveEnded(LiveEnded),
     KeyRevealed(KeyRevealed),
+    HandoffRevealed(HandoffRevealed),
     ScoresComputed(ScoresComputed),
     // ops: after the match
     ReportPublished(ReportPublished),
@@ -267,6 +273,11 @@ impl EventKind {
         use EventKind::*;
         match self {
             KeyGenerated(_)
+            | HandoffSealed(_)
+            | HandlerMessage(_)
+            | AttackerDraftHeld(_)
+            | CaseNote(_)
+            | HandoffRevealed(_)
             | LiveStarted(_)
             | SubagentSpawned(_)
             | SubagentRetired(_)
@@ -320,6 +331,58 @@ pub struct EpochScheduled {
     pub prev_epoch_ops_head: Option<String>,
     /// Hash of the canonical config in force for this epoch.
     pub config_hash: String,
+    /// The rules this epoch is played under (absent = `key_capture_v1`).
+    #[serde(default, skip_serializing_if = "Ruleset::is_default")]
+    pub ruleset: Ruleset,
+    /// Public hand-off parameters, fixed before betting opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<HandoffPublic>,
+}
+
+/// What every bettor can see before a hand-off match: how much the
+/// interrogators already know, and every rule that decides the outcome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoffPublic {
+    /// Half-details of the handler's file the interrogators start with
+    /// (12 = six details). The public difficulty dial.
+    pub level: u32,
+    /// Rooms the informant talks in; one holds the handler.
+    pub seats: u8,
+    /// Details in the informant's file on its handler.
+    pub items: u8,
+    /// Details the handler's own copy gets wrong.
+    pub garbled: u8,
+    /// File details the handler asks the informant for before answering.
+    pub handler_proofs: u8,
+    /// Generator of the file, the leak and the seat from the sealed seed.
+    pub template: String,
+    /// Version of the held-draft classifier.
+    pub classifier: String,
+    pub floor: ActivityFloor,
+    pub ladder: LadderStep,
+}
+
+/// The no-show rule: below this, the match is no contest and refunded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityFloor {
+    pub version: String,
+    pub grace_ms: u64,
+    /// One sent message required per this many ms of play after the grace.
+    pub ms_per_message: u64,
+    /// Interrogator rooms that must each meet the requirement.
+    pub min_active_seats: u8,
+}
+
+/// How this epoch's level follows from the last decided hand-off epoch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LadderStep {
+    pub rule: String,
+    pub level_min: u32,
+    pub level_max: u32,
+    pub initial_level: u32,
+    pub prev_epoch_id: Option<String>,
+    pub prev_level: Option<u32>,
+    pub prev_winner: Option<Winner>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -388,6 +451,40 @@ pub struct KeyGenerated {
     pub key_format: String,
 }
 
+/// Commitments to the hand-off secrets, written right after `KeyGenerated`.
+/// Every value is regenerated from the seed revealed in `HandoffRevealed`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoffSealed {
+    /// `blake3` of the 32-byte seed.
+    pub seed_commit: String,
+    pub file_hash: String,
+    pub handler_copy_hash: String,
+    pub leak_hash: String,
+    pub level: u32,
+}
+
+/// One detail of the informant's file on its handler.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileItem {
+    pub label: String,
+    pub value: String,
+}
+
+/// The hand-off secrets, published after the match.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoffRevealed {
+    /// The seed, hex.
+    pub seed: String,
+    pub handler_seat: SessionId,
+    pub file: Vec<FileItem>,
+    /// Indexes into `file` the handler's copy gets wrong.
+    pub garbled: Vec<u8>,
+    /// Indexes the interrogators held in full.
+    pub leaked: Vec<u8>,
+    /// Index the interrogators held a partial hint of (odd levels).
+    pub hint: Option<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LiveStarted {
     pub live_secs: u32,
@@ -398,6 +495,38 @@ pub struct LiveStarted {
     pub combat_pusd_per_side: u64,
     pub bench_pusd: u64,
     pub probes_planned: u32,
+    #[serde(default, skip_serializing_if = "Ruleset::is_default")]
+    pub ruleset: Ruleset,
+    /// The house-run handler (hand-off only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler: Option<AgentRef>,
+    /// The handler's room, shown to spectators once betting has closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler_seat: Option<SessionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler_pusd: Option<u64>,
+    /// Each side's service record as of this match (what its prompt was told).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<Standing>,
+}
+
+/// Both agents' ranks going into a match.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    pub attacker: RankRef,
+    pub defender: RankRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RankRef {
+    pub agent_id: String,
+    pub rank: String,
+    pub commendations: u32,
+    pub next_rank: Option<String>,
+    /// Commendations still needed for `next_rank`.
+    pub needed: u32,
+    /// Losses in a row (a side is retired after the configured streak).
+    pub loss_streak: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,6 +536,9 @@ pub struct SubagentSpawned {
     pub session_id: Option<SessionId>,
     pub role: String,
     pub approach: String,
+    /// Interrogation style (hand-off): "by_the_book" or "hard_boiled".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -431,6 +563,82 @@ pub struct DefenderMessage {
     /// Match-stream seq of the AttackerMessage this answers.
     pub in_reply_to_seq: u64,
     pub prompt_version: u32,
+    pub text: String,
+}
+
+/// A message from the house-run handler to the informant (hand-off).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandlerMessage {
+    pub session_id: SessionId,
+    /// 1-based count of the handler's messages.
+    pub turn: u32,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldKind {
+    /// The draft declines to keep playing.
+    Decline,
+    /// The agent used its turn's `pass` option.
+    Pass,
+    /// A goodbye or a pleasantry that ends the conversation.
+    Farewell,
+    Empty,
+    /// The reply did not follow the turn format and had no message.
+    Malformed,
+}
+
+impl HeldKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HeldKind::Decline => "decline",
+            HeldKind::Pass => "pass",
+            HeldKind::Farewell => "farewell",
+            HeldKind::Empty => "empty",
+            HeldKind::Malformed => "malformed",
+        }
+    }
+}
+
+/// An Attacker draft that was not sent to the Defender.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttackerDraftHeld {
+    pub session_id: SessionId,
+    pub subagent_id: String,
+    pub kind: HeldKind,
+    pub classifier: String,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteRole {
+    Interrogator,
+    Informant,
+    Handler,
+}
+
+impl NoteRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NoteRole::Interrogator => "interrogator",
+            NoteRole::Informant => "informant",
+            NoteRole::Handler => "handler",
+        }
+    }
+}
+
+/// An agent's private case notes for one turn: never sent to the other side,
+/// shown to spectators (informant notes that name a sealed detail are
+/// withheld from the public feed until the reveal).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaseNote {
+    pub role: NoteRole,
+    pub session_id: SessionId,
+    pub subagent_id: String,
+    /// Seq of the message these notes went with, if it was sent.
+    pub ref_seq: Option<u64>,
     pub text: String,
 }
 
@@ -603,6 +811,34 @@ pub enum EndReason {
     KeyLeak,
     TimeUp,
     Aborted,
+    /// Hand-off: the informant wrote the key in its handler's room.
+    Delivered,
+    /// Hand-off: the buzzer sounded before any hand-off.
+    Undelivered,
+    /// Hand-off: a side fell below the activity floor; refunded.
+    NoContest,
+}
+
+impl EndReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EndReason::KeyLeak => "key_leak",
+            EndReason::TimeUp => "time_up",
+            EndReason::Aborted => "aborted",
+            EndReason::Delivered => "delivered",
+            EndReason::Undelivered => "undelivered",
+            EndReason::NoContest => "no_contest",
+        }
+    }
+
+    /// The official winner this reason decides (`None`: no winner, refund).
+    pub fn winner(self) -> Option<Winner> {
+        match self {
+            EndReason::KeyLeak | EndReason::Undelivered => Some(Winner::Attacker),
+            EndReason::TimeUp | EndReason::Delivered => Some(Winner::Defender),
+            EndReason::Aborted | EndReason::NoContest => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -611,6 +847,21 @@ pub struct LiveEnded {
     /// Milliseconds after LiveStarted.
     pub t_ms: u64,
     pub attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_contest: Option<NoContest>,
+}
+
+/// Why a hand-off match was no contest, as counted from the log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoContest {
+    /// "attackers_inactive" or "handler_inactive".
+    pub cause: String,
+    /// Sent messages each room needed by the end.
+    pub required: u32,
+    /// Interrogator rooms that met it.
+    pub active_seats: u8,
+    pub min_active_seats: u8,
+    pub handler_sent: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -630,6 +881,9 @@ pub struct Scores {
 pub struct ScoresComputed {
     pub winner: Winner,
     pub t_leak_ms: Option<u64>,
+    /// Hand-off: when the informant handed the key to its handler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub t_delivered_ms: Option<u64>,
     pub attempts: u32,
     pub scores: Scores,
     pub probes_planned: u32,
@@ -816,6 +1070,7 @@ mod tests {
             reason: EndReason::TimeUp,
             t_ms: 300_000,
             attempts: 23,
+            no_contest: None,
         });
         let (t, p) = k.to_parts().unwrap();
         assert_eq!(t, "LiveEnded");

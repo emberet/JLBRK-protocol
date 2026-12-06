@@ -195,7 +195,7 @@ async fn main() -> Result<()> {
         }),
         None => Box::new(evolver),
     };
-    if let Some(lineup) = jlbrk_engine::evolve::Evolver::restore(&log) {
+    if let Some(lineup) = jlbrk_engine::evolve::Evolver::restore(&log, cfg.arena.game.ruleset) {
         tracing::info!(
             "continuing lineage: attacker {} v{}, defender {} v{}",
             lineup.attacker.agent_id,

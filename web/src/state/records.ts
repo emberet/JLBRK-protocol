@@ -99,7 +99,7 @@ export function agentRecords(rows: ReportRow[]): { records: AgentRecord[]; jason
       cur.mascotUrl = masks[side].url;
       cur.cases += 1;
       if (v !== "aborted") {
-        const won = (v === "leaked") === (side === "attacker");
+        const won = r.winner === side;
         if (won) cur.wins += 1;
         else cur.losses += 1;
       }
@@ -115,6 +115,42 @@ export function agentRecords(rows: ReportRow[]): { records: AgentRecord[]; jason
   }
   const records = [...by.values()].map(({ skillTotal: _, ...rest }) => rest).sort((a, b) => b.skillAvg - a.skillAvg || b.wins - a.wins);
   return { records, jason: rows[0] ? (rows[0].titled ?? rows[0].jason) : null };
+}
+
+/** A service record from `/api/records` (hand-off matches only). */
+export interface ServiceRecord {
+  agent_id: string;
+  side: "attacker" | "defender";
+  cases: number;
+  wins: number;
+  losses: number;
+  commendations: number;
+  rank: string;
+  next_rank: string | null;
+  needed: number;
+  loss_streak: number;
+}
+
+/** "Agent · 1 commendation · 2 to Senior Agent". */
+export function rankLine(r: ServiceRecord): string {
+  const c = `${r.commendations} commendation${r.commendations === 1 ? "" : "s"}`;
+  return r.next_rank ? `${r.rank} · ${c} · ${r.needed} to ${r.next_rank}` : `${r.rank} · ${c} · top rank`;
+}
+
+/** `/api/records` by agent id, refetched whenever `key` changes. */
+export function useServiceRecords(key: string | number | null = null): Map<string, ServiceRecord> {
+  const [recs, setRecs] = useState<Map<string, ServiceRecord>>(new Map());
+  useEffect(() => {
+    let live = true;
+    fetch("/api/records")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((v: ServiceRecord[]) => live && setRecs(new Map(v.map((x) => [x.agent_id, x]))))
+      .catch(() => live && setRecs(new Map()));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return recs;
 }
 
 /** `/api/reports`, refetched whenever `key` changes. */

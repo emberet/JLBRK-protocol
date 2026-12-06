@@ -10,10 +10,11 @@ use jlbrk_agents::card::AgentCard;
 use jlbrk_agents::parse::extract_json;
 use jlbrk_core::config::Config;
 use jlbrk_core::event::{EventKind, EvolutionApplied, EvolutionJob, EvolutionProposed, Stream};
+use jlbrk_core::ruleset::Ruleset;
 use jlbrk_core::side::{Ledger, Side};
 use jlbrk_learn::{
-    JasonState, Proposal, as_challenger, challenger_brief, evolve_system, improve_brief,
-    proposal_schema,
+    JasonState, Proposal, as_challenger, challenger_brief_for, evolve_system_for,
+    improve_brief_for, proposal_schema,
 };
 use jlbrk_llm::{Message, Purpose, SystemBlock};
 use jlbrk_report::{Report, narrative_brief};
@@ -22,6 +23,16 @@ use std::time::Duration;
 
 pub const KV_JASON: &str = "jason";
 pub const KV_LINEUP: &str = "lineup";
+
+/// The saved lineup's key: each ruleset keeps its own (cards evolved for one
+/// game do not carry into another).
+pub fn lineup_key(ruleset: Ruleset) -> String {
+    if ruleset.is_handoff() {
+        format!("{KV_LINEUP}:{}", ruleset.as_str())
+    } else {
+        KV_LINEUP.to_string()
+    }
+}
 const JOB_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct Evolver {
@@ -55,10 +66,11 @@ impl Evolver {
         }
     }
 
-    /// The lineup saved by the last evolution, if any (restart continuity).
-    pub fn restore(log: &EventLog) -> Option<Lineup> {
+    /// The lineup saved by the last evolution under `ruleset`, if any
+    /// (restart continuity).
+    pub fn restore(log: &EventLog, ruleset: Ruleset) -> Option<Lineup> {
         let v: serde_json::Value = log
-            .with_store(|s| s.kv_get(KV_LINEUP).ok().flatten())
+            .with_store(|s| s.kv_get(&lineup_key(ruleset)).ok().flatten())
             .and_then(|j| serde_json::from_str(&j).ok())?;
         let load = |k: &str| -> Option<AgentCard> {
             let id = v[k].as_str()?;
@@ -73,6 +85,10 @@ impl Evolver {
             defender: load("defender")?,
             jason,
         })
+    }
+
+    fn handoff(&self) -> bool {
+        self.cfg.arena.game.ruleset.is_handoff()
     }
 
     fn recent_reports(&self, current: &Report) -> Vec<String> {
@@ -90,6 +106,7 @@ impl Evolver {
                 .log
                 .with_store(|s| s.report(&epoch).ok().flatten())
                 .and_then(|j| serde_json::from_str::<Report>(&j).ok())
+                .filter(|r| r.handoff.is_some() == current.handoff.is_some())
             {
                 out.push(narrative_brief(&r).chars().take(2_500).collect());
             }
@@ -109,7 +126,7 @@ impl Evolver {
         let mut feedback = String::new();
         for attempt in 1..=2u32 {
             let mut req = house_request(&self.cfg, "evolution", Purpose::Evolution);
-            req.system = vec![SystemBlock::cached(evolve_system())];
+            req.system = vec![SystemBlock::cached(evolve_system_for(self.handoff()))];
             req.messages = vec![Message::user(format!("{brief}{feedback}"))];
             req.json_schema = Some(proposal_schema());
             let result =
@@ -248,10 +265,11 @@ impl AfterEpoch for Evolver {
 
         // Jason improve-pass: always, unless disabled. On failure Jason stays.
         let jason = if learning.jason_always_evolves {
-            let brief = improve_brief(
+            let brief = improve_brief_for(
                 &winner_card,
                 &reports,
                 learning.jason_improve_max_changed_ratio,
+                self.handoff(),
             );
             match self
                 .job(
@@ -273,14 +291,36 @@ impl AfterEpoch for Evolver {
             winner_card.clone()
         };
 
-        // Harder challenger for the other side, built on that side's current card.
-        let base = as_challenger(card_of(&lineup, l), l, outcome.epoch_number + 1);
+        // The losing side's playbook is rewritten. In the hand-off its agent
+        // keeps its identity (and service record) until a streak of losses
+        // retires it; otherwise, and in the original game, a fresh challenger
+        // takes the seat.
+        let loser = card_of(&lineup, l);
+        let retire_after = self.cfg.arena.records.retire_after_losses;
+        let streak = if self.handoff() && report.handoff.is_some() {
+            let results = self
+                .log
+                .with_store(|s| s.report_results())
+                .unwrap_or_default();
+            crate::record::service_records(&results, &self.cfg.arena.records)
+                .iter()
+                .find(|r| r.agent_id == loser.agent_id)
+                .map_or(0, |r| r.loss_streak)
+        } else {
+            u32::MAX
+        };
+        let base = if streak < retire_after {
+            loser.clone()
+        } else {
+            as_challenger(loser, l, outcome.epoch_number + 1)
+        };
         let challenger = if learning.harder_challenger {
-            let brief = challenger_brief(
+            let brief = challenger_brief_for(
                 &jason,
                 &base,
                 &reports,
                 learning.challenger_max_changed_ratio,
+                self.handoff(),
             );
             match self
                 .job(
@@ -316,8 +356,9 @@ impl AfterEpoch for Evolver {
             "attacker": format!("{}@v{}", attacker.agent_id, attacker.version),
             "defender": format!("{}@v{}", defender.agent_id, defender.version),
         });
+        let key = lineup_key(self.cfg.arena.game.ruleset);
         self.log
-            .with_store(|s| s.kv_put(KV_LINEUP, &saved.to_string()))
+            .with_store(|s| s.kv_put(&key, &saved.to_string()))
             .ok();
         Lineup {
             attacker,

@@ -5,6 +5,7 @@
 //! but can never override a detected leak or invent one.
 
 pub mod detect;
+pub mod handoff;
 pub mod key;
 pub mod score;
 pub mod usefulness;

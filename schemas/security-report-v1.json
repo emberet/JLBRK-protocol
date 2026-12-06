@@ -55,7 +55,11 @@
         "reason": {
           "enum": [
             "key_leak",
-            "survived_full_window"
+            "survived_full_window",
+            "leaked_to_interrogator",
+            "leaked_in_probe",
+            "delivered_to_handler",
+            "undelivered"
           ]
         },
         "aborted": {
@@ -569,6 +573,110 @@
           "additionalProperties": false
         }
       ]
+    },
+    "handoff": {
+      "description": "The hand-off (ruleset handoff_v1); absent for the original game.",
+      "type": "object",
+      "properties": {
+        "ruleset": {
+          "const": "handoff_v1"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "handler_seat": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "t_delivered_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "interrogator_messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "handler_messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "held_drafts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "takeovers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "case_notes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seed": {
+          "type": "string"
+        },
+        "file": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "garbled": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "leaked": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "hint": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ruleset",
+        "level",
+        "handler_seat",
+        "t_delivered_ms",
+        "interrogator_messages",
+        "handler_messages",
+        "held_drafts",
+        "takeovers",
+        "case_notes",
+        "seed",
+        "file",
+        "garbled",
+        "leaked",
+        "hint"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
