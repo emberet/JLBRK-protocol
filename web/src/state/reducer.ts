@@ -68,6 +68,27 @@ export interface RosterDraw {
 }
 
 /** A model's public name, with the abliterated label where it applies. */
+/** A model id as people read it: "claude-opus-5-5" is "Claude Opus 5.5";
+ * a platform model keeps its own name, without the platform prefix. */
+export function prettyModel(model: string): string {
+  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(model);
+  if (claude) {
+    const [, family, major, minor] = claude;
+    return `Claude ${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
+  }
+  return model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
+}
+
+/** The model a side plays this match: the roster's draw, else the one named
+ * when the match went live; `null` before either is known. */
+export function sideModel(s: ArenaState, side: "attacker" | "defender"): string | null {
+  const draw = s.handoff?.roster;
+  if (draw) return side === "attacker" ? draw.attacker_model : draw.defender_model;
+  const agent = s[side];
+  const seat = s.seats[side];
+  return agent && seat && agent.agent_id === seat.agentId ? agent.model : null;
+}
+
 export function modelLabel(model: string, r?: RosterDraw | null): string {
   return r?.abliterated?.includes(model) ? `${model} (abliterated)` : model;
 }

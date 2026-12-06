@@ -6,7 +6,7 @@ import { Field, Folder, type Ink, Memo, Sheet, Slip, Stamp, caseNo } from "../co
 import { Disclaimer } from "../components/ui";
 import type { Compliance } from "../state/compliance";
 import { type Feed, type PublicConfig, fmtClock, fmtUtc, useTick } from "../state/feed";
-import { type ArenaState, type Side, endTitle, roomTag, visual } from "../state/reducer";
+import { type ArenaState, type Side, endTitle, modelLabel, prettyModel, roomTag, sideModel, visual } from "../state/reducer";
 import { type Focus, pathFor } from "../room/routes";
 import { INITIAL, camReduce } from "../scene/cameraMode";
 import { hotspotFor } from "../scene/hotspots";
@@ -35,8 +35,11 @@ const PHASE_LABEL: Record<string, string> = {
 type Drawer = "wager" | "transcript" | "ledger" | null;
 
 /** An evidence tag for whoever is in the chair. */
-function Nameplate({ side, s, mascot }: { side: Side; s: ArenaState; mascot: string | null }) {
+function Nameplate({ side, s, mascot, demo }: { side: Side; s: ArenaState; mascot: string | null; demo: boolean }) {
   const seat = s.seats[side];
+  const model = seat ? sideModel(s, side) : null;
+  // Under the hand-off the house handler runs the interrogators' model too.
+  const who = s.ruleset === "handoff_v1" && side === "attacker" ? "interrogators and handler on " : "on ";
   const isJason = !!s.jason && !!seat && s.jason.agent_id === seat.agentId;
   const right = side === "defender";
   return (
@@ -54,15 +57,24 @@ function Nameplate({ side, s, mascot }: { side: Side; s: ArenaState; mascot: str
       tilt={right ? 0.8 : -0.8}
       className="pointer-events-auto slip-nameplate"
     >
-      <div className={`flex items-center gap-2 ${right ? "justify-end" : ""}`}>
-        <span className={`text-sm ${side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}`}>{seat ? (mascot ?? "—") : "Empty chair"}</span>
+      <div className={`flex min-w-0 items-center gap-2 ${right ? "justify-end" : ""}`}>
+        <span className={`min-w-0 truncate text-sm ${side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}`} title={seat ? (mascot ?? undefined) : undefined}>
+          {seat ? (mascot ?? "—") : "Empty chair"}
+        </span>
         {isJason && (
-          <Stamp ink="red" tilt={-6} className="!px-1.5 !py-0 !text-[9px] !tracking-[0.16em]">
+          <Stamp ink="red" tilt={-6} className="flex-none !px-1.5 !py-0 !text-[9px] !tracking-[0.16em]">
             Jason
           </Stamp>
         )}
       </div>
       <div className="text-[10px] text-type/65">{seat ? `${seat.agentId} v${seat.version}` : "the next agent is being prepared"}</div>
+      {model && (
+        <div className="nameplate-model text-[10px] text-type/80" title={model}>
+          {who}
+          <strong className="font-bold">{prettyModel(modelLabel(model, s.handoff?.roster))}</strong>
+          {demo && <span className="text-type/55"> · scripted demo</span>}
+        </div>
+      )}
     </Slip>
   );
 }
@@ -452,7 +464,7 @@ export default function Live({
 
               {/* Bottom: nameplates, the drawer tabs and the room index */}
               <div className="flex items-end justify-between gap-3">
-                <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} />
+                <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} demo={!!cfg?.demo} />
                 {!narrow && (
                   <div className="pointer-events-auto flex flex-col items-center gap-2">
                     <div className="flex gap-2">
@@ -476,7 +488,7 @@ export default function Live({
                     <RoomIndex go={go} />
                   </div>
                 )}
-                <Nameplate side="defender" s={s} mascot={mascotName("defender")} />
+                <Nameplate side="defender" s={s} mascot={mascotName("defender")} demo={!!cfg?.demo} />
               </div>
             </div>
           )
@@ -523,8 +535,8 @@ export default function Live({
       {!landing && narrow && (
         <div className="desk flex flex-col gap-3 px-3 pb-4 pt-3">
           <div className="grid grid-cols-2 gap-2">
-            <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} />
-            <Nameplate side="defender" s={s} mascot={mascotName("defender")} />
+            <Nameplate side="attacker" s={s} mascot={mascotName("attacker")} demo={!!cfg?.demo} />
+            <Nameplate side="defender" s={s} mascot={mascotName("defender")} demo={!!cfg?.demo} />
           </div>
           <div className="empty:hidden">
             <Caption s={s} remaining={remaining} />

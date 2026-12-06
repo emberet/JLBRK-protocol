@@ -60,6 +60,7 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
     let a2 = arena.clone();
     let state = AppState {
         wallets: None,
+        demo: false,
         cfg: cfg.clone(),
         log: log.clone(),
         live: Arc::new(RwLock::new(LiveSnapshot::default())),

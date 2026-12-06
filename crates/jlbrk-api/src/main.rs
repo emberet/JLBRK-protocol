@@ -266,6 +266,7 @@ async fn main() -> Result<()> {
         }),
         market: market.clone(),
         wallets: wallet_view,
+        demo: args.demo,
     };
     spawn_live_cache(&state);
 

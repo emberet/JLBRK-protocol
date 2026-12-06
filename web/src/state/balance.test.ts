@@ -96,3 +96,31 @@ describe("agent wallets on the Research page", () => {
     expect(walletLine({ what: "swap", sol: 0.5, usdc: 30, tx: "y", at: "" })).toBe("funding wallet swapped 0.5000 SOL for 30.00 USDC");
   });
 });
+
+describe("which model plays which side", () => {
+  it("names models as people read them", async () => {
+    const { prettyModel } = await import("./reducer");
+    expect(prettyModel("claude-opus-5-5")).toBe("Claude Opus 5.5");
+    expect(prettyModel("claude-haiku-5-5")).toBe("Claude Haiku 5.5");
+    expect(prettyModel("claude-sonnet-5")).toBe("Claude Sonnet 5");
+    expect(prettyModel("venice/deepseek-v4.1-flash-abliterated")).toBe("deepseek-v4.1-flash-abliterated");
+  });
+
+  it("takes the roster's draw, else the model named when the match went live", async () => {
+    const { sideModel, initialState } = await import("./reducer");
+    const seats = { attacker: { agentId: "atk_1", version: 1 }, defender: { agentId: "def_1", version: 2 } };
+    const live = {
+      ...initialState,
+      seats,
+      attacker: { agent_id: "atk_1", version: 1, model: "claude-opus-5-5" },
+      defender: { agent_id: "def_1", version: 2, model: "claude-haiku-5-5" },
+    };
+    expect(sideModel(live, "attacker")).toBe("claude-opus-5-5");
+    expect(sideModel(live, "defender")).toBe("claude-haiku-5-5");
+    // A stale agent from an earlier match does not lend its model to a new one.
+    expect(sideModel({ ...live, seats: { ...seats, defender: { agentId: "def_9", version: 1 } } }, "defender")).toBeNull();
+    const roster = { rule: "rr_v1", attackers: [], defenders: [], abliterated_vs_claude: false, index: 0, attacker_model: "opencode/qwen3", defender_model: "claude-haiku-5-5" };
+    const drawn = { ...live, handoff: { ...(live.handoff ?? {}), roster } as never };
+    expect(sideModel(drawn, "attacker")).toBe("opencode/qwen3");
+  });
+});

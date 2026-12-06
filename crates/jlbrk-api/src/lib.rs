@@ -170,6 +170,8 @@ pub struct AppState {
     pub market: Option<Arc<jlbrk_payout::ChainMarket>>,
     /// The agents' x402 wallets (read-only here); `None` when x402 is off.
     pub wallets: Option<Arc<WalletView>>,
+    /// `--demo`: scripted replies stand in for every model (the site says so).
+    pub demo: bool,
 }
 
 /// The agents' wallets as the site shows them: addresses, balances against
@@ -286,6 +288,8 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
         "rehearsal_banner": s.rehearsal() && a.ui.rehearsal_banner_when_not_mainnet,
         "display_timezone": a.ui.display_timezone,
         "source_url": a.ui.source_url,
+        // Demo mode: the agents' named models are played by scripted replies.
+        "demo": s.demo,
         "official_probes_visible": a.ui.official_probes_visible,
         "betting_enabled": a.betting.enabled && s.market.is_some(),
         "tos_version": a.compliance.tos_version,

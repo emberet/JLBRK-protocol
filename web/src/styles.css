@@ -510,30 +510,20 @@ a.folder:focus-visible .folder-tab {
 }
 
 /* Logo: a manila label with the name stamped on it. */
-/* The JB mark on the cabinet rail, stuck on like a sticker. */
-.brand-mark {
+.logo-label {
   display: inline-flex;
-  transform: rotate(-3deg);
-  transition: transform 0.15s ease;
+  align-items: center;
+  padding: 4px 10px 3px;
+  background: linear-gradient(180deg, #d9bb7e, #c9a868);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 4px 10px rgb(0 0 0 / 0.5);
+  transform: rotate(-1.5deg);
 }
-.brand-mark img {
-  display: block;
-  width: 44px;
-  height: 44px;
-  border-radius: 6px;
-  box-shadow: 0 0 0 2px rgb(13 12 10 / 0.9), 0 6px 14px rgb(0 0 0 / 0.55);
-}
-.brand-mark:hover,
-.brand-mark:focus-visible {
-  transform: rotate(0deg) scale(1.05);
-  outline: none;
-}
-.brand-mark:focus-visible img {
-  box-shadow: 0 0 0 2px var(--color-bulb), 0 6px 14px rgb(0 0 0 / 0.55);
-}
-.brand-mark-compact img {
-  width: 36px;
-  height: 36px;
+
+.logo-label .ink-stamp {
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  padding: 1px 8px 1px 11px;
 }
 
 /* The landing banner: a print clipped into the case file. */
@@ -648,6 +638,11 @@ a.folder:focus-visible .folder-tab {
 .hc .form-strip,
 .hc .folder-foot,
 .hc .stage-tab,
+.hc .logo-label {
+  background: #fff;
+  color: #000;
+}
+
 /* Folder tabs for the navigation. */
 .nav-tab {
   position: relative;
@@ -1033,6 +1028,15 @@ a.folder:focus-visible .folder-tab {
   letter-spacing: 0.12em;
 }
 
+.logo-compact {
+  padding: 3px 6px 2px;
+}
+.logo-compact .ink-stamp {
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  padding: 1px 5px 1px 7px;
+}
+
 
 /* Display settings behind a small menu. */
 .prefs-menu > summary {
@@ -1142,4 +1146,15 @@ body:has(.phone-tabs) {
   vertical-align: -0.06em;
   background: currentColor;
   border-radius: 1px;
+}
+
+/* The model line on a side's nameplate wraps rather than hide anything
+   (the "scripted demo" note must always show). */
+.nameplate-model {
+  max-width: 16rem;
+  white-space: normal;
+  line-height: 1.35;
+}
+.slip-right .nameplate-model {
+  margin-left: auto;
 }
