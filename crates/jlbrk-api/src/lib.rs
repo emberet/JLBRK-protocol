@@ -3,6 +3,7 @@
 //! engine's public (redacted) feed or the store.
 
 pub mod bets;
+pub mod source;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -238,6 +239,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/records", get(records))
         .route("/api/research", get(research))
         .route("/api/wallets", get(wallets))
+        .route("/api/source", get(source::source))
+        .route("/api/docs/{slug}", get(source::doc))
+        .route("/api/epochs/{epoch_id}/log", get(source::epoch_log))
         .route("/api/reports/{epoch_id}", get(report_json))
         .route("/reports/{epoch_id}", get(report_html))
         .route("/stadium-full", get(stadium_full))
@@ -281,6 +285,7 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
         "cluster": s.cfg.cluster_name().as_str(),
         "rehearsal_banner": s.rehearsal() && a.ui.rehearsal_banner_when_not_mainnet,
         "display_timezone": a.ui.display_timezone,
+        "source_url": a.ui.source_url,
         "official_probes_visible": a.ui.official_probes_visible,
         "betting_enabled": a.betting.enabled && s.market.is_some(),
         "tos_version": a.compliance.tos_version,

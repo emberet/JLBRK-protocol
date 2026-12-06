@@ -204,6 +204,8 @@ display_timezone = "UTC"
 official_probes_visible = true
 stadium_full_soft_cap = 300
 rehearsal_banner_when_not_mainnet = true
+# The public source repository (Apache-2.0), linked from every page.
+source_url = "https://github.com/emberet/JLBRK-protocol"
 
 [compliance]
 age_gate_min_years = 18

@@ -2,6 +2,8 @@
 name = "jlbrk-announce"
 description = "Announcer: official project posts to X on configured triggers"
 version.workspace = true
+license.workspace = true
+repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

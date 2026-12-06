@@ -12,6 +12,8 @@ const ALL: Focus[] = [
   { kind: "rules", slide: 1 },
   { kind: "rules", slide: 4 },
   { kind: "terms" },
+  { kind: "source", doc: null },
+  { kind: "source", doc: "verify" },
   { kind: "systems" },
   { kind: "stadium-full" },
 ];
@@ -23,6 +25,12 @@ describe("routes", () => {
   it("sends old Tower links to the records", () => {
     expect(parseRoute("/tower")).toEqual({ focus: { kind: "records" }, redirect: "/leaderboard" });
     expect(parseRoute("/tower/agent/atk_seed_0002")).toEqual({ focus: { kind: "records" }, redirect: "/leaderboard" });
+  });
+  it("opens documents, ignoring a query or an anchor", () => {
+    expect(parseRoute("/source/architecture#keys-and-money").focus).toEqual({ kind: "source", doc: "architecture" });
+    expect(parseRoute("/source?x=1").focus).toEqual({ kind: "source", doc: null });
+    expect(parseRoute("/source/../etc").focus).toEqual({ kind: "landing" });
+    expect(inRoom({ kind: "source", doc: null })).toBe(false);
   });
   it("sends unknown or malformed paths to the landing", () => {
     expect(parseRoute("/nope").focus).toEqual({ kind: "landing" });

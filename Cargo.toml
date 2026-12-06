@@ -4,6 +4,8 @@ members = ["crates/*"]
 
 [workspace.package]
 version = "0.5.0"
+license = "Apache-2.0"
+repository = "https://github.com/emberet/JLBRK-protocol"
 edition = "2024"
 rust-version = "1.99"
 publish = false

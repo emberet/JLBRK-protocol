@@ -2,6 +2,8 @@
 name = "jlbrk-research"
 description = "Research agents: funded allowances, the metering proxy and the sandboxed opencode runner"
 version.workspace = true
+license.workspace = true
+repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
