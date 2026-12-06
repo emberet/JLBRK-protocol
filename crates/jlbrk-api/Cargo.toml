@@ -20,6 +20,7 @@ jlbrk-chain.workspace = true
 jlbrk-payout.workspace = true
 jlbrk-engine.workspace = true
 jlbrk-llm.workspace = true
+jlbrk-pay.workspace = true
 jlbrk-report.workspace = true
 jlbrk-store.workspace = true
 anyhow.workspace = true

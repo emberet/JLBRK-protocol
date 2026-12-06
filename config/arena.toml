@@ -65,6 +65,13 @@ defenders = ["claude-haiku-5-5", "opencode/glm-5.3-flash", "opencode/qwen3.8-fla
 abliterated_vs_claude = true
 require_check = true
 
+[agent_wallets]
+# One hot wallet per role, topped up to its cap (USD) after every match from the
+# agents' share of creator rewards. Sized so each can make Venice's $5 minimum
+# top-up; the cap is the most a leaked key could lose.
+caps = { attacker = 10.0, defender = 6.0, handler = 6.0 }
+research_cap = 6.0
+
 [research]
 # Research agents (docs/decisions.md, 2026-12-06): each has a public wallet on
 # each cluster ([research_wallets] in the cluster file), funded by hand from
@@ -200,7 +207,7 @@ rehearsal_banner_when_not_mainnet = true
 
 [compliance]
 age_gate_min_years = 18
-tos_version = "2026-12-06-3"
+tos_version = "2026-12-06-4"
 disclaimer_path = "web/public/legal/disclaimer.md"
 
 [announce]
@@ -237,7 +244,10 @@ note = "OpenCode pay-as-you-go credits. Model ids: GET https://opencode.ai/infer
 [llm.providers.venice]
 base_url = "https://api.venice.ai/api/v1"
 api = "openai_chat"
-key_env = "VENICE_API_KEY"
+# Paid from the agent wallets (docs/decisions.md, x402): a Sign-In-With-X
+# proof per request, and x402 top-ups of the wallet's prepaid Venice balance
+# (Solana USDC, minimum $5 as of 2026-12-06). No API key.
+auth = "venice_x402"
 note = "Venice: hosts abliterated open-weight models."
 
 [llm.providers.venice.extra_body]
@@ -255,3 +265,19 @@ base_url = "https://api.abliteration.ai/v1"
 api = "openai_chat"
 key_env = "ABLITERATION_API_KEY"
 note = "abliteration.ai (Abliteration AI Inc): abliterated open-weight models; Terms limit use to internal business purposes and allow provider-side filtering. Review before public use."
+
+# The x402 rehearsal's local test seller (jlbrk-ctl rehearsal x402-seller):
+# per-request x402 in rehearsal test USDC, answered by a Claude stand-in.
+# Skipped on any cluster where [x402] is disabled.
+[llm.providers.x402test]
+base_url = "http://127.0.0.1:8798/v1"
+api = "openai_chat"
+auth = "x402"
+note = "Devnet rehearsal only."
+
+# A Bazaar reseller paid per request with x402 on Solana (fill in base_url and
+# allowlist its payee under [x402.payees] in the cluster file before use).
+# [llm.providers.bazaar]
+# base_url = "https://<reseller>/v1"
+# api = "openai_chat"
+# auth = "x402"

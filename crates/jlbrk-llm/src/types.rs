@@ -125,6 +125,10 @@ pub struct LlmRequest {
     /// Opt into server-side refusal fallback (Sonnet 5.5 only).
     pub fallbacks: bool,
     pub timeout_ms: u64,
+    /// The agent role whose wallet pays for this call when the model's host
+    /// is wallet-paid (x402). Claude calls never use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer_role: Option<String>,
 }
 
 impl LlmRequest {
@@ -142,6 +146,7 @@ impl LlmRequest {
             auto_cache: false,
             fallbacks: false,
             timeout_ms: 60_000,
+            payer_role: None,
         }
     }
 
@@ -198,6 +203,70 @@ pub struct LlmResponse {
     /// The model that produced the message.
     pub model: String,
     pub attempts: Vec<AttemptUsage>,
+    /// Payments made to get this response (x402), if any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paid: Vec<Paid>,
+}
+
+/// A payment an agent wallet made for a call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paid {
+    /// The paying role wallet (`attacker`, `defender`, `handler`, `research:<id>`).
+    pub role: String,
+    pub provider: String,
+    /// `per_request` (this call) or `top_up` (a prepaid host balance).
+    pub kind: String,
+    /// CAIP-2 network.
+    pub network: String,
+    /// USDC in base units (6 decimals).
+    pub amount_atomic: u64,
+    /// The same amount in pico-USD.
+    pub usd_pusd: u64,
+    /// The payee's owner address.
+    pub pay_to: String,
+    /// The settled transaction, when the seller or facilitator reported it.
+    pub tx_sig: Option<String>,
+    pub settled: bool,
+}
+
+/// What a seller sent with its 402.
+#[derive(Clone, Debug, Default)]
+pub struct PaymentChallenge {
+    /// The `PAYMENT-REQUIRED` header (x402 v2), if present.
+    pub header: Option<String>,
+    /// The response body (x402 v1 puts the requirements here).
+    pub body: String,
+}
+
+/// Pays for calls to wallet-paid hosts. Implemented by `jlbrk-pay`; the
+/// LLM clients only ask it for headers.
+#[async_trait]
+pub trait Payer: Send + Sync {
+    /// Answer a 402 from `provider` at `url` out of `role`'s wallet: the
+    /// header that pays it and the payment's record.
+    async fn pay(
+        &self,
+        role: &str,
+        provider: &str,
+        url: &str,
+        challenge: &PaymentChallenge,
+    ) -> Result<((String, String), Paid), LlmError>;
+
+    /// Complete a payment record from the seller's `PAYMENT-RESPONSE`.
+    fn settled(&self, paid: &mut Paid, payment_response: Option<&str>);
+
+    /// A fresh sign-in header for a host that takes sign-in proofs
+    /// (`venice_x402`), signed by `role`'s wallet.
+    async fn sign_in(
+        &self,
+        role: &str,
+        provider: &str,
+        domain: &str,
+        uri: &str,
+    ) -> Result<(String, String), LlmError>;
+
+    /// Top up `role`'s prepaid balance at the host (x402, `top_up_url`).
+    async fn top_up(&self, role: &str, provider: &str, top_up_url: &str) -> Result<Paid, LlmError>;
 }
 
 impl LlmResponse {
@@ -242,15 +311,27 @@ pub enum LlmError {
     Decode(String),
     #[error("not configured: {0}")]
     NotConfigured(String),
+    /// The agent's wallet would not pay (payee, mint or network not allowed,
+    /// a cap reached, or not enough balance). Nothing was signed.
+    #[error("payment refused: {0}")]
+    PaymentRefused(String),
+    /// A wallet paid, but no usable response came back: the payment is
+    /// recorded and the call is charged as possibly processed.
+    #[error("paid {} base units to {}, then: {inner}", paid.amount_atomic, paid.provider)]
+    PaidThenFailed { paid: Box<Paid>, inner: String },
 }
 
 impl LlmError {
     pub fn billing(&self) -> Billing {
         match self {
-            LlmError::Http { .. } | LlmError::Connect(_) | LlmError::NotConfigured(_) => {
-                Billing::Unbilled
-            }
-            LlmError::Timeout | LlmError::Network(_) | LlmError::Decode(_) => Billing::Unknown,
+            LlmError::Http { .. }
+            | LlmError::Connect(_)
+            | LlmError::NotConfigured(_)
+            | LlmError::PaymentRefused(_) => Billing::Unbilled,
+            LlmError::Timeout
+            | LlmError::Network(_)
+            | LlmError::Decode(_)
+            | LlmError::PaidThenFailed { .. } => Billing::Unknown,
         }
     }
 
@@ -261,7 +342,10 @@ impl LlmError {
                 matches!(*status, 408 | 409 | 429 | 500..=599)
             }
             LlmError::Connect(_) | LlmError::Timeout | LlmError::Network(_) => true,
-            LlmError::Decode(_) | LlmError::NotConfigured(_) => false,
+            LlmError::Decode(_)
+            | LlmError::NotConfigured(_)
+            | LlmError::PaymentRefused(_)
+            | LlmError::PaidThenFailed { .. } => false,
         }
     }
 
@@ -279,6 +363,8 @@ impl LlmError {
             LlmError::Network(_) => "network",
             LlmError::Decode(_) => "decode",
             LlmError::NotConfigured(_) => "not_configured",
+            LlmError::PaymentRefused(_) => "payment_refused",
+            LlmError::PaidThenFailed { .. } => "paid_then_failed",
         }
     }
 

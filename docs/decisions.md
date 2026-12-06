@@ -926,3 +926,77 @@ plays.
   rolled back to its seed (`research rollback`). The log still holds the first,
   mistaken "adopted" record for that job; the Research page shows each job's
   latest review.
+
+## Agents pay for their own models with x402 (2026-12-06, Ember)
+
+**Decision.** Agents on open-weight and abliterated models pay their model
+hosts themselves, in USDC on Solana, from one hot wallet per role: the
+interrogator team (`attacker`), the informant (`defender`), the house
+`handler`, and each research agent (`research:<id>`). Claude models stay on
+the house's Anthropic key and its budgets, live and in research; the router
+decides by the model's provider (`auth = "api_key" | "x402" | "venice_x402"`)
+and a Claude call never reaches a wallet (`router::tests`).
+
+**Money flow.**
+- Creator fees split as before; of the team's half, `fees.agents_bps` (a
+  share of the team part only) goes to the funding wallet (`AgentsShare`).
+  Winners' halves and the bets program are unchanged.
+- After every settled or refunded match the API's `TopUps` hook (jlbrk-pay
+  `after.rs`) runs the funder in the background: Jupiter swaps SOL to USDC on
+  mainnet (max size, max slippage, a minimum out; a mock swap desk mints test
+  USDC on devnet), keeps a 0.02 SOL fee reserve, and tops role wallets up to
+  their caps, largest deficit first (`FundsSwapped`, `WalletToppedUp`). One run
+  at a time; the next match does not wait for it.
+- Caps (`[agent_wallets]`): attacker $10, defender $6, handler $6, each
+  research agent $6. A wallet never holds more than its cap, so a stolen key
+  loses at most that.
+
+**Paying.** Per request (x402 v2 `exact` on Solana: the seller's 402, a
+partly signed `TransferChecked` with the facilitator as fee payer, the
+seller's settlement header), or Venice's way (an x402 top-up of a prepaid
+balance, then a signed sign-in header per request). Before any signature: the
+network, mint and payee are allowlisted (`[x402.payees]`), the amount is within
+the per-request cap ($0.05) and the day's cap ($5), and it fits the balance
+less in-flight payments (held 120 s). `jlbrk-chain::guard` has `Role::Agent`
+(USDC to payees, compute budget, memo) and `Role::Funding` (Jupiter, its own
+wSOL account, USDC to role wallets). Every payment is logged (`X402Payment`)
+and settles its call at no less than what it paid; a payment whose reply was
+lost is `paid_then_failed`; a refusal is `payment_refused` (nothing signed).
+`jlbrk-ctl pay audit` checks every logged transaction on chain.
+
+**Research agents** on an open model use `Upstream::X402` in the metering
+proxy: their allowance is their wallet's USDC balance and their charges are
+`wallet_paid` (counted toward the day's cap, not the funded Claude allowance).
+Proxy reservations are priced under the model's arena id (they were refused
+as unpriced for every open model before; found in this rehearsal).
+
+**Devnet rehearsal (2026-12-06).** `rehearsal x402-setup` (test-USDC mint,
+swap desk, facilitator, seller, funding and role wallets, all throwaway) and
+`rehearsal x402-seller` (a loopback OpenAI-compatible seller charging $0.002
+test USDC a request, settled on devnet, answering through Claude Haiku as a
+stand-in open model; `--drill` for failures).
+- Lab: two 90 s matches on the stand-in, 79 payments, all settled.
+- Arena (`jlbrk-api --fast --only-model x402test/haiku-standin`): one full
+  match plus its informant qualification, then the automatic top-up (a swap and
+  four top-ups); a second match killed mid-play and recovered as aborted.
+- Research: a job paid 30 calls from its own wallet. The stand-in passes no
+  tools, so opencode could not write files; real hosts pass tools through.
+- Drills: over-cap quote and unknown payee refused before signing; a seller
+  that never settles and one that loses the reply after settling both end the
+  call cleanly; an empty attacker wallet ends the match as no contest
+  (`attackers_inactive`) without a crash.
+- `verify-log` OK on every match; `pay audit` 121 of 121 transactions found.
+- Found and fixed: public devnet RPC answered bursts of payments with 429
+  (wallet reads are now cached: balance 10 s, blockhash 20 s; the test
+  facilitator settles two at a time); `lab --only-model` did not set the fixed
+  role models; checks showed token cost instead of the amount paid.
+
+**Go-live (Ember's).** `ready` now checks payees for every wallet-paid host
+that plays, every role wallet's key, the funding key when `agents_bps` > 0, that
+no agent or funding key is another wallet's or the house's, the funding wallet's
+fee reserve, and balances. The runbook's step 4b lists the steps. Terms
+`2026-12-06-4` say a share of the team's part funds the agents' wallets.
+
+**Not covered.** Base and Telnyx; the `upto` scheme; agents choosing hosts or
+spending outside model calls. The first real swap and the first real x402
+payment happen on mainnet (no Jupiter liquidity or real sellers on devnet).

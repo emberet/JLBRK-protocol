@@ -47,6 +47,7 @@ pub enum Action {
     Run {
         agent: String,
         deadline_secs: Option<u64>,
+        model: Option<String>,
     },
     Review {
         agent: String,
@@ -187,9 +188,10 @@ pub fn run(root: &Path, action: Action) -> Result<ExitCode> {
         Action::Run {
             agent: id,
             deadline_secs,
+            model,
         } => {
             let _lock = Lock::take(&cfg)?;
-            tokio::runtime::Runtime::new()?.block_on(run_job(&cfg, &id, deadline_secs))
+            tokio::runtime::Runtime::new()?.block_on(run_job(&cfg, &id, deadline_secs, model))
         }
         Action::Review { agent: id, job } => {
             let _lock = Lock::take(&cfg)?;
@@ -228,7 +230,7 @@ fn status(cfg: &Config) -> Result<ExitCode> {
         let al = all.get(&a.id).copied().unwrap_or_default();
         let wallet = cfg.research_wallet(&a.id).unwrap_or("(none)");
         println!(
-            "  {:<16} {:<8} model {:<20} wallet {:<12} funded {} spent {} left {} ({} calls)",
+            "  {:<16} {:<8} model {:<20} wallet {:<12} funded {} spent {} left {} ({} calls){}",
             a.id,
             a.focus,
             a.model,
@@ -236,7 +238,12 @@ fn status(cfg: &Config) -> Result<ExitCode> {
             al.funded.usd_string(),
             al.charged.usd_string(),
             al.remaining().usd_string(),
-            al.calls
+            al.calls,
+            if al.wallet_paid > Pusd::ZERO {
+                format!(", {} paid by its x402 wallet", al.wallet_paid.usd_string())
+            } else {
+                String::new()
+            }
         );
     }
     Ok(ExitCode::SUCCESS)
@@ -341,12 +348,23 @@ fn rules_text(cfg: &Config) -> String {
     out
 }
 
-async fn run_job(cfg: &Config, id: &str, deadline_secs: Option<u64>) -> Result<ExitCode> {
+async fn run_job(
+    cfg: &Config,
+    id: &str,
+    deadline_secs: Option<u64>,
+    model: Option<String>,
+) -> Result<ExitCode> {
     let rs = &cfg.arena.research;
     if !rs.enabled {
         bail!("research is disabled ([research] enabled = false)");
     }
-    let a = agent(cfg, id)?.clone();
+    let mut a = agent(cfg, id)?.clone();
+    if let Some(m) = model {
+        if !cfg.prices.models.contains_key(&m) {
+            bail!("{m} is not in config/prices.toml");
+        }
+        a.model = m;
+    }
     if pause_file(cfg).exists() {
         bail!("research is paused (jlbrk-ctl research resume)");
     }
@@ -360,7 +378,32 @@ async fn run_job(cfg: &Config, id: &str, deadline_secs: Option<u64>) -> Result<E
         .copied()
         .unwrap_or_default();
     let day_cap = Pusd::from_usd(rs.max_usd_per_day)?;
-    if al.remaining() == Pusd::ZERO {
+    // A research agent on a wallet-paid host spends its own wallet: its
+    // allowance is the wallet's USDC balance. On Claude, the funded ledger.
+    let wallet_paid = cfg
+        .profile(&a.model)
+        .provider
+        .and_then(|p| cfg.arena.llm.providers.get(&p).cloned())
+        .filter(|prov| prov.wallet_paid());
+    let role = format!("research:{}", a.id);
+    let wallets = if wallet_paid.is_some() {
+        Some(
+            jlbrk_pay::wallets_for(cfg)
+                .map_err(|e| anyhow::anyhow!(e))?
+                .filter(|w| w.address(&role).is_some())
+                .with_context(|| format!("x402 is off or the {role} wallet is not loaded"))?,
+        )
+    } else {
+        None
+    };
+    let allowance = match &wallets {
+        Some(w) => {
+            let atomic = w.balance(&role).await.map_err(|e| anyhow::anyhow!(e))?;
+            Pusd(jlbrk_pay::wallet::atomic_to_pusd(atomic, w.decimals))
+        }
+        None => al.remaining(),
+    };
+    if allowance == Pusd::ZERO {
         bail!(
             "{} has no funded allowance left (fund its wallet, then `research fund`)",
             a.id
@@ -384,6 +427,24 @@ async fn run_job(cfg: &Config, id: &str, deadline_secs: Option<u64>) -> Result<E
             },
             true,
         ),
+        Some(p) if wallets.is_some() => {
+            let prov = cfg
+                .arena
+                .llm
+                .providers
+                .get(p)
+                .with_context(|| format!("provider {p}"))?;
+            (
+                Upstream::X402 {
+                    base_url: prov.base_url.clone(),
+                    provider: p.clone(),
+                    role: role.clone(),
+                    venice: prov.auth == "venice_x402",
+                    payer: wallets.clone().context("wallets")?,
+                },
+                false,
+            )
+        }
         Some(p) => {
             let prov = cfg
                 .arena
@@ -460,7 +521,7 @@ async fn run_job(cfg: &Config, id: &str, deadline_secs: Option<u64>) -> Result<E
             model: a.model.clone(),
             upstream_model: upstream_model.clone(),
             upstream,
-            allowance: al.remaining(),
+            allowance,
             day_left: day_cap.saturating_sub(al.charged_today),
             max_calls: rs.max_calls_per_job,
             max_per_call: Pusd::from_usd(rs.max_usd_per_call)?,
@@ -484,7 +545,7 @@ async fn run_job(cfg: &Config, id: &str, deadline_secs: Option<u64>) -> Result<E
             job_id: job_id.clone(),
             phase: "started".into(),
             model: a.model.clone(),
-            detail: format!("allowance {}", al.remaining().usd_string()),
+            detail: format!("allowance {}", allowance.usd_string()),
         }),
     )?;
     let bin = expand_home(&rs.opencode_bin);
@@ -525,7 +586,7 @@ async fn run_job(cfg: &Config, id: &str, deadline_secs: Option<u64>) -> Result<E
         a.model,
         rs.proxy_port,
         deadline.as_secs(),
-        al.remaining().usd_string()
+        allowance.usd_string()
     );
     let started = std::time::Instant::now();
     let mut sjob = sjob;
@@ -800,6 +861,7 @@ fn reconcile(cfg: &Config, id: &str, job_id: &str) -> Result<ExitCode> {
                 model: a.model.clone(),
                 usage: *usage,
             }],
+            paid: Vec::new(),
         })?;
         total = total.saturating_add(cost);
         record(
@@ -811,6 +873,7 @@ fn reconcile(cfg: &Config, id: &str, job_id: &str) -> Result<ExitCode> {
                 usage: *usage,
                 cost_pusd: cost.0,
                 at_reservation: false,
+                wallet_paid: false,
             }),
         )?;
     }
@@ -836,7 +899,8 @@ async fn qualify_for_research(
 ) -> Result<bool> {
     use jlbrk_engine::budget::{Budget, BudgetBook};
     let secrets = jlbrk_core::secrets::Secrets::from_env();
-    let built = jlbrk_llm::router::build(cfg, secrets.anthropic_api_key.clone())?;
+    let (built, _) = jlbrk_pay::router(cfg, secrets.anthropic_api_key.clone())
+        .map_err(|e| anyhow::anyhow!(e))?;
     let deps = jlbrk_engine::live::LiveDeps {
         llm: built.client,
         prices: Arc::new(PriceTable::from_config(&cfg.prices)?),
@@ -884,6 +948,7 @@ async fn qualify_for_research(
             usage: UsageRecord::default(),
             cost_pusd: spent.0,
             at_reservation: false,
+            wallet_paid: false,
         }),
     )?;
     rec.qual_epoch_id = Some(r.qual_epoch_id.clone());

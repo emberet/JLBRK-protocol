@@ -78,6 +78,9 @@ winning_side_bps = 5000
 team_treasury_bps = 5000
 payout_asset = "SOL"
 unclaimed_prize = "to_treasury"
+# Agent wallets (x402, runbook step 4b): the share of the team's part that
+# funds the agents' wallets. 0 keeps it all for the treasury.
+agents_bps = 0
 
 [payout]
 mode = "per_epoch"
@@ -95,3 +98,13 @@ min_buffer_lamports = 50000000
 
 [rpc]
 concurrency = 8
+
+# Agent wallets (x402, runbook step 4b). Off until Ember sets the keys and the
+# payee allowlist; `ready` checks them once enabled.
+[x402]
+enabled = false
+network = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+usdc_mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+
+[x402.payees]
+# venice = ["<Venice's Solana payTo from `jlbrk-ctl pay probe-venice`>"]

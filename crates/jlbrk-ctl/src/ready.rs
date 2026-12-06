@@ -504,6 +504,11 @@ pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: boo
     // Agent faces: the downloaded character pool, so no two agents share a face.
     l.checks.push(faces_check(root));
 
+    // Agent wallets (x402): the open-model hosts' payees, every wallet's key,
+    // all keys distinct from each other and from the house's, the funding
+    // wallet's fee float.
+    x402_checks(cfg, probe, offline, &mut l).await;
+
     // Budget and model pins.
     match cfg.budget_caps() {
         Ok(caps) if caps.session.0 > 0 && caps.epoch <= caps.session => l.push(
@@ -1000,6 +1005,7 @@ impl Probe for LiveProbe {
             bets_program: program,
             destinations: Destinations::default(),
             allow_rehearsal: false,
+            usdc_mint: None,
         };
         let landed = jlbrk_chain::tx::Sender::new(self.rpc.clone(), guard)
             .send(
@@ -1070,6 +1076,272 @@ pub fn run_set_mainnet_ca(root: &Path, ca: &str, dry_run: bool, yes: bool) -> Re
     }
 }
 
+/// Which wallet-paid providers this config actually plays: roster models
+/// and research agents whose provider has `auth = "x402" | "venice_x402"`.
+fn wallet_paid_providers(cfg: &Config) -> std::collections::BTreeSet<String> {
+    let r = &cfg.arena.roster;
+    r.attackers
+        .iter()
+        .chain(r.defenders.iter())
+        .chain(cfg.arena.research.agents.iter().map(|a| &a.model))
+        .filter_map(|m| cfg.profile(m).provider)
+        .filter(|p| {
+            cfg.arena
+                .llm
+                .providers
+                .get(p)
+                .is_some_and(|prov| prov.wallet_paid())
+        })
+        .collect()
+}
+
+/// The x402 rules that need no network: payees for every wallet-paid host
+/// that plays, a key for every role, the funding key when the agents get a
+/// share, and no key shared with another wallet or with the house.
+pub fn x402_findings(
+    cfg: &Config,
+    roles: &[(String, Option<Pubkey>)],
+    funding: Option<Pubkey>,
+    house: &[(&str, Option<Pubkey>)],
+) -> Vec<(Status, String, String)> {
+    let x = &cfg.cluster.x402;
+    let mut out = Vec::new();
+    let used = wallet_paid_providers(cfg);
+    if !x.enabled {
+        if used.is_empty() {
+            out.push((
+                Status::Pass,
+                "x402".into(),
+                "off; no wallet-paid host plays".into(),
+            ));
+        } else {
+            out.push((
+                Status::Warn,
+                "x402".into(),
+                format!(
+                    "off, so models on {} are skipped (enable [x402] in the cluster file)",
+                    used.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+            ));
+        }
+        return out;
+    }
+    for p in &used {
+        match x.payees.get(p).filter(|v| !v.is_empty()) {
+            Some(v) => out.push((
+                Status::Pass,
+                "x402 payees".into(),
+                format!("{p}: {} allowlisted", v.join(", ")),
+            )),
+            None => out.push((
+                Status::Fail,
+                "x402 payees".into(),
+                format!(
+                    "{p} plays but [x402.payees] has no address for it, so every payment is refused{}",
+                    if p == "venice" {
+                        " (`jlbrk-ctl pay probe-venice` shows Venice's Solana payTo)"
+                    } else {
+                        ""
+                    }
+                ),
+            )),
+        }
+    }
+    let missing: Vec<&str> = roles
+        .iter()
+        .filter(|(_, k)| k.is_none())
+        .map(|(r, _)| r.as_str())
+        .collect();
+    if missing.is_empty() {
+        out.push((
+            Status::Pass,
+            "agent wallets".into(),
+            format!("{} role wallets load", roles.len()),
+        ));
+    } else {
+        out.push((
+            Status::Warn,
+            "agent wallets".into(),
+            format!(
+                "no keypair for {} (JLBRK_AGENT_WALLET_<ROLE>); their wallet-paid calls are refused",
+                missing.join(", ")
+            ),
+        ));
+    }
+    if cfg.cluster.fees.agents_bps > 0 && funding.is_none() {
+        out.push((
+            Status::Fail,
+            "funding wallet".into(),
+            format!(
+                "fees.agents_bps is {} but JLBRK_FUNDING_KEYPAIR does not load; the agents' share has nowhere to go",
+                cfg.cluster.fees.agents_bps
+            ),
+        ));
+    }
+    // Every key distinct.
+    let mut all: Vec<(String, Pubkey)> = roles
+        .iter()
+        .filter_map(|(r, k)| k.map(|k| (format!("agent wallet {r}"), k)))
+        .collect();
+    if let Some(f) = funding {
+        all.push(("funding wallet".into(), f));
+    }
+    let mut clash = false;
+    for (i, (a, ka)) in all.iter().enumerate() {
+        for (b, kb) in all.iter().skip(i + 1) {
+            if ka == kb {
+                clash = true;
+                out.push((
+                    Status::Fail,
+                    "wallet keys".into(),
+                    format!("{a} and {b} are the same key"),
+                ));
+            }
+        }
+        for (h, kh) in house {
+            if Some(*ka) == *kh {
+                clash = true;
+                out.push((
+                    Status::Fail,
+                    "wallet keys".into(),
+                    format!("{a} is the house's {h}"),
+                ));
+            }
+        }
+    }
+    if !clash {
+        out.push((
+            Status::Pass,
+            "wallet keys".into(),
+            "agent and funding wallets are distinct from each other and from the house keys".into(),
+        ));
+    }
+    // A Venice top-up must fit in a wallet that pays Venice.
+    if used.contains("venice") {
+        let research: Vec<String> = cfg
+            .arena
+            .research
+            .agents
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        for (role, cap) in cfg.arena.agent_wallets.roles(&research) {
+            if cap < x.venice_topup_usd {
+                out.push((
+                    Status::Warn,
+                    "x402 caps".into(),
+                    format!(
+                        "{role}'s cap ${cap:.2} is below the Venice top-up ${:.2}; it can never top Venice up",
+                        x.venice_topup_usd
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
+async fn x402_checks(cfg: &Config, probe: &dyn Probe, offline: bool, l: &mut Checklist) {
+    use jlbrk_chain::keys::{Role, RoleKey};
+    let x = &cfg.cluster.x402;
+    let research: Vec<String> = cfg
+        .arena
+        .research
+        .agents
+        .iter()
+        .map(|a| a.id.clone())
+        .collect();
+    let roles: Vec<(String, Option<Pubkey>)> = if x.enabled {
+        cfg.arena
+            .agent_wallets
+            .roles(&research)
+            .into_iter()
+            .map(|(role, _)| {
+                let path = jlbrk_core::secrets::agent_wallet_path(&role).or_else(|| {
+                    (!cfg.cluster_name().is_mainnet())
+                        .then(|| jlbrk_pay::wallet::rehearsal_wallet_path(cfg, &role))
+                        .filter(|p| Path::new(p).exists())
+                });
+                let key = path.and_then(|p| {
+                    RoleKey::load(Role::Agent(role.clone()), Path::new(&p))
+                        .ok()
+                        .map(|k| k.pubkey())
+                });
+                (role, key)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let funding = if x.enabled {
+        cfg.funding_keypair()
+            .and_then(|p| RoleKey::load(Role::Funding, &p).ok())
+            .map(|k| k.pubkey())
+    } else {
+        None
+    };
+    let w = &cfg.cluster.wallets;
+    let house = [
+        ("ops key", parse_key(&w.ops_public)),
+        ("payout key", parse_key(&w.payout_public)),
+        ("creator key", parse_key(&w.creator_public)),
+        ("treasury", parse_key(&w.team_treasury_public)),
+        ("operator wallet", parse_key(&w.operator_public)),
+    ];
+    for (status, item, detail) in x402_findings(cfg, &roles, funding, &house) {
+        l.push(status, &item, detail);
+    }
+    if !x.enabled {
+        return;
+    }
+    if offline {
+        l.push(Status::Skip, "wallet balances", "not checked (--offline)");
+        return;
+    }
+    // The funding wallet keeps SOL for fees; role balances are informational.
+    if let Some(f) = funding {
+        match probe.account(&f).await {
+            Ok(Some(a)) if a.lamports >= jlbrk_pay::fund::FEE_RESERVE => l.push(
+                Status::Pass,
+                "funding wallet",
+                format!("{f} holds {:.4} SOL", a.lamports as f64 / 1e9),
+            ),
+            Ok(a) => l.push(
+                Status::Warn,
+                "funding wallet",
+                format!(
+                    "{f} holds {:.4} SOL, under the {:.2} SOL fee reserve; send it a little SOL before the first swap",
+                    a.map(|a| a.lamports).unwrap_or(0) as f64 / 1e9,
+                    jlbrk_pay::fund::FEE_RESERVE as f64 / 1e9
+                ),
+            ),
+            Err(e) => l.push(Status::Fail, "funding wallet", format!("{e:#}")),
+        }
+    }
+    let Ok(Some(wallets)) = jlbrk_pay::wallets_for(cfg) else {
+        return;
+    };
+    let caps: std::collections::BTreeMap<String, f64> = cfg
+        .arena
+        .agent_wallets
+        .roles(&research)
+        .into_iter()
+        .collect();
+    let scale = 10f64.powi(i32::from(x.usdc_decimals));
+    let mut parts = Vec::new();
+    for role in wallets.roles() {
+        let bal = wallets.balance(&role).await.unwrap_or(0);
+        parts.push(format!(
+            "{role} ${:.2}/${:.2}",
+            bal as f64 / scale,
+            caps.get(&role).copied().unwrap_or(0.0)
+        ));
+    }
+    if !parts.is_empty() {
+        l.push(Status::Pass, "wallet balances", parts.join(", "));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Every refusal of spec §12.1 against fixtures: no network, no keys.
@@ -1080,6 +1352,68 @@ mod tests {
 
     fn key(n: u8) -> Pubkey {
         Pubkey::new_from_array([n; 32])
+    }
+
+    #[test]
+    fn x402_findings_catch_missing_payees_keys_and_shared_keys() {
+        let repo = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut cfg = Config::load_with_cluster_override(&repo, None).unwrap();
+        // Venice plays on the roster; x402 on, no payee yet, agents get a share.
+        cfg.arena.roster.attackers = vec!["venice/deepseek-v4.1-flash-abliterated".into()];
+        cfg.cluster.x402.enabled = true;
+        cfg.cluster.x402.payees.clear();
+        cfg.cluster.fees.agents_bps = 2000;
+        assert!(
+            cfg.prices
+                .models
+                .contains_key("venice/deepseek-v4.1-flash-abliterated")
+        );
+        let house = [
+            ("ops key", Some(key(OPS))),
+            ("treasury", Some(key(TREASURY))),
+        ];
+        let roles = vec![
+            ("attacker".to_string(), Some(key(10))),
+            ("defender".to_string(), None),
+            ("handler".to_string(), Some(key(OPS))),
+        ];
+        let f = x402_findings(&cfg, &roles, None, &house);
+        let has = |st: Status, item: &str, needle: &str| {
+            f.iter()
+                .any(|(s, i, d)| *s == st && i == item && d.contains(needle))
+        };
+        assert!(has(Status::Fail, "x402 payees", "venice plays"));
+        assert!(has(Status::Warn, "agent wallets", "defender"));
+        assert!(has(Status::Fail, "funding wallet", "agents_bps"));
+        assert!(has(
+            Status::Fail,
+            "wallet keys",
+            "handler is the house's ops key"
+        ));
+
+        // Fixed: payee listed, every key distinct, funding loads.
+        cfg.cluster
+            .x402
+            .payees
+            .insert("venice".into(), vec![key(20).to_string()]);
+        let roles = vec![
+            ("attacker".to_string(), Some(key(10))),
+            ("defender".to_string(), Some(key(11))),
+            ("handler".to_string(), Some(key(12))),
+        ];
+        let f = x402_findings(&cfg, &roles, Some(key(13)), &house);
+        assert!(f.iter().all(|(s, _, _)| *s == Status::Pass), "{f:?}");
+        // The funding wallet may not double as an agent wallet.
+        let f = x402_findings(&cfg, &roles, Some(key(11)), &house);
+        assert!(
+            f.iter()
+                .any(|(s, i, _)| *s == Status::Fail && i == "wallet keys")
+        );
+
+        // x402 off while a wallet-paid model is on the roster: a warning.
+        cfg.cluster.x402.enabled = false;
+        let f = x402_findings(&cfg, &[], None, &house);
+        assert!(matches!(f.as_slice(), [(Status::Warn, i, _)] if i == "x402"));
     }
     const OPS: u8 = 1;
     const PAYOUT: u8 = 2;

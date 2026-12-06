@@ -14,6 +14,16 @@ pub const TOKEN_2022: Pubkey =
 pub const ATA: Pubkey = Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 pub const PUMP: Pubkey = Pubkey::from_str_const("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
 pub const PUMP_AMM: Pubkey = Pubkey::from_str_const("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
+/// Jupiter aggregator v6 (the funding wallet's SOL-to-USDC swaps).
+pub const JUPITER: Pubkey = Pubkey::from_str_const("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+/// Wrapped SOL mint.
+pub const WSOL: Pubkey = Pubkey::from_str_const("So11111111111111111111111111111111111111112");
+/// Circle USDC on Solana mainnet.
+pub const USDC_MAINNET: Pubkey =
+    Pubkey::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+/// Circle test USDC on Solana devnet.
+pub const USDC_DEVNET: Pubkey =
+    Pubkey::from_str_const("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 /// Pyth Solana receiver: owner of the push-oracle price feed accounts.
 pub const PYTH_RECEIVER: Pubkey =
     Pubkey::from_str_const("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
@@ -105,9 +115,142 @@ pub fn create_ata_idempotent(
     }
 }
 
+/// SPL Token `TransferChecked` (instruction 12): `amount` of `mint` from the
+/// `source` token account to `dest`, authorised by `owner`.
+pub fn transfer_checked(
+    token_program: &Pubkey,
+    source: &Pubkey,
+    mint: &Pubkey,
+    dest: &Pubkey,
+    owner: &Pubkey,
+    amount: u64,
+    decimals: u8,
+) -> Instruction {
+    let mut data = vec![12u8];
+    data.extend_from_slice(&amount.to_le_bytes());
+    data.push(decimals);
+    Instruction {
+        program_id: *token_program,
+        accounts: vec![
+            AccountMeta::new(*source, false),
+            AccountMeta::new_readonly(*mint, false),
+            AccountMeta::new(*dest, false),
+            AccountMeta::new_readonly(*owner, true),
+        ],
+        data,
+    }
+}
+
+/// A decoded `TransferChecked`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenTransfer {
+    pub source: Pubkey,
+    pub mint: Pubkey,
+    pub dest: Pubkey,
+    pub owner: Pubkey,
+    pub amount: u64,
+    pub decimals: u8,
+}
+
+/// `ix` as an SPL Token (or Token-2022) `TransferChecked`, if it is one.
+pub fn as_transfer_checked(ix: &Instruction) -> Option<TokenTransfer> {
+    if (ix.program_id != TOKEN && ix.program_id != TOKEN_2022)
+        || ix.data.len() != 10
+        || ix.data[0] != 12
+        || ix.accounts.len() < 4
+    {
+        return None;
+    }
+    Some(TokenTransfer {
+        source: ix.accounts[0].pubkey,
+        mint: ix.accounts[1].pubkey,
+        dest: ix.accounts[2].pubkey,
+        owner: ix.accounts[3].pubkey,
+        amount: u64::from_le_bytes(ix.data[1..9].try_into().ok()?),
+        decimals: ix.data[9],
+    })
+}
+
+/// SPL Token `MintTo` (instruction 7). Rehearsal test-USDC only.
+pub fn mint_to(mint: &Pubkey, dest: &Pubkey, authority: &Pubkey, amount: u64) -> Instruction {
+    let mut data = vec![7u8];
+    data.extend_from_slice(&amount.to_le_bytes());
+    Instruction {
+        program_id: TOKEN,
+        accounts: vec![
+            AccountMeta::new(*mint, false),
+            AccountMeta::new(*dest, false),
+            AccountMeta::new_readonly(*authority, true),
+        ],
+        data,
+    }
+}
+
+/// System `CreateAccount` + SPL `InitializeMint2`: a new mint owned by the
+/// token program (rehearsal test-USDC).
+pub fn create_mint(
+    payer: &Pubkey,
+    mint: &Pubkey,
+    authority: &Pubkey,
+    decimals: u8,
+    rent_lamports: u64,
+) -> [Instruction; 2] {
+    const MINT_LEN: u64 = 82;
+    let mut create = Vec::with_capacity(52);
+    create.extend_from_slice(&0u32.to_le_bytes());
+    create.extend_from_slice(&rent_lamports.to_le_bytes());
+    create.extend_from_slice(&MINT_LEN.to_le_bytes());
+    create.extend_from_slice(TOKEN.as_ref());
+    let mut init = vec![20u8, decimals];
+    init.extend_from_slice(authority.as_ref());
+    init.push(0); // no freeze authority
+    [
+        Instruction {
+            program_id: SYSTEM,
+            accounts: vec![
+                AccountMeta::new(*payer, true),
+                AccountMeta::new(*mint, true),
+            ],
+            data: create,
+        },
+        Instruction {
+            program_id: TOKEN,
+            accounts: vec![AccountMeta::new(*mint, false)],
+            data: init,
+        },
+    ]
+}
+
+/// The compute-unit limit instruction (ComputeBudget 2).
+pub fn compute_unit_limit(units: u32) -> Instruction {
+    let mut data = vec![2u8];
+    data.extend_from_slice(&units.to_le_bytes());
+    Instruction {
+        program_id: COMPUTE_BUDGET,
+        accounts: vec![],
+        data,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_checked_round_trips() {
+        let (s, m, d, o) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let ix = transfer_checked(&TOKEN, &s, &m, &d, &o, 1_234_567, 6);
+        let t = as_transfer_checked(&ix).unwrap();
+        assert_eq!((t.source, t.mint, t.dest, t.owner), (s, m, d, o));
+        assert_eq!((t.amount, t.decimals), (1_234_567, 6));
+        assert!(ix.accounts[3].is_signer);
+        assert!(as_transfer_checked(&mint_to(&m, &d, &o, 5)).is_none());
+    }
 
     #[test]
     fn anchor_discriminators_match_the_pump_idl() {

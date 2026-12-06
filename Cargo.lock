@@ -1362,6 +1362,7 @@ dependencies = [
  "jlbrk-core",
  "jlbrk-engine",
  "jlbrk-llm",
+ "jlbrk-pay",
  "jlbrk-payout",
  "jlbrk-report",
  "jlbrk-store",
@@ -1442,6 +1443,7 @@ dependencies = [
  "jlbrk-fixed",
  "jlbrk-learn",
  "jlbrk-llm",
+ "jlbrk-pay",
  "jlbrk-research",
  "jlbrk-scoring",
  "jlbrk-store",
@@ -1510,6 +1512,39 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "jlbrk-pay"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "bincode",
+ "chrono",
+ "getrandom 0.4.3",
+ "hex",
+ "jlbrk-chain",
+ "jlbrk-core",
+ "jlbrk-engine",
+ "jlbrk-llm",
+ "jlbrk-report",
+ "jlbrk-store",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "solana-hash",
+ "solana-instruction 3.5.1",
+ "solana-keypair",
+ "solana-message",
+ "solana-pubkey",
+ "solana-signature",
+ "solana-signer",
+ "solana-transaction",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

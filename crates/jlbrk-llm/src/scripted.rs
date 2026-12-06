@@ -131,6 +131,7 @@ impl LlmClient for ScriptedLlm {
                         usage: fake_usage(req, text.len()),
                     }],
                     text,
+                    paid: Vec::new(),
                 })
             }
             ScriptedReply::Refusal(category) => Ok(LlmResponse {
@@ -142,6 +143,7 @@ impl LlmClient for ScriptedLlm {
                     model: req.model.clone(),
                     usage: fake_usage(req, 0),
                 }],
+                paid: Vec::new(),
             }),
             ScriptedReply::Error(e) => Err(e),
             ScriptedReply::Hang => unreachable!("handled above"),

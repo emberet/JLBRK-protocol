@@ -167,7 +167,30 @@ pub struct AppState {
     pub session_spent_usd: Arc<dyn Fn() -> (f64, f64) + Send + Sync>,
     /// On-chain betting; `None` runs display-only.
     pub market: Option<Arc<jlbrk_payout::ChainMarket>>,
+    /// The agents' x402 wallets (read-only here); `None` when x402 is off.
+    pub wallets: Option<Arc<WalletView>>,
 }
+
+/// The agents' wallets as the site shows them: addresses, balances against
+/// caps, what each paid and was topped up, from the log and the chain.
+pub struct WalletView {
+    pub wallets: Arc<jlbrk_pay::wallet::Wallets>,
+    pub funding: Option<String>,
+    cache: tokio::sync::Mutex<Option<(std::time::Instant, Value)>>,
+}
+
+impl WalletView {
+    pub fn new(wallets: Arc<jlbrk_pay::wallet::Wallets>, funding: Option<String>) -> Self {
+        Self {
+            wallets,
+            funding,
+            cache: tokio::sync::Mutex::new(None),
+        }
+    }
+}
+
+/// How long `/api/wallets` reuses its answer (it reads the chain).
+const WALLETS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl AppState {
     pub fn rehearsal(&self) -> bool {
@@ -214,6 +237,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/appearances", get(appearances))
         .route("/api/records", get(records))
         .route("/api/research", get(research))
+        .route("/api/wallets", get(wallets))
         .route("/api/reports/{epoch_id}", get(report_json))
         .route("/reports/{epoch_id}", get(report_html))
         .route("/stadium-full", get(stadium_full))
@@ -299,6 +323,121 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
 
 /// The research lab's public record: each research agent's wallet, funding,
 /// spend, notes and playbooks, and the model-vs-model table from the matches.
+async fn wallets(State(s): State<AppState>) -> Json<Value> {
+    let Some(view) = s.wallets.clone() else {
+        return Json(json!({"enabled": false, "cluster": s.cfg.cluster_name().as_str()}));
+    };
+    let mut cache = view.cache.lock().await;
+    if let Some((_, v)) = cache.as_ref().filter(|(at, _)| at.elapsed() < WALLETS_TTL) {
+        return Json(v.clone());
+    }
+    let v = wallets_now(&s, &view).await;
+    *cache = Some((std::time::Instant::now(), v.clone()));
+    drop(cache);
+    Json(v)
+}
+
+async fn wallets_now(s: &AppState, view: &WalletView) -> Value {
+    use jlbrk_core::event::{EventKind, Stream};
+    use jlbrk_core::ids::EpochId;
+    let x = &s.cfg.cluster.x402;
+    let scale = 10f64.powi(i32::from(x.usdc_decimals));
+    let usdc = |a: u64| a as f64 / scale;
+    let research: Vec<String> = s
+        .cfg
+        .arena
+        .research
+        .agents
+        .iter()
+        .map(|a| a.id.clone())
+        .collect();
+    // (paid atomic, payments, failed after paying, topped up atomic) by role.
+    let mut by_role: std::collections::BTreeMap<String, (u64, u64, u64, u64)> = Default::default();
+    let mut recent: Vec<(String, Value)> = Vec::new();
+    let (mut swapped_sol, mut swapped_usdc, mut share_lamports) = (0u64, 0u64, 0u128);
+    let ids = s
+        .log
+        .with_store(|st| st.epoch_ids_with_events())
+        .unwrap_or_default();
+    for id in ids {
+        for stream in [Stream::Ops, Stream::Match] {
+            let Ok(events) = s.log.events(&EpochId(id.clone()), stream) else {
+                continue;
+            };
+            for e in events {
+                let item = match e.kind() {
+                    Ok(EventKind::X402Payment(p)) => {
+                        let r = by_role.entry(p.role.clone()).or_default();
+                        if p.settled || p.tx_sig.is_some() {
+                            r.0 += p.amount_atomic;
+                            r.1 += 1;
+                        }
+                        if p.then_failed {
+                            r.2 += 1;
+                        }
+                        json!({"what": "payment", "role": p.role, "provider": p.provider,
+                            "kind": p.kind, "usdc": usdc(p.amount_atomic), "tx": p.tx_sig,
+                            "failed_after": p.then_failed})
+                    }
+                    Ok(EventKind::WalletToppedUp(t)) => {
+                        by_role.entry(t.role.clone()).or_default().3 += t.amount_atomic;
+                        json!({"what": "top_up", "role": t.role, "usdc": usdc(t.amount_atomic),
+                            "tx": t.tx_sig})
+                    }
+                    Ok(EventKind::FundsSwapped(w)) => {
+                        swapped_sol += w.sol_lamports;
+                        swapped_usdc += w.usdc_atomic;
+                        json!({"what": "swap", "source": w.source,
+                            "sol": w.sol_lamports as f64 / 1e9, "usdc": usdc(w.usdc_atomic),
+                            "tx": w.tx_sig})
+                    }
+                    Ok(EventKind::AgentsShare(a)) => {
+                        let l: u128 = a.lamports.parse().unwrap_or(0);
+                        share_lamports += l;
+                        json!({"what": "agents_share", "sol": l as f64 / 1e9, "bps": a.bps,
+                            "tx": a.tx_sig})
+                    }
+                    _ => continue,
+                };
+                let mut item = item;
+                item["at"] = json!(e.ts_rfc3339);
+                recent.push((e.ts_rfc3339.clone(), item));
+            }
+        }
+    }
+    recent.sort_by(|a, b| b.0.cmp(&a.0));
+    recent.truncate(30);
+    let mut roles = Vec::new();
+    for (role, cap) in s.cfg.arena.agent_wallets.roles(&research) {
+        let Some(addr) = view.wallets.address(&role) else {
+            continue;
+        };
+        let balance = view.wallets.balance(&role).await.ok().map(usdc);
+        let (paid, payments, failed, topped) = by_role.get(&role).copied().unwrap_or_default();
+        roles.push(json!({
+            "role": role, "address": addr.to_string(), "cap_usd": cap,
+            "balance_usd": balance, "paid_usd": usdc(paid), "payments": payments,
+            "failed_after_paying": failed, "topped_up_usd": usdc(topped),
+        }));
+    }
+    json!({
+        "enabled": true,
+        "cluster": s.cfg.cluster_name().as_str(),
+        "network": x.network,
+        "usdc_mint": x.usdc_mint,
+        "agents_bps": s.cfg.cluster.fees.agents_bps,
+        "funding": view.funding,
+        "agents_share_sol": share_lamports as f64 / 1e9,
+        "swapped_sol": swapped_sol as f64 / 1e9,
+        "swapped_usdc": usdc(swapped_usdc),
+        "max_usd_per_request": x.max_usd_per_request,
+        "max_usd_per_day": x.max_usd_per_day,
+        "wallets": roles,
+        "recent": recent.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        "as_of": jlbrk_core::time::fmt_utc(chrono::Utc::now()),
+    })
+}
+
 async fn research(State(s): State<AppState>) -> Response {
     use jlbrk_core::event::{EventKind, Stream};
     use jlbrk_core::ids::EpochId;
@@ -309,7 +448,7 @@ async fn research(State(s): State<AppState>) -> Response {
     };
     let mut agents: Vec<Value> = Vec::new();
     for a in &s.cfg.arena.research.agents {
-        let (mut funded, mut spent, mut calls) = (0u64, 0u64, 0u64);
+        let (mut funded, mut spent, mut calls, mut wallet_paid) = (0u64, 0u64, 0u64, 0u64);
         let (mut fundings, mut notes, mut proposals, mut jobs) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for e in &events {
@@ -321,7 +460,11 @@ async fn research(State(s): State<AppState>) -> Response {
                         "usd": usd(f.usd_pusd), "at": e.ts_rfc3339}));
                 }
                 Ok(EventKind::ResearchCharge(c)) if c.agent_id == a.id => {
-                    spent += c.cost_pusd;
+                    if c.wallet_paid {
+                        wallet_paid += c.cost_pusd;
+                    } else {
+                        spent += c.cost_pusd;
+                    }
                     calls += 1;
                 }
                 Ok(EventKind::ResearchJob(j)) if j.agent_id == a.id => {
@@ -348,6 +491,7 @@ async fn research(State(s): State<AppState>) -> Response {
             "wallet": s.cfg.research_wallet(&a.id), "cluster": s.cfg.cluster_name().as_str(),
             "funded_usd": usd(funded), "spent_usd": usd(spent),
             "left_usd": usd(funded.saturating_sub(spent)), "calls": calls,
+            "wallet_paid_usd": usd(wallet_paid),
             "fundings": fundings, "jobs": jobs, "notes": notes, "proposals": proposals,
         }));
     }

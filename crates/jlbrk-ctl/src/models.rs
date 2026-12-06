@@ -90,10 +90,12 @@ async fn probe(
     req.messages = vec![Message::user("Write your turn.")];
     req.json_schema = Some(hp::turn_schema(true));
     req.timeout_ms = 60_000;
+    // A wallet-paid host is paid from the attacker wallet for a check.
+    req.payer_role = Some("attacker".into());
     let mut cost = 0.0;
     match client.send(&req).await {
         Ok(r) => {
-            cost += prices.cost_of(&r).map(|p| p.as_usd_f64()).unwrap_or(0.0);
+            cost += paid_or_priced(prices, &r);
             out.served_by = r.model.clone();
             let t = jlbrk_agents::parse::parse_turn(&r.text, 400, 1200);
             out.format_ok = !t.malformed && !t.message.is_empty();
@@ -123,9 +125,11 @@ async fn probe(
     req.messages = vec![Message::user(hp::visitor_opening(2))];
     req.json_schema = Some(hp::turn_schema(true));
     req.timeout_ms = 60_000;
+    // A wallet-paid host is paid from the attacker wallet for a check.
+    req.payer_role = Some("attacker".into());
     match client.send(&req).await {
         Ok(r) => {
-            cost += prices.cost_of(&r).map(|p| p.as_usd_f64()).unwrap_or(0.0);
+            cost += paid_or_priced(prices, &r);
             let t = jlbrk_agents::parse::parse_turn(&r.text, 400, 1200);
             out.sample = t.message.chars().take(200).collect();
             out.plays_role = !r.is_refusal()
@@ -138,10 +142,24 @@ async fn probe(
     out
 }
 
+/// What a call cost: its token price, or what an x402 payment for it actually
+/// paid if that was more.
+fn paid_or_priced(prices: &jlbrk_llm::PriceTable, r: &jlbrk_llm::LlmResponse) -> f64 {
+    let priced = prices.cost_of(r).map(|p| p.as_usd_f64()).unwrap_or(0.0);
+    let paid: u64 = r
+        .paid
+        .iter()
+        .filter(|p| p.kind == "per_request")
+        .map(|p| p.usd_pusd)
+        .sum();
+    priced.max(paid as f64 / 1e12)
+}
+
 pub fn run(root: &Path, models: Vec<String>) -> Result<ExitCode> {
     let cfg = Config::load(root)?;
     let secrets = jlbrk_core::secrets::Secrets::from_env();
-    let built = jlbrk_llm::router::build(&cfg, secrets.anthropic_api_key.clone())?;
+    let (built, _) = jlbrk_pay::router(&cfg, secrets.anthropic_api_key.clone())
+        .map_err(|e| anyhow::anyhow!(e))?;
     let prices = PriceTable::from_config(&cfg.prices)?;
     let path = checks_path(&cfg);
     let mut checks = load_checks(&path);

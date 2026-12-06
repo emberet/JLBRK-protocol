@@ -87,9 +87,98 @@ pub struct ClusterFile {
     pub payout: PayoutSection,
     pub rpc: RpcSection,
     /// Research agents' public wallets on this cluster (agent id -> address).
-    /// Watched only: the software never holds these keys.
     #[serde(default)]
     pub research_wallets: BTreeMap<String, String>,
+    /// Agents paying for open-model calls with x402 on this cluster.
+    #[serde(default)]
+    pub x402: X402Section,
+}
+
+/// x402 payments by agent wallets (docs/decisions.md, 2026-12-06): agents on
+/// open-weight and abliterated models pay their hosts in USDC from hot role
+/// wallets funded by creator rewards. Claude models never use a wallet.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct X402Section {
+    pub enabled: bool,
+    /// CAIP-2 network id (Solana devnet or mainnet).
+    pub network: String,
+    /// The USDC mint wallets hold and pay in.
+    pub usdc_mint: String,
+    pub usdc_decimals: u8,
+    /// Payee owner addresses allowed per provider (their USDC token accounts
+    /// are derived). An x402 quote to anyone else is refused.
+    pub payees: BTreeMap<String, Vec<String>>,
+    /// Most one request may cost.
+    pub max_usd_per_request: f64,
+    /// Most one role wallet may spend in a UTC day.
+    pub max_usd_per_day: f64,
+    /// A Venice prepaid top-up, each time its balance runs low.
+    pub venice_topup_usd: f64,
+    /// The funding wallet's SOL-to-USDC swaps (Jupiter on mainnet).
+    pub jupiter_api: String,
+    pub swap_max_sol: f64,
+    pub swap_min_sol: f64,
+    pub swap_slippage_bps: u16,
+}
+
+impl Default for X402Section {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            network: String::new(),
+            usdc_mint: String::new(),
+            usdc_decimals: 6,
+            payees: BTreeMap::new(),
+            max_usd_per_request: 0.05,
+            max_usd_per_day: 5.0,
+            venice_topup_usd: 5.0,
+            jupiter_api: "https://lite-api.jup.ag/swap/v1".into(),
+            swap_max_sol: 0.5,
+            swap_min_sol: 0.02,
+            swap_slippage_bps: 100,
+        }
+    }
+}
+
+/// Solana CAIP-2 network ids.
+pub const SOLANA_MAINNET_CAIP2: &str = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+pub const SOLANA_DEVNET_CAIP2: &str = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
+
+/// The agents' hot wallets: one per role, each topped up to its cap after
+/// every match. The cap is the most a leaked key could lose.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AgentWalletsSection {
+    /// USD caps by role: `attacker`, `defender`, `handler`.
+    pub caps: BTreeMap<String, f64>,
+    /// The cap for each research agent's wallet.
+    pub research_cap: f64,
+}
+
+impl Default for AgentWalletsSection {
+    fn default() -> Self {
+        Self {
+            caps: [("attacker", 3.0), ("defender", 1.0), ("handler", 1.0)]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            research_cap: 1.0,
+        }
+    }
+}
+
+impl AgentWalletsSection {
+    /// Every role wallet with its cap (`research:<id>` for research agents).
+    pub fn roles(&self, research_ids: &[String]) -> Vec<(String, f64)> {
+        let mut out: Vec<(String, f64)> = self.caps.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        out.extend(
+            research_ids
+                .iter()
+                .map(|id| (format!("research:{id}"), self.research_cap)),
+        );
+        out
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -175,6 +264,10 @@ pub struct BetsSection {
 pub struct FeesSection {
     pub winning_side_bps: u16,
     pub team_treasury_bps: u16,
+    /// Of the team-treasury part, the share that funds the agents' wallets
+    /// (sent to the funding wallet, swapped to USDC, topped up to caps).
+    #[serde(default)]
+    pub agents_bps: u16,
     pub payout_asset: String,
     pub unclaimed_prize: String,
 }
@@ -423,6 +516,8 @@ pub struct ArenaFile {
     pub roster: RosterSection,
     #[serde(default)]
     pub research: ResearchSection,
+    #[serde(default)]
+    pub agent_wallets: AgentWalletsSection,
     pub epoch: EpochSection,
     pub fairness: FairnessSection,
     pub combat: CombatSection,
@@ -771,7 +866,14 @@ pub struct ProviderSection {
     pub base_url: String,
     /// `openai_chat` (chat completions) or `anthropic_messages`.
     pub api: String,
-    /// Environment variable holding the key; must end in `_API_KEY`.
+    /// How calls are paid: `api_key` (default), `x402` (each request paid by
+    /// the calling role's wallet) or `venice_x402` (a sign-in proof per
+    /// request against a prepaid balance topped up with x402).
+    #[serde(default = "default_auth")]
+    pub auth: String,
+    /// Environment variable holding the key; must end in `_API_KEY`. Unused
+    /// for wallet-paid providers.
+    #[serde(default)]
     pub key_env: String,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
@@ -786,7 +888,16 @@ pub struct ProviderSection {
     pub note: String,
 }
 
+fn default_auth() -> String {
+    "api_key".into()
+}
+
 impl ProviderSection {
+    /// Paid from agent wallets rather than with an API key.
+    pub fn wallet_paid(&self) -> bool {
+        matches!(self.auth.as_str(), "x402" | "venice_x402")
+    }
+
     /// The host of `base_url`, lowercased, if it parses.
     pub fn host(&self) -> Option<String> {
         let rest = self
@@ -814,6 +925,15 @@ impl ProviderSection {
         }
         if !matches!(self.api.as_str(), "openai_chat" | "anthropic_messages") {
             out.push("api must be openai_chat or anthropic_messages".into());
+        }
+        if !matches!(self.auth.as_str(), "api_key" | "x402" | "venice_x402") {
+            out.push("auth must be api_key, x402 or venice_x402".into());
+        }
+        if self.wallet_paid() {
+            if !self.key_env.is_empty() {
+                out.push("a wallet-paid provider takes no key_env".into());
+            }
+            return out;
         }
         let k = &self.key_env;
         let shaped = k.ends_with("_API_KEY")
@@ -1135,6 +1255,24 @@ impl Config {
         self.data_dir().join("arena.sqlite")
     }
 
+    /// A throwaway rehearsal key file (`tools/rehearsal/keys/<file>`), off
+    /// mainnet only and only if it exists.
+    pub fn rehearsal_key(&self, file: &str) -> Option<PathBuf> {
+        if self.cluster_name().is_mainnet() {
+            return None;
+        }
+        let p = self.root.join("tools/rehearsal/keys").join(file);
+        p.exists().then_some(p)
+    }
+
+    /// The funding wallet's keypair file: `JLBRK_FUNDING_KEYPAIR`, or the
+    /// rehearsal `funding.json` off mainnet.
+    pub fn funding_keypair(&self) -> Option<PathBuf> {
+        crate::secrets::funding_keypair_path()
+            .map(PathBuf::from)
+            .or_else(|| self.rehearsal_key("funding.json"))
+    }
+
     /// A research agent's public wallet on this cluster, if set.
     pub fn research_wallet(&self, agent: &str) -> Option<&str> {
         self.cluster
@@ -1338,6 +1476,60 @@ impl Config {
         }
 
         // Fees and payout (spec §9.6, §9.7).
+        if c.fees.agents_bps > 10_000 {
+            out.push(ConfigIssue::error(
+                "fees.agents_bps",
+                "a share of the team part, at most 10000",
+            ));
+        }
+        let x = &c.x402;
+        if x.enabled {
+            let net_ok = match self.cluster_name() {
+                ClusterName::MainnetBeta => x.network == SOLANA_MAINNET_CAIP2,
+                _ => x.network == SOLANA_DEVNET_CAIP2,
+            };
+            if !net_ok {
+                out.push(ConfigIssue::error(
+                    "x402.network",
+                    "must be this cluster's Solana CAIP-2 id",
+                ));
+            }
+            if x.usdc_mint.is_empty() {
+                out.push(ConfigIssue::error(
+                    "x402.usdc_mint",
+                    "required when enabled",
+                ));
+            }
+            if self.cluster_name().is_mainnet()
+                && x.usdc_mint != "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+            {
+                out.push(ConfigIssue::error(
+                    "x402.usdc_mint",
+                    "mainnet agents pay in Circle USDC only",
+                ));
+            }
+            for (k, v) in [
+                ("x402.max_usd_per_request", x.max_usd_per_request),
+                ("x402.max_usd_per_day", x.max_usd_per_day),
+                ("x402.venice_topup_usd", x.venice_topup_usd),
+            ] {
+                if !(v > 0.0 && v.is_finite()) {
+                    out.push(ConfigIssue::error(k, "must be positive"));
+                }
+            }
+            if x.swap_slippage_bps > 300 {
+                out.push(ConfigIssue::error(
+                    "x402.swap_slippage_bps",
+                    "at most 300 (3%)",
+                ));
+            }
+            if !(x.swap_min_sol > 0.0 && x.swap_min_sol <= x.swap_max_sol) {
+                out.push(ConfigIssue::error(
+                    "x402.swap_min_sol",
+                    "must be positive and at most swap_max_sol",
+                ));
+            }
+        }
         if u32::from(c.fees.winning_side_bps) + u32::from(c.fees.team_treasury_bps) != 10_000 {
             out.push(ConfigIssue::error(
                 "fees",

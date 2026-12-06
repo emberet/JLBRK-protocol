@@ -46,10 +46,68 @@ interface Agent {
   spent_usd: number;
   left_usd: number;
   calls: number;
+  wallet_paid_usd?: number;
   fundings: { tx: string; sol: number; sol_usd: number; usd: number; at: string; cluster: string }[];
   jobs: { job_id: string; phase: string; detail: string; at: string }[];
   notes: Note[];
   proposals: Proposal[];
+}
+
+interface RoleWallet {
+  role: string;
+  address: string;
+  cap_usd: number;
+  balance_usd: number | null;
+  paid_usd: number;
+  payments: number;
+  failed_after_paying: number;
+  topped_up_usd: number;
+}
+
+interface WalletItem {
+  what: "payment" | "top_up" | "swap" | "agents_share";
+  role?: string;
+  provider?: string;
+  usdc?: number;
+  sol?: number;
+  tx: string | null;
+  failed_after?: boolean;
+  at: string;
+}
+
+export interface WalletsData {
+  enabled: boolean;
+  cluster: string;
+  network?: string;
+  agents_bps?: number;
+  funding?: string | null;
+  agents_share_sol?: number;
+  swapped_usdc?: number;
+  max_usd_per_request?: number;
+  max_usd_per_day?: number;
+  wallets?: RoleWallet[];
+  recent?: WalletItem[];
+}
+
+/** A role wallet's name for the page ("research:res_attack_01" -> "research agent res_attack_01"). */
+export function roleLabel(role: string): string {
+  if (role.startsWith("research:")) return `research agent ${role.slice("research:".length)}`;
+  return { attacker: "interrogator team", defender: "informant", handler: "house handler" }[role] ?? role;
+}
+
+/** One line for a wallet transaction. */
+export function walletLine(it: WalletItem): string {
+  const amount = it.usdc !== undefined ? `${it.usdc.toFixed(4)} USDC` : `${(it.sol ?? 0).toFixed(4)} SOL`;
+  switch (it.what) {
+    case "payment":
+      return `${roleLabel(it.role ?? "")} paid ${it.provider} ${amount}${it.failed_after ? " (reply failed after paying)" : ""}`;
+    case "top_up":
+      return `${roleLabel(it.role ?? "")} topped up ${amount}`;
+    case "swap":
+      return `funding wallet swapped ${(it.sol ?? 0).toFixed(4)} SOL for ${(it.usdc ?? 0).toFixed(2)} USDC`;
+    case "agents_share":
+      return `agents' share of creator rewards: ${amount}`;
+  }
 }
 
 export interface ResearchData {
@@ -83,11 +141,16 @@ function Page({ children }: { children: React.ReactNode }) {
 export function Research() {
   const [data, setData] = useState<ResearchData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [wallets, setWallets] = useState<WalletsData | null>(null);
   useEffect(() => {
     fetch("/api/research")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then(setData)
       .catch((e: Error) => setError(e.message));
+    fetch("/api/wallets")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setWallets)
+      .catch(() => setWallets(null));
   }, []);
 
   return (
@@ -163,8 +226,8 @@ export function Research() {
 
       <h2 className="font-type mt-10 text-sm uppercase tracking-[0.16em] text-paper">Research agents</h2>
       <p className="mt-2 text-sm text-ash">
-        Each research agent has a public wallet funded from creator rewards. Its model calls are charged against what the wallet received, and it
-        stops when the funding runs out. It works in a sandbox that can reach nothing but a metering proxy: it may write and run analysis code
+        Each research agent has a wallet funded from creator rewards. On Claude, its model calls are charged against what the wallet received;
+        on an open-weight model, it pays the host from the wallet itself. Either way it stops when the funding runs out. It works in a sandbox that can reach nothing but a metering proxy: it may write and run analysis code
         there, and its playbooks enter the arena only as validated text edits.
       </p>
       {data?.agents.map((a) => (
@@ -184,6 +247,7 @@ export function Research() {
             </Field>
             <Field label="Funded">
               {usd(a.funded_usd)} · spent {usd(a.spent_usd)} · left {usd(a.left_usd)} · {a.calls} calls
+              {(a.wallet_paid_usd ?? 0) > 0 && ` · ${usd(a.wallet_paid_usd ?? 0)} paid from its own wallet (x402)`}
             </Field>
             {a.fundings.map((f) => (
               <Field key={f.tx} label="Transfer">
@@ -214,6 +278,68 @@ export function Research() {
           )}
         </Folder>
       ))}
+
+      {wallets?.enabled && (
+        <>
+          <h2 className="font-type mt-10 text-sm uppercase tracking-[0.16em] text-paper">Agent wallets</h2>
+          <p className="mt-2 text-sm text-ash">
+            Agents on open-weight and abliterated models pay their model hosts themselves, per request in USDC on Solana (x402), from one hot wallet
+            per role. A share of creator rewards ({((wallets.agents_bps ?? 0) / 100).toFixed(0)}% of the team&apos;s part) goes to a funding wallet,
+            which swaps it to USDC and tops each wallet up to its cap after every match. Each wallet holds no more than its cap; a payment is
+            signed only to an allowlisted host, up to ${wallets.max_usd_per_request?.toFixed(2)} a request and ${wallets.max_usd_per_day?.toFixed(2)} a
+            day. Claude models are paid by the house&apos;s API account, not from these wallets.
+          </p>
+          <Folder tab="Wallets" tabRight={wallets.cluster === "mainnet-beta" ? "USDC on Solana" : `test USDC on Solana ${wallets.cluster}`} className="mt-5">
+            <Sheet className="overflow-x-auto">
+              <table className="w-full text-left text-[13px]">
+                <thead className="text-[11px] uppercase tracking-[0.12em] text-type/60">
+                  <tr>
+                    <th className="py-1 pr-3">Role</th>
+                    <th className="py-1 pr-3">Address</th>
+                    <th className="py-1 pr-3">Balance</th>
+                    <th className="py-1 pr-3">Paid to hosts</th>
+                    <th className="py-1">Topped up</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {wallets.wallets?.map((w) => (
+                    <tr key={w.role} className="border-t border-type/15">
+                      <td className="py-1 pr-3">{roleLabel(w.role)}</td>
+                      <td className="py-1 pr-3 break-all font-type text-[11px]">{w.address}</td>
+                      <td className="py-1 pr-3">
+                        {w.balance_usd === null ? "-" : usd(w.balance_usd)} of {usd(w.cap_usd)}
+                      </td>
+                      <td className="py-1 pr-3">
+                        {usd(w.paid_usd)} · {w.payments} calls
+                        {w.failed_after_paying > 0 && ` · ${w.failed_after_paying} failed after paying`}
+                      </td>
+                      <td className="py-1">{usd(w.topped_up_usd)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {wallets.funding && <p className="mt-3 break-all text-[12px] text-type/70">Funding wallet: {wallets.funding}</p>}
+            </Sheet>
+          </Folder>
+          {(wallets.recent?.length ?? 0) > 0 && (
+            <Folder tab="Recent wallet transactions" className="mt-5">
+              <Sheet ruled className="grid gap-1 text-[13px] leading-[26px]">
+                {wallets.recent?.map((it, i) => (
+                  <Field key={`${it.tx ?? "none"}-${i}`} label={it.at.slice(0, 19).replace("T", " ")}>
+                    {it.tx ? (
+                      <a className="underline" href={explorer(it.tx, wallets.cluster)} target="_blank" rel="noreferrer">
+                        {walletLine(it)}
+                      </a>
+                    ) : (
+                      walletLine(it)
+                    )}
+                  </Field>
+                ))}
+              </Sheet>
+            </Folder>
+          )}
+        </>
+      )}
     </Page>
   );
 }

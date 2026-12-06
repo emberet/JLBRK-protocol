@@ -1,5 +1,5 @@
 {
-  "name": "jlbrk",
+  "name": "jlbrk-protocol",
   "private": true,
   "workspaces": [
     "web",

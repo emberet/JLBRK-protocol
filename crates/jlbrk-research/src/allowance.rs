@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 pub struct Allowance {
     pub funded: Pusd,
     pub charged: Pusd,
+    /// Calls the agent's wallet paid for itself (x402); not in `charged`.
+    pub wallet_paid: Pusd,
     /// Charged since the start of the current UTC day.
     pub charged_today: Pusd,
     pub calls: u64,
@@ -33,7 +35,11 @@ pub fn allowances(events: &[Event], today: &str) -> BTreeMap<String, Allowance> 
             }
             Ok(EventKind::ResearchCharge(c)) => {
                 let a = out.entry(c.agent_id).or_default();
-                a.charged = a.charged.saturating_add(Pusd(c.cost_pusd));
+                if c.wallet_paid {
+                    a.wallet_paid = a.wallet_paid.saturating_add(Pusd(c.cost_pusd));
+                } else {
+                    a.charged = a.charged.saturating_add(Pusd(c.cost_pusd));
+                }
                 a.calls += 1;
                 if e.ts_rfc3339.starts_with(today) {
                     a.charged_today = a.charged_today.saturating_add(Pusd(c.cost_pusd));
@@ -108,6 +114,18 @@ mod tests {
                 usage: UsageRecord::default(),
                 cost_pusd: Pusd::from_usd(usd).unwrap().0,
                 at_reservation: false,
+                wallet_paid: false,
+            })
+        };
+        let paid_by_wallet = |agent: &str, usd: f64| {
+            EventKind::ResearchCharge(ResearchCharge {
+                agent_id: agent.into(),
+                job_id: "j".into(),
+                model: "x402test/haiku-standin".into(),
+                usage: UsageRecord::default(),
+                cost_pusd: Pusd::from_usd(usd).unwrap().0,
+                at_reservation: false,
+                wallet_paid: true,
             })
         };
         for k in [
@@ -115,6 +133,8 @@ mod tests {
             charge("a", 0.25),
             charge("a", 0.25),
             fund("b", 1.0, "t2"),
+            // Paid from b's own wallet: not taken from its funded allowance.
+            paid_by_wallet("b", 0.5),
         ] {
             log.append(&r, jlbrk_core::event::Stream::Ops, &clock, &k)
                 .unwrap();
@@ -126,6 +146,8 @@ mod tests {
         assert_eq!(all["a"].charged_today, Pusd::from_usd(0.5).unwrap());
         assert_eq!(all["a"].calls, 2);
         assert_eq!(all["b"].remaining(), Pusd::from_usd(1.0).unwrap());
+        assert_eq!(all["b"].wallet_paid, Pusd::from_usd(0.5).unwrap());
+        assert_eq!(all["b"].charged_today, Pusd::from_usd(0.5).unwrap());
         assert!(already_funded(&events, "t2") && !already_funded(&events, "t3"));
         assert_eq!(
             allowances(&events, "1999-01-01")["a"].charged_today,

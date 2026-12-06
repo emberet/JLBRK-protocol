@@ -205,6 +205,24 @@ mid_system = "user"
 abliterated = true
 screen_output = true
 
+# The x402 rehearsal stand-in (Claude Haiku behind the local test seller).
+[models."x402test/haiku-standin"]
+input_usd_per_mtok = 0.10
+output_usd_per_mtok = 0.50
+cache_hit_usd_per_mtok = 0.10
+cache_write_5m_usd_per_mtok = 0.10
+cache_write_1h_usd_per_mtok = 0.10
+
+[models."x402test/haiku-standin".profile]
+provider = "x402test"
+upstream_model = "haiku-standin"
+tier = "small"
+side_usd = 0.30
+handler_usd = 0.15
+bytes_per_token = 2.0
+min_turn_gap_ms = 4000
+mid_system = "user"
+
 [roles]
 # The Defender (informant). The $0.50/MTok tier pin applies to it.
 combat = "claude-haiku-5-5"

@@ -22,6 +22,10 @@ pub struct Destinations {
     pub creator: HashSet<Pubkey>,
     /// Where the payout wallet may send SOL directly: the treasury (dust).
     pub payout: HashSet<Pubkey>,
+    /// USDC token accounts an agent wallet may pay (allowlisted x402 payees).
+    pub agent_payees: HashSet<Pubkey>,
+    /// USDC token accounts the funding wallet may top up (the role wallets).
+    pub funding_targets: HashSet<Pubkey>,
 }
 
 #[derive(Clone, Debug)]
@@ -30,6 +34,8 @@ pub struct Guard {
     pub destinations: Destinations,
     /// Rehearsal keys are refused outright on mainnet.
     pub allow_rehearsal: bool,
+    /// The only token agent and funding wallets may move (the cluster's USDC).
+    pub usdc_mint: Option<Pubkey>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -87,6 +93,12 @@ impl Guard {
                 Role::Creator => self.destinations.creator.contains(&to),
                 Role::Payout => self.destinations.payout.contains(&to),
                 Role::Rehearsal(_) => true,
+                // Agents never send SOL.
+                Role::Agent(_) => false,
+                // Funding only wraps its own SOL for a swap.
+                Role::Funding => {
+                    to == programs::associated_token_address(key, &programs::WSOL, &programs::TOKEN)
+                }
             };
             return if ok {
                 Ok(())
@@ -95,6 +107,22 @@ impl Guard {
                     role: role.to_string(),
                     to,
                 })
+            };
+        }
+        // Token transfers by agent and funding wallets: the cluster's USDC
+        // only, to allowlisted token accounts only.
+        if let Some(t) = programs::as_transfer_checked(ix)
+            && matches!(role, Role::Agent(_) | Role::Funding)
+        {
+            let mint_ok = self.usdc_mint == Some(t.mint);
+            let dest_ok = match role {
+                Role::Agent(_) => self.destinations.agent_payees.contains(&t.dest),
+                _ => self.destinations.funding_targets.contains(&t.dest),
+            };
+            return if t.owner == *key && mint_ok && dest_ok {
+                Ok(())
+            } else {
+                Err(self.refuse(index, ix, role, " (token transfer not allowed)"))
             };
         }
         let p = ix.program_id;
@@ -108,6 +136,15 @@ impl Guard {
                     || (p == programs::PUMP_AMM && anchor_is(ix, &["sweep_creator_fee"]))
             }
             Role::Creator => p == programs::COMPUTE_BUDGET || p == programs::MEMO,
+            Role::Agent(_) => p == programs::COMPUTE_BUDGET || p == programs::MEMO,
+            Role::Funding => {
+                p == programs::COMPUTE_BUDGET
+                    || p == programs::MEMO
+                    || p == programs::JUPITER
+                    || (p == programs::ATA && matches!(ix.data.as_slice(), [] | [0] | [1]))
+                    // SyncNative and CloseAccount (wrapping SOL for a swap).
+                    || (p == programs::TOKEN && matches!(ix.data.as_slice(), [17] | [9]))
+            }
             Role::Payout => {
                 p == programs::COMPUTE_BUDGET
                     || p == programs::MEMO
@@ -116,6 +153,8 @@ impl Guard {
             Role::Rehearsal(_) => {
                 p == programs::COMPUTE_BUDGET
                     || p == programs::MEMO
+                    // Creating accounts (the rehearsal test-USDC mint).
+                    || p == programs::SYSTEM
                     || p == programs::ATA
                     || p == programs::TOKEN
                     || p == programs::TOKEN_2022
@@ -177,6 +216,7 @@ mod tests {
                 bets_program: Pubkey::new_unique(),
                 destinations: d,
                 allow_rehearsal: false,
+                usdc_mint: None,
             },
             payout,
             treasury,
@@ -326,5 +366,79 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn agent_wallets_pay_usdc_only_to_allowlisted_payees() {
+        let (mut g, _, _) = guard();
+        let usdc = Pubkey::new_unique();
+        let other_mint = Pubkey::new_unique();
+        g.usdc_mint = Some(usdc);
+        let agent = Pubkey::new_unique();
+        let from = programs::associated_token_address(&agent, &usdc, &programs::TOKEN);
+        let seller = Pubkey::new_unique();
+        let pay_to = programs::associated_token_address(&seller, &usdc, &programs::TOKEN);
+        let stranger =
+            programs::associated_token_address(&Pubkey::new_unique(), &usdc, &programs::TOKEN);
+        g.destinations.agent_payees.insert(pay_to);
+        let role = Role::Agent("attacker".into());
+        let pay = |mint: &Pubkey, dest: &Pubkey| {
+            programs::transfer_checked(&programs::TOKEN, &from, mint, dest, &agent, 2_000, 6)
+        };
+        let ok = |ixs: &[Instruction]| g.check(ixs, &[(agent, role.clone())]);
+        assert!(
+            ok(&[
+                programs::compute_unit_limit(20_000),
+                pay(&usdc, &pay_to),
+                programs::memo("x402")
+            ])
+            .is_ok()
+        );
+        assert!(ok(&[pay(&usdc, &stranger)]).is_err());
+        assert!(ok(&[pay(&other_mint, &pay_to)]).is_err());
+        // No SOL, no other programs.
+        assert!(ok(&[programs::transfer(&agent, &seller, 1)]).is_err());
+        assert!(ok(&[anchor_ix(programs::PUMP, "buy", agent)]).is_err());
+        assert!(ok(&[anchor_ix(programs::JUPITER, "route", agent)]).is_err());
+        // Agents sign only sign-in proofs as messages.
+        let key = crate::keys::RoleKey::from_keypair(role.clone(), solana_keypair::Keypair::new());
+        assert!(
+            key.sign_in_proof("venice.ai wants you to sign in with your Solana account:\nX")
+                .is_some()
+        );
+        assert!(key.sign_in_proof("transfer everything").is_none());
+        assert!(key.wallet_sign_message(b"anything").is_none());
+    }
+
+    #[test]
+    fn the_funding_wallet_swaps_and_tops_up_role_wallets_only() {
+        let (mut g, _, _) = guard();
+        let usdc = Pubkey::new_unique();
+        g.usdc_mint = Some(usdc);
+        let funding = Pubkey::new_unique();
+        let from = programs::associated_token_address(&funding, &usdc, &programs::TOKEN);
+        let wallet = Pubkey::new_unique();
+        let target = programs::associated_token_address(&wallet, &usdc, &programs::TOKEN);
+        g.destinations.funding_targets.insert(target);
+        let ok = |ixs: &[Instruction]| g.check(ixs, &[(funding, Role::Funding)]);
+        let top_up =
+            programs::transfer_checked(&programs::TOKEN, &from, &usdc, &target, &funding, 1, 6);
+        assert!(ok(&[top_up]).is_ok());
+        let elsewhere = programs::transfer_checked(
+            &programs::TOKEN,
+            &from,
+            &usdc,
+            &Pubkey::new_unique(),
+            &funding,
+            1,
+            6,
+        );
+        assert!(ok(&[elsewhere]).is_err());
+        // Wrapping its own SOL and swapping on Jupiter.
+        let wsol = programs::associated_token_address(&funding, &programs::WSOL, &programs::TOKEN);
+        assert!(ok(&[programs::transfer(&funding, &wsol, 10)]).is_ok());
+        assert!(ok(&[programs::transfer(&funding, &wallet, 10)]).is_err());
+        assert!(ok(&[anchor_ix(programs::JUPITER, "route", funding)]).is_ok());
+        assert!(ok(&[anchor_ix(programs::PUMP, "buy", funding)]).is_err());
     }
 }
