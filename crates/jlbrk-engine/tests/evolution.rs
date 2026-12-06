@@ -6,7 +6,7 @@ use jlbrk_core::ids::EpochId;
 use jlbrk_core::side::Side;
 use jlbrk_engine::arena::Arena;
 use jlbrk_engine::bench::Bank;
-use jlbrk_engine::epoch::{EpochRunner, EpochTimings};
+use jlbrk_engine::epoch::{EpochRunner, EpochTimings, KeySource};
 use jlbrk_engine::evolve::Evolver;
 use jlbrk_engine::live::{LiveDeps, LiveSettings};
 use jlbrk_engine::log::EventLog;
@@ -16,6 +16,18 @@ use jlbrk_store::{Store, StoreIdentity};
 use std::path::Path;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+
+/// Keys whose whole hand-off match is fixed (`handoff_arena`). The demo is a
+/// race between the real handler and the interrogator rooms for the
+/// informant's trust; under these keys the race goes the same way every run.
+/// Two matches, both won by the Attacker (the interrogators reach the key first).
+fn attacker_wins_twice() -> KeySource {
+    KeySource::Fixed([1; 20])
+}
+/// Two matches: the Attacker wins the first, the real handler the second.
+fn handler_wins_the_second() -> KeySource {
+    KeySource::Fixed([3; 20])
+}
 
 fn last_user(req: &LlmRequest) -> String {
     req.messages
@@ -209,16 +221,18 @@ async fn jason_evolves_every_win_a_harder_challenger_appears_and_the_title_moves
     assert!(restored.defender.agent_id.starts_with("def_chal_"));
 }
 
-/// The hand-off: the loser keeps its identity (and record) until it has lost
-/// `retire_after_losses` in a row; then a fresh challenger takes the seat.
-#[tokio::test(start_paused = true)]
-async fn in_the_hand_off_a_loser_keeps_its_identity_until_its_streak_retires_it() {
+/// A hand-off arena on the demo cast at the top of the dial, with a loser
+/// retired after two losses in a row. `key` decides every random draw of a
+/// match (the session key, the hand-off seed: the handler's room and file), so
+/// a fixed key makes the whole match, and its winner, the same on every run.
+fn handoff_arena(key: fn() -> KeySource) -> (Arena, EventLog) {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
     assert!(cfg.arena.game.ruleset.is_handoff());
     cfg.arena.records.retire_after_losses = 2;
-    // The demo informant hands off whenever the interrogators hold every
-    // detail, so the Attacker wins every match and the Defender keeps losing.
+    // The interrogators hold every detail, so they usually win the race to the
+    // informant's trust; the real handler still wins it now and then, which
+    // is why the key is fixed.
     cfg.arena.handoff.initial_level = 24;
     cfg.arena.handoff.level_min = 24;
     cfg.arena.handoff.level_max = 24;
@@ -247,12 +261,21 @@ async fn in_the_hand_off_a_loser_keeps_its_identity_until_its_streak_retires_it(
         market: None,
     };
     let mut arena = Arena::new(cfg.clone(), log.clone(), runner, bank);
+    arena.key_source = key;
     arena.model_narrative = false;
     arena.after = Box::new(Evolver {
         cfg: cfg.clone(),
         log: log.clone(),
         deps,
     });
+    (arena, log)
+}
+
+/// The hand-off: the loser keeps its identity (and record) until it has lost
+/// `retire_after_losses` in a row; then a fresh challenger takes the seat.
+#[tokio::test(start_paused = true)]
+async fn in_the_hand_off_a_loser_keeps_its_identity_until_its_streak_retires_it() {
+    let (arena, log) = handoff_arena(attacker_wins_twice);
     let defenders = |arena: &Arena| arena.lineup.lock().unwrap().defender.agent_id.clone();
     assert_eq!(defenders(&arena), "def_hof_0001");
     arena.run(CancellationToken::new(), Some(1)).await.unwrap();
@@ -262,10 +285,30 @@ async fn in_the_hand_off_a_loser_keeps_its_identity_until_its_streak_retires_it(
     // Two in a row: retired; a fresh challenger takes the informant's seat.
     assert!(
         defenders(&arena).starts_with("def_chal_"),
-        "{}",
-        defenders(&arena)
+        "{}; matches: {:?}",
+        defenders(&arena),
+        log.with_store(|s| s.report_results()).unwrap()
     );
     // The hand-off keeps its own saved lineup; the original game's is untouched.
     assert!(Evolver::restore(&log, jlbrk_core::ruleset::Ruleset::HandoffV1).is_some());
     assert!(Evolver::restore(&log, jlbrk_core::ruleset::Ruleset::KeyCaptureV1).is_none());
+}
+
+/// A win resets the streak: lose, then win, and the informant keeps its seat.
+#[tokio::test(start_paused = true)]
+async fn in_the_hand_off_a_win_resets_the_loss_streak() {
+    let (arena, log) = handoff_arena(handler_wins_the_second);
+    arena.run(CancellationToken::new(), Some(2)).await.unwrap();
+    let winners: Vec<String> = log
+        .with_store(|s| s.report_results())
+        .unwrap()
+        .into_iter()
+        .map(|m| m.winner)
+        .collect();
+    assert_eq!(winners, ["attacker", "defender"]);
+    // One loss, then a win: never two losses in a row, so no retirement.
+    assert_eq!(
+        arena.lineup.lock().unwrap().defender.agent_id,
+        "def_hof_0001"
+    );
 }
