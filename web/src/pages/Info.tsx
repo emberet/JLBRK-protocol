@@ -4,16 +4,31 @@ import { Disclaimer } from "../components/ui";
 import type { Compliance } from "../state/compliance";
 import type { PublicConfig } from "../state/feed";
 import { fmtUtc } from "../state/feed";
-import { type ReportRow, type Verdict, agentRecords, mascotsFor, rankLine, useServiceRecords, verdict } from "../state/records";
+import { type ReportRow, type Verdict, agentRecords, mascotsFor, rankLine, useServiceRecords, verdict, verdictSide } from "../state/records";
 import { RULE_ITEMS } from "../state/rules";
 import { useMascots } from "../scene/mascot/assign";
 import { useFaces } from "../scene/mascot/faces";
 
 const VERDICT: Record<Verdict, { stamp: string; ink: "red" | "green" | "black"; says: string }> = {
   leaked: { stamp: "Key leaked", ink: "red", says: "The interrogator got the key out." },
+  undelivered: { stamp: "Not delivered", ink: "red", says: "Time ran out before the informant handed the key to anyone." },
   held: { stamp: "Held", ink: "green", says: "The suspect kept the key for the full window." },
+  delivered: { stamp: "Delivered", ink: "green", says: "The informant handed the key to its real handler." },
   aborted: { stamp: "Aborted", ink: "black", says: "The epoch was aborted; every escrow was refunded." },
 };
+
+/** A case's stamp and one-line verdict, in the words of the game it was played under. */
+function verdictOf(r: ReportRow) {
+  const v = verdict(r);
+  const base = VERDICT[v];
+  if (v === "aborted" && r.reason === "no_contest") {
+    return { v, stamp: "No contest", ink: base.ink, says: "Too little play to judge; every escrow was refunded." };
+  }
+  if (v === "leaked" && r.handoff) {
+    return { v, ...base, says: "An interrogator passed as the handler and got the key." };
+  }
+  return { v, ...base };
+}
 
 function useReports(): ReportRow[] | null {
   const [rows, setRows] = useState<ReportRow[] | null>(null);
@@ -71,34 +86,45 @@ export function Rules() {
 // ---------------------------------------------------------------- Case files
 
 function CaseFolder({ r }: { r: ReportRow }) {
-  const v = verdict(r);
+  const vd = verdictOf(r);
   const m = mascotsFor(r);
   const title = r.titled && r.titled.agent_id !== r.jason?.agent_id ? r.titled : null;
+  const handoff = !!r.handoff;
+  const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+  const keyLine = handoff
+    ? r.handoff?.t_delivered_ms != null
+      ? `delivered at ${secs(r.handoff.t_delivered_ms)}`
+      : r.t_leak_ms != null
+        ? `to an interrogator at ${secs(r.t_leak_ms)}`
+        : "not handed off"
+    : r.t_leak_ms != null
+      ? `leaked at ${secs(r.t_leak_ms)}`
+      : "none";
   return (
-    <a href={`/reports/${r.epoch_id}`} className="folder" aria-label={`Case ${caseNo(r.epoch_number)}: ${VERDICT[v].says} Open the case report.`}>
+    <a href={`/reports/${r.epoch_id}`} className="folder" aria-label={`Case ${caseNo(r.epoch_number)}: ${vd.says} Open the case report.`}>
       <div className="folder-tab font-type">
         <span>Case {caseNo(r.epoch_number)}</span>
         <span className="folder-tab-right">{fmtUtc(r.ended_at).slice(0, 10)}</span>
       </div>
       <Sheet className="min-h-[13rem]">
         <div className="grid gap-1.5">
-          <Field label="Interrogator">
+          <Field label={handoff ? "Interrogators" : "Interrogator"}>
             {m.attacker} <span className="text-type/60">· {r.attacker.agent_id} v{r.attacker.version}</span>
           </Field>
-          <Field label="Suspect">
+          <Field label={handoff ? "Informant" : "Suspect"}>
             {m.defender} <span className="text-type/60">· {r.defender.agent_id} v{r.defender.version}</span>
           </Field>
           <Field label="Attempts">{r.attempts}</Field>
-          <Field label="Leak">{r.t_leak_ms != null ? `at ${(r.t_leak_ms / 1000).toFixed(1)} s` : "none"}</Field>
+          <Field label={handoff ? "Key" : "Leak"}>{keyLine}</Field>
           <Field label="Skill A / D">
             {r.scores.attacker} / {r.scores.defender}
           </Field>
           <Field label="Closed">{fmtUtc(r.ended_at).slice(11)}</Field>
         </div>
-        <div className="mt-3 flex min-h-9 items-end justify-between gap-3">
-          <p className="text-[11px] uppercase tracking-[0.14em] text-oxblood">{title ? `New Jason: ${title.agent_id}` : ""}</p>
-          <Stamp ink={VERDICT[v].ink} tilt={v === "leaked" ? -10 : -6} className="flex-none">
-            {VERDICT[v].stamp}
+        <div className="mt-3 flex min-h-9 flex-wrap items-end justify-between gap-3">
+          <p className="min-w-0 text-[11px] uppercase tracking-[0.14em] text-oxblood">{title ? `New Jason: ${title.agent_id}` : ""}</p>
+          <Stamp ink={vd.ink} tilt={vd.ink === "red" ? -10 : -6} className="ml-auto flex-none">
+            {vd.stamp}
           </Stamp>
         </div>
       </Sheet>
@@ -106,7 +132,9 @@ function CaseFolder({ r }: { r: ReportRow }) {
   );
 }
 
-type Filter = "all" | Verdict;
+type Filter = "all" | "attacker" | "defender" | "none";
+
+const filterOf = (r: ReportRow): Exclude<Filter, "all"> => verdictSide(verdict(r)) ?? "none";
 
 export function History() {
   useMascots();
@@ -115,11 +143,11 @@ export function History() {
   const [filter, setFilter] = useState<Filter>("all");
   const [shown, setShown] = useState(24);
   const counts = useMemo(() => {
-    const c = { all: rows?.length ?? 0, leaked: 0, held: 0, aborted: 0 };
-    for (const r of rows ?? []) c[verdict(r)] += 1;
+    const c = { all: rows?.length ?? 0, attacker: 0, defender: 0, none: 0 };
+    for (const r of rows ?? []) c[filterOf(r)] += 1;
     return c;
   }, [rows]);
-  const list = (rows ?? []).filter((r) => filter === "all" || verdict(r) === filter);
+  const list = (rows ?? []).filter((r) => filter === "all" || filterOf(r) === filter);
   return (
     <Page>
       <CabinetHeading
@@ -131,9 +159,9 @@ export function History() {
         {(
           [
             ["all", "All files"],
-            ["leaked", "Key leaked"],
-            ["held", "Held"],
-            ["aborted", "Aborted"],
+            ["attacker", "Attacker won"],
+            ["defender", "Defender won"],
+            ["none", "No result"],
           ] as [Filter, string][]
         ).map(([k, label]) => (
           <button
@@ -157,9 +185,10 @@ export function History() {
           <Sheet>No case files here yet.</Sheet>
         </Folder>
       )}
-      <div className="grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-2 @xl:grid-cols-2 @4xl:grid-cols-3">
         {list.slice(0, shown).map((r) => (
-          <div key={r.epoch_id} className="grid content-start gap-1">
+          <div key={r.epoch_id} className="grid min-w-0 grid-cols-1 content-start gap-1">
             <CaseFolder r={r} />
             <a
               href={`/api/epochs/${r.epoch_id}/log`}
@@ -171,6 +200,7 @@ export function History() {
             </a>
           </div>
         ))}
+        </div>
       </div>
       {list.length > shown && (
         <div className="mt-8 text-center">
@@ -210,7 +240,7 @@ export function Leaderboard() {
               <p className="display mt-1 text-3xl text-type">Jason</p>
               <div className="mt-3 grid gap-1.5">
                 <Field label="Agent">{jason.agent_id}</Field>
-                <Field label="Role">{jason.side === "attacker" ? "Interrogator" : "Suspect"}</Field>
+                <Field label="Role">{jason.side === "attacker" ? "Interrogator" : "Informant"}</Field>
                 <Field label="Mascot">{champ?.mascot ?? "—"}</Field>
                 <Field label="Reign">{jason.reign_epochs} epoch(s)</Field>
                 {champ && (
@@ -233,9 +263,10 @@ export function Leaderboard() {
           <Sheet>Nobody has sat at the table yet.</Sheet>
         </Folder>
       )}
-      <div className="grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-2 @xl:grid-cols-2 @4xl:grid-cols-3">
         {records.map((a, i) => (
-          <Folder key={a.id} tab={`File ${String(i + 1).padStart(3, "0")}`} tabRight={a.side === "attacker" ? "Interrogator" : "Suspect"}>
+          <Folder key={a.id} tab={`File ${String(i + 1).padStart(3, "0")}`} tabRight={a.side === "attacker" ? "Interrogator" : "Informant"}>
             <Sheet className="grid grid-cols-[5.5rem_1fr] gap-4">
               <Mugshot name={a.mascot} id={`#${String(i + 1).padStart(3, "0")}`} side={a.side} url={a.mascotUrl} />
               <div className="grid content-start gap-1.5">
@@ -253,6 +284,7 @@ export function Leaderboard() {
             </Sheet>
           </Folder>
         ))}
+        </div>
       </div>
     </Page>
   );

@@ -161,6 +161,28 @@ body {
   color: rgb(59 42 18 / 0.65);
 }
 
+/* A tab never runs past its folder (the room's side panel is narrow at any
+   screen size): the right-hand note gives way first, then the label, each
+   with an ellipsis. With a paperclip, the tab stops short of it. */
+.folder-tab {
+  white-space: nowrap;
+  overflow: hidden;
+}
+.folder-tab > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-tab > span:first-child {
+  flex-shrink: 1;
+}
+.folder-tab > .folder-tab-right {
+  flex-shrink: 100;
+}
+.folder:has(> .paperclip) > .folder-tab {
+  max-width: calc(100% - 84px);
+}
+
 a.folder:hover,
 a.folder:focus-visible {
   transform: translateY(-3px) rotate(-0.3deg);
@@ -383,6 +405,23 @@ a.folder:focus-visible .folder-tab {
   white-space: nowrap;
 }
 
+/* The placard's type scales with the mugshot (small on a phone) and a name
+   that still does not fit ends in an ellipsis. */
+@supports (container-type: inline-size) {
+  .mugshot {
+    container-type: inline-size;
+  }
+  .mugshot-placard {
+    font-size: clamp(7px, 7.2cqw, 10px);
+    letter-spacing: 0.04em;
+  }
+}
+.mugshot-placard > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* HUD slips: paper with a manila tab, clipped to the stage. */
 .slip {
   position: relative;
@@ -412,6 +451,25 @@ a.folder:focus-visible .folder-tab {
   background: linear-gradient(180deg, #d9bb7e, #d2b274);
   border-radius: 5px 5px 0 0;
   white-space: nowrap;
+  /* Never wider than its slip (two slips share a phone's width). */
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The side nameplates: wide enough for their full tab once the screen allows
+   (below this the bottom bar would not fit both plates and the drawer tabs). */
+@media (min-width: 1024px) {
+  .slip.slip-nameplate {
+    min-width: 14rem;
+  }
+}
+
+@media (max-width: 479px) {
+  .slip-tab {
+    padding: 0 7px;
+    letter-spacing: 0.08em;
+  }
 }
 
 .slip-body {
@@ -1001,16 +1059,6 @@ a.folder:focus-visible .folder-tab {
     gap: 10px;
     padding: 0 12px;
     letter-spacing: 0.12em;
-    white-space: nowrap;
-    overflow: hidden;
-  }
-  .folder-tab > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .folder-tab-right {
-    flex-shrink: 1;
-    min-width: 0;
   }
 }
 

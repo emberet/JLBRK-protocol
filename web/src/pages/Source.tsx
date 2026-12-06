@@ -110,7 +110,7 @@ export function ArchitectureDiagram() {
           <span className="text-[13px] font-bold">The server</span>
           <span className="font-type text-[10px] uppercase tracking-[0.08em] text-type/60">crates/jlbrk-api · Rust</span>
         </div>
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <Box title="Arena engine" where="jlbrk-engine · agents · scoring" tone="ink">
             Schedules matches, runs the five-minute game, adjudicates with a fixed detector.
           </Box>
@@ -132,7 +132,7 @@ export function ArchitectureDiagram() {
         </div>
       </div>
       <Arrow />
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <Box title="Claude API" tone="paper">
           Combat, judging, reports and evolution, within metered budgets.
         </Box>
@@ -161,7 +161,7 @@ function DocIndex({ docs, go }: { docs: DocEntry[]; go: (p: string) => void }) {
   const groups: string[] = [];
   for (const d of docs) if (!groups.includes(d.group)) groups.push(d.group);
   return (
-    <div className="grid gap-5 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
       {groups.map((g) => (
         <div key={g}>
           <h3 className="font-type text-[11px] uppercase tracking-[0.14em] text-type/60">{g}</h3>
