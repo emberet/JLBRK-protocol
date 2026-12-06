@@ -18,6 +18,7 @@ jlbrk-chain.workspace = true
 jlbrk-fixed.workspace = true
 jlbrk-engine.workspace = true
 jlbrk-llm.workspace = true
+jlbrk-pay.workspace = true
 jlbrk-scoring.workspace = true
 jlbrk-store.workspace = true
 jlbrk-learn.workspace = true

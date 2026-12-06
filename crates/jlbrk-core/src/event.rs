@@ -240,6 +240,10 @@ pub enum EventKind {
     EvolutionProposed(EvolutionProposed),
     EvolutionApplied(EvolutionApplied),
     QualificationRun(QualificationRun),
+    X402Payment(X402Payment),
+    AgentsShare(AgentsShare),
+    FundsSwapped(FundsSwapped),
+    WalletToppedUp(WalletToppedUp),
     JasonTitled(JasonTitled),
     // research (epoch id "research", ops stream)
     ResearchFunded(ResearchFunded),
@@ -346,6 +350,10 @@ pub struct ResearchCharge {
     /// Charged at its reservation (usage was not reported).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub at_reservation: bool,
+    /// Paid from the agent's own wallet with x402 (its `X402Payment`s are
+    /// logged too): counts toward the daily cap, not the funded allowance.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wallet_paid: bool,
 }
 
 /// A research note an agent published (already-public data only).
@@ -375,6 +383,63 @@ pub struct ResearchProposal {
     /// The qualification epoch a defence playbook played, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qual_epoch_id: Option<String>,
+}
+
+/// The agents' share of an epoch's creator fees, sent to the funding wallet
+/// (part of the team-treasury share; `fees.agents_bps` of it).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentsShare {
+    pub address: String,
+    pub lamports: String,
+    pub bps: u16,
+    pub tx_sig: Option<String>,
+}
+
+/// The funding wallet swapped SOL for USDC (Jupiter; `mock` on devnet).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundsSwapped {
+    pub source: String,
+    pub sol_lamports: u64,
+    pub usdc_atomic: u64,
+    pub tx_sig: Option<String>,
+}
+
+/// The funding wallet refilled a role wallet toward its cap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WalletToppedUp {
+    pub role: String,
+    pub address: String,
+    pub amount_atomic: u64,
+    pub balance_after_atomic: u64,
+    pub cap_atomic: u64,
+    pub tx_sig: Option<String>,
+}
+
+/// An agent wallet paid for a model call (x402): per request, or a top-up of
+/// a prepaid host balance. Claude calls never pay this way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct X402Payment {
+    /// The arena ledger the call was charged to (none for research jobs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<Ledger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<u64>,
+    /// The paying role wallet.
+    pub role: String,
+    pub provider: String,
+    /// `per_request` or `top_up`.
+    pub kind: String,
+    pub network: String,
+    /// USDC base units.
+    pub amount_atomic: u64,
+    pub usd_pusd: u64,
+    pub pay_to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_sig: Option<String>,
+    pub settled: bool,
+    /// The call failed after paying.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub then_failed: bool,
 }
 
 /// A rewritten informant playbook's qualification match (its own private,

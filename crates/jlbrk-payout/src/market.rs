@@ -79,6 +79,8 @@ pub struct ChainMarket {
     bets: BetsClient,
     keys: ChainKeys,
     treasury: Pubkey,
+    /// Receives the agents' share of the team part (x402 funding), if any.
+    funding: Option<Pubkey>,
     pub sampler: Arc<Sampler>,
     current: Mutex<Option<Current>>,
     /// Wallets whose entry is being submitted, per chain epoch (an entry
@@ -93,6 +95,11 @@ pub const ENTRY_UNITS: u64 = 1;
 
 fn pk(s: &str, what: &str) -> Result<Pubkey> {
     Pubkey::from_str(s.trim()).map_err(|_| anyhow!("{what} is not a valid public key: {s:?}"))
+}
+
+/// The agents' share of the team part: `bps` of it, rounded down.
+pub fn agents_part(team_lamports: u64, bps: u16) -> u64 {
+    u64::try_from(u128::from(team_lamports) * u128::from(bps.min(10_000)) / 10_000).unwrap_or(0)
 }
 
 fn kv_number(epoch: &EpochId) -> String {
@@ -156,14 +163,25 @@ impl ChainMarket {
             Some(_) => {}
             None => log.with_store(|s| s.kv_put(KV_GENESIS, &genesis))?,
         }
+        let funding = if c.x402.enabled && c.fees.agents_bps > 0 {
+            let path = cfg
+                .funding_keypair()
+                .context("fees.agents_bps is set but no funding wallet keypair is configured")?;
+            let key = jlbrk_chain::keys::RoleKey::load(jlbrk_chain::keys::Role::Funding, &path)?;
+            Some(key.pubkey())
+        } else {
+            None
+        };
         let mut d = Destinations::default();
         d.ops.insert(keys.payout.pubkey());
         d.creator.extend([treasury, keys.payout.pubkey()]);
+        d.creator.extend(funding);
         d.payout.insert(treasury);
         let guard = Guard {
             bets_program: program,
             destinations: d,
             allow_rehearsal: !name.is_mainnet(),
+            usdc_mint: None,
         };
         let bridge =
             Bridge::spawn(&cfg.root.join("packages/chain-bridge"), &rpc_url, &genesis).await?;
@@ -196,6 +214,7 @@ impl ChainMarket {
             bets,
             keys,
             treasury,
+            funding,
             current: Mutex::new(None),
             entering: Mutex::new(Default::default()),
         });
@@ -593,14 +612,23 @@ impl ChainMarket {
         if !split_done {
             self.set_unsplit(epoch, Some(acct.fees_lamports));
         }
+        // The agents' share of the team part goes to the funding wallet.
+        let agents_lamports = match self.funding {
+            Some(_) => agents_part(acct.team_lamports, self.cfg.cluster.fees.agents_bps),
+            None => 0,
+        };
+        let treasury_lamports = acct.team_lamports - agents_lamports;
         if !split_done {
             let mut ixs = Vec::new();
-            if acct.team_lamports > 0 {
+            if treasury_lamports > 0 {
                 ixs.push(programs::transfer(
                     &creator,
                     &self.treasury,
-                    acct.team_lamports,
+                    treasury_lamports,
                 ));
+            }
+            if let (Some(f), true) = (self.funding, agents_lamports > 0) {
+                ixs.push(programs::transfer(&creator, &f, agents_lamports));
             }
             if acct.prize_lamports > 0 {
                 ixs.push(programs::transfer(
@@ -625,13 +653,25 @@ impl ChainMarket {
             self.kv_put(&split_key, &p.signature.to_string());
             let l = self.sender.submit(&p).await?;
             sigs.push(l.signature.to_string());
-            if acct.team_lamports > 0 {
+            if let (Some(f), true) = (self.funding, agents_lamports > 0) {
+                self.event(
+                    epoch,
+                    clock,
+                    EventKind::AgentsShare(jlbrk_core::event::AgentsShare {
+                        address: f.to_string(),
+                        lamports: agents_lamports.to_string(),
+                        bps: self.cfg.cluster.fees.agents_bps,
+                        tx_sig: Some(l.signature.to_string()),
+                    }),
+                );
+            }
+            if treasury_lamports > 0 {
                 self.event(
                     epoch,
                     clock,
                     EventKind::TreasuryPaid(TreasuryPaid {
                         address: self.treasury.to_string(),
-                        lamports: acct.team_lamports.to_string(),
+                        lamports: treasury_lamports.to_string(),
                         reason: if acct.prize_lamports == 0 {
                             "team share and unclaimed prize"
                         } else {
@@ -1055,5 +1095,20 @@ impl PriceSource for ChainPrice {
             sol_usd_e8: sol,
             source: r.source,
         })
+    }
+}
+
+#[cfg(test)]
+mod agents_share_tests {
+    use super::agents_part;
+
+    #[test]
+    fn the_agents_share_is_a_bounded_part_of_the_team_share() {
+        assert_eq!(agents_part(1_000_000, 2_000), 200_000);
+        assert_eq!(agents_part(1_000_000, 0), 0);
+        assert_eq!(agents_part(1_000_000, 10_000), 1_000_000);
+        // Never more than the team share, whatever the config says.
+        assert_eq!(agents_part(1_000_000, u16::MAX), 1_000_000);
+        assert_eq!(agents_part(3, 5_000), 1);
     }
 }

@@ -19,6 +19,12 @@ impl EpochId {
         Self("arena".to_string())
     }
 
+    /// The pseudo epoch that carries the agent wallets' funding events
+    /// (swaps and top-ups).
+    pub fn wallets() -> Self {
+        Self("wallets".to_string())
+    }
+
     /// The pseudo epoch that carries research-agent events (funding,
     /// charges, notes, proposals).
     pub fn research() -> Self {

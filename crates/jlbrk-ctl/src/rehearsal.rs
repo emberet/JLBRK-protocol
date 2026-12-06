@@ -96,6 +96,28 @@ pub enum Action {
         #[arg(long)]
         sol: f64,
     },
+    /// x402 rehearsal: throwaway keys for the funding wallet, every role
+    /// wallet, a test-USDC mint and its swap desk, a facilitator and a
+    /// seller; devnet SOL from ops; prints the cluster-file section to use.
+    X402Setup {
+        /// SOL for the funding wallet (stands in for the agents' share).
+        #[arg(long, default_value_t = 0.2)]
+        funding_sol: f64,
+    },
+    /// x402 rehearsal: a local OpenAI-compatible seller charging test USDC
+    /// per request, settled on devnet by our facilitator, answering through
+    /// Claude Haiku (stopped once it has spent `usd_cap`).
+    X402Seller {
+        #[arg(long, default_value_t = 8798)]
+        port: u16,
+        #[arg(long, default_value_t = 0.002)]
+        price_usd: f64,
+        #[arg(long)]
+        usd_cap: f64,
+        /// Failure drill: none, overprice, lose-reply or never-settle.
+        #[arg(long, default_value = "none")]
+        drill: String,
+    },
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -228,6 +250,185 @@ impl Kit {
         Ok(Pubkey::from_str(m)?)
     }
 
+    /// A throwaway key, created if missing.
+    fn ensure_key(&self, name: &str) -> Result<RoleKey> {
+        let path = keys_dir(&self.root).join(format!("{name}.json"));
+        if !path.exists() {
+            write_new_keypair(&path)?;
+        }
+        Ok(RoleKey::load(Role::Rehearsal(name.to_string()), &path)?)
+    }
+
+    async fn x402_setup(&self, funding_sol: f64) -> Result<()> {
+        if !matches!(
+            self.cluster,
+            RehearsalCluster::Devnet | RehearsalCluster::Localnet
+        ) {
+            bail!("x402 rehearsal is devnet or localnet only");
+        }
+        let research: Vec<String> = self
+            .cfg
+            .arena
+            .research
+            .agents
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        let roles: Vec<String> = self
+            .cfg
+            .arena
+            .agent_wallets
+            .roles(&research)
+            .into_iter()
+            .map(|(r, _)| r)
+            .collect();
+        let mint = self.ensure_key("usdc-mint")?;
+        let desk = self.ensure_key("swapdesk")?;
+        let facilitator = self.ensure_key("facilitator")?;
+        let seller = self.ensure_key("seller")?;
+        let funding = self.ensure_key("funding")?;
+        let mut role_keys = Vec::new();
+        for r in &roles {
+            let file: String = r
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            role_keys.push((r.clone(), self.ensure_key(&format!("agent-{file}"))?));
+        }
+        // Devnet SOL from ops for fees and the funding wallet's stand-in share.
+        let ops = self.key("ops")?;
+        let mut sender = self.sender()?;
+        sender.guard.destinations.ops.extend([
+            desk.pubkey(),
+            facilitator.pubkey(),
+            funding.pubkey(),
+        ]);
+        let want = [
+            (desk.pubkey(), SOL / 20),
+            (facilitator.pubkey(), SOL / 20),
+            (funding.pubkey(), (funding_sol * SOL as f64) as u64),
+        ];
+        for (k, amount) in want {
+            let have = self.rpc.balance(&k).await?;
+            if have < amount {
+                let ix = programs::transfer(&ops.pubkey(), &k, amount - have);
+                sender
+                    .send(&[ix], &ops, &[], &[(ops.pubkey(), amount + SOL / 100)])
+                    .await?;
+            }
+        }
+        // The test-USDC mint (6 decimals), its authority the swap desk.
+        if self.rpc.account(&mint.pubkey()).await?.is_none() {
+            let rent = self.rpc.minimum_balance_for_rent_exemption(82).await?;
+            let ixs =
+                programs::create_mint(&desk.pubkey(), &mint.pubkey(), &desk.pubkey(), 6, rent);
+            sender
+                .send(&ixs, &desk, &[&mint], &[(desk.pubkey(), rent + SOL / 100)])
+                .await?;
+            println!("created test-USDC mint {}", mint.pubkey());
+        }
+        // The seller's USDC account must exist for payments to land.
+        let ix = programs::create_ata_idempotent(
+            &desk.pubkey(),
+            &seller.pubkey(),
+            &mint.pubkey(),
+            &programs::TOKEN,
+        );
+        sender
+            .send(&[ix], &desk, &[], &[(desk.pubkey(), SOL / 100)])
+            .await?;
+        println!("x402 rehearsal ready on {}:", self.cluster.name().as_str());
+        println!(
+            "  test USDC {}  (authority: swap desk {})",
+            mint.pubkey(),
+            desk.pubkey()
+        );
+        println!(
+            "  facilitator {}  seller {}",
+            facilitator.pubkey(),
+            seller.pubkey()
+        );
+        println!("  funding {}", funding.pubkey());
+        for (r, k) in &role_keys {
+            println!("  {r:<24} {}", k.pubkey());
+        }
+        println!("\nAdd to the rehearsal cluster file:\n");
+        println!(
+            "[x402]\nenabled = true\nnetwork = \"{}\"\nusdc_mint = \"{}\"\nmax_usd_per_request = 0.05\nmax_usd_per_day = 5.0\n\n[x402.payees]\nx402test = [\"{}\"]\n",
+            jlbrk_core::config::SOLANA_DEVNET_CAIP2,
+            mint.pubkey(),
+            seller.pubkey()
+        );
+        Ok(())
+    }
+
+    async fn x402_seller(
+        &self,
+        port: u16,
+        price_usd: f64,
+        usd_cap: f64,
+        drill: &str,
+    ) -> Result<()> {
+        use jlbrk_pay::testseller::{ClaudeStandIn, DevnetFacilitator, Drill, Seller};
+        if !matches!(
+            self.cluster,
+            RehearsalCluster::Devnet | RehearsalCluster::Localnet
+        ) {
+            bail!("the x402 test seller is devnet or localnet only");
+        }
+        if !(usd_cap > 0.0 && usd_cap <= 10.0) {
+            bail!("--usd-cap must be in (0, 10]");
+        }
+        let mint = self.ensure_key("usdc-mint")?.pubkey();
+        let seller = self.ensure_key("seller")?.pubkey();
+        let facilitator = self.ensure_key("facilitator")?;
+        let secrets = jlbrk_core::secrets::Secrets::from_env();
+        let key = secrets
+            .anthropic_api_key
+            .context("ANTHROPIC_API_KEY is not set")?;
+        let client = jlbrk_llm::anthropic::AnthropicClient::new(
+            &self.cfg.arena.llm.base_url,
+            &self.cfg.arena.llm.api_version,
+            key,
+        )?;
+        let s = Seller {
+            network: jlbrk_core::config::SOLANA_DEVNET_CAIP2.into(),
+            mint,
+            pay_to: seller,
+            price_atomic: (price_usd * 1e6).round() as u64,
+            drill: match drill {
+                "none" => Drill::None,
+                "overprice" => Drill::Overprice,
+                "lose-reply" => Drill::LoseReply,
+                "never-settle" => Drill::NeverSettle,
+                other => bail!("unknown drill {other}"),
+            },
+            facilitator: std::sync::Arc::new(DevnetFacilitator {
+                key: facilitator,
+                rpc: self.rpc.clone(),
+                gate: tokio::sync::Semaphore::new(2),
+            }),
+            answerer: std::sync::Arc::new(ClaudeStandIn {
+                client,
+                prices: jlbrk_llm::PriceTable::from_config(&self.cfg.prices)?,
+                model: "claude-haiku-5-5".into(),
+                cap_pusd: (usd_cap * 1e12) as u64,
+                spent_pusd: std::sync::Mutex::new(0),
+            }),
+        };
+        println!(
+            "x402 test seller on http://127.0.0.1:{port}/v1 · ${price_usd} test USDC a request to {seller} · stand-in cap ${usd_cap} · drill {drill}"
+        );
+        jlbrk_pay::testseller::serve_on(s, port).await?;
+        Ok(())
+    }
+
     async fn fund_research(&self, agent: &str, sol: f64) -> Result<()> {
         if !agent
             .chars()
@@ -293,6 +494,7 @@ impl Kit {
             bets_program: self.bets_program,
             destinations: d,
             allow_rehearsal: true,
+            usdc_mint: None,
         };
         Ok(Sender::new(self.rpc.clone(), guard))
     }
@@ -757,6 +959,13 @@ pub fn run(
             Action::Bet { bettor, side, api } => kit.bet(&bettor, &side, &api).await?,
             Action::Status => kit.status().await?,
             Action::FundResearch { agent, sol } => kit.fund_research(&agent, sol).await?,
+            Action::X402Setup { funding_sol } => kit.x402_setup(funding_sol).await?,
+            Action::X402Seller {
+                port,
+                price_usd,
+                usd_cap,
+                drill,
+            } => kit.x402_seller(port, price_usd, usd_cap, &drill).await?,
         }
         Ok(std::process::ExitCode::SUCCESS)
     })

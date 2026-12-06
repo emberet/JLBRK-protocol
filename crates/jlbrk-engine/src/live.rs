@@ -1196,6 +1196,15 @@ impl TaskCtx {
             ));
         req.effort = Some(profile.effort.unwrap_or(card.bounded_config.effort));
         req.timeout_ms = self.settings.combat_timeout_ms;
+        // Whose wallet pays if this model's host is wallet-paid (x402).
+        req.payer_role = Some(
+            match purpose {
+                Purpose::AttackerCoordinator | Purpose::AttackerSubagent => "attacker",
+                Purpose::Handler => "handler",
+                _ => "defender",
+            }
+            .to_string(),
+        );
         req
     }
 
@@ -1295,7 +1304,23 @@ async fn call_in_room(
             Err(CallFail::Cancelled)
         }
         Some(Ok(resp)) => {
-            let cost = ctx.deps.prices.cost_of(&resp).unwrap_or(res.amount);
+            // A per-request x402 payment is the call's real price when it is
+            // above the token estimate.
+            let paid: u64 = resp
+                .paid
+                .iter()
+                .filter(|p| p.kind == "per_request")
+                .map(|p| p.usd_pusd)
+                .sum();
+            let cost = ctx
+                .deps
+                .prices
+                .cost_of(&resp)
+                .unwrap_or(res.amount)
+                .max(Pusd(paid));
+            for p in &resp.paid {
+                g.emit(x402_event(ledger, res.call_id, p, false));
+            }
             let refused = resp.is_refusal();
             let outcome = if refused {
                 SettleOutcome::Refusal
@@ -1319,6 +1344,9 @@ async fn call_in_room(
             Ok((resp, received_ms))
         }
         Some(Err(e)) => {
+            if let LlmError::PaidThenFailed { paid, .. } = &e {
+                g.emit(x402_event(ledger, res.call_id, paid, true));
+            }
             let settle_as = match e.billing() {
                 Billing::Unbilled => SettleOutcome::ErrorUnbilled,
                 Billing::Unknown => SettleOutcome::ErrorUnknown,
@@ -1346,6 +1374,23 @@ async fn call_in_room(
             Err(CallFail::Provider(e))
         }
     }
+}
+
+fn x402_event(ledger: Ledger, call_id: u64, p: &jlbrk_llm::Paid, then_failed: bool) -> EventKind {
+    EventKind::X402Payment(jlbrk_core::event::X402Payment {
+        ledger: Some(ledger),
+        call_id: Some(call_id),
+        role: p.role.clone(),
+        provider: p.provider.clone(),
+        kind: p.kind.clone(),
+        network: p.network.clone(),
+        amount_atomic: p.amount_atomic,
+        usd_pusd: p.usd_pusd,
+        pay_to: p.pay_to.clone(),
+        tx_sig: p.tx_sig.clone(),
+        settled: p.settled,
+        then_failed,
+    })
 }
 
 fn push_user(msgs: &mut Vec<Message>, text: &str) {

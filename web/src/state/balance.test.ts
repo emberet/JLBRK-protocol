@@ -81,3 +81,18 @@ describe("research reviews", () => {
     expect(r).toEqual([{ job_id: "a", accepted: false }, { job_id: "b", accepted: false }]);
   });
 });
+
+describe("agent wallets on the Research page", () => {
+  it("names roles and transactions plainly", async () => {
+    const { roleLabel, walletLine } = await import("../pages/Research");
+    expect(roleLabel("attacker")).toBe("interrogator team");
+    expect(roleLabel("research:res_attack_01")).toBe("research agent res_attack_01");
+    expect(walletLine({ what: "payment", role: "defender", provider: "venice", usdc: 5, tx: "x", at: "" })).toBe(
+      "informant paid venice 5.0000 USDC",
+    );
+    expect(
+      walletLine({ what: "payment", role: "handler", provider: "x402test", usdc: 0.002, tx: null, failed_after: true, at: "" }),
+    ).toMatch(/failed after paying/);
+    expect(walletLine({ what: "swap", sol: 0.5, usdc: 30, tx: "y", at: "" })).toBe("funding wallet swapped 0.5000 SOL for 30.00 USDC");
+  });
+});

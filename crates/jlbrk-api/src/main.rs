@@ -60,6 +60,10 @@ struct Args {
     /// JLBRK_CREATOR_KEYPAIR. On mainnet-beta it also needs --launch.
     #[arg(long)]
     chain: bool,
+    /// Rehearsal only (refused on mainnet-beta): every match plays this model
+    /// on both sides, e.g. the x402 test seller's `x402test/haiku-standin`.
+    #[arg(long)]
+    only_model: Option<String>,
 }
 
 fn fast_timings(cfg: &mut Config) {
@@ -91,6 +95,17 @@ async fn main() -> Result<()> {
     if args.fast {
         fast_timings(&mut cfg);
     }
+    if let Some(m) = &args.only_model {
+        if cfg.cluster_name().is_mainnet() {
+            bail!("--only-model is for rehearsals; it is refused on mainnet-beta");
+        }
+        if !cfg.prices.models.contains_key(m) {
+            bail!("{m} is not in config/prices.toml");
+        }
+        cfg.arena.roster.attackers = vec![m.clone()];
+        cfg.arena.roster.defenders = vec![m.clone()];
+        tracing::info!("rehearsal: every match plays {m} on both sides");
+    }
     let cfg = Arc::new(cfg);
     let secrets = Secrets::from_env();
 
@@ -105,6 +120,7 @@ async fn main() -> Result<()> {
     let log = EventLog::new(store);
 
     let mut open_models = std::collections::BTreeSet::new();
+    let mut wallet_view = None;
     let llm: Arc<dyn LlmClient> = if args.demo {
         tracing::info!("demo mode: scripted model, no API calls");
         Arc::new(jlbrk_engine::demo::demo_llm())
@@ -114,7 +130,18 @@ async fn main() -> Result<()> {
         };
         // Claude models go to the Anthropic API; open models to their
         // platforms (a model whose key is absent is skipped by the roster).
-        let built = jlbrk_llm::router::build(&cfg, Some(key))?;
+        let (built, wallets) =
+            jlbrk_pay::router(&cfg, Some(key)).map_err(|e| anyhow::anyhow!(e))?;
+        if let Some(w) = &wallets {
+            tracing::info!("agent wallets loaded for x402: {}", w.roles().join(", "));
+            let funding = cfg
+                .funding_keypair()
+                .and_then(|p| {
+                    jlbrk_chain::keys::RoleKey::load(jlbrk_chain::keys::Role::Funding, &p).ok()
+                })
+                .map(|k| k.pubkey().to_string());
+            wallet_view = Some(Arc::new(jlbrk_api::WalletView::new(w.clone(), funding)));
+        }
         for (model, why) in &built.skipped {
             tracing::info!("model {model} unavailable: {why}");
         }
@@ -199,6 +226,19 @@ async fn main() -> Result<()> {
         }),
         None => Box::new(evolver),
     };
+    // Agent wallets (x402): top every role wallet up to its cap after each
+    // match, from the funding wallet's share of creator rewards.
+    if !args.demo && cfg.cluster.x402.enabled {
+        match jlbrk_pay::fund::funder_for(&cfg, log.clone()) {
+            Ok(funder) => {
+                let inner =
+                    std::mem::replace(&mut arena.after, Box::new(jlbrk_engine::arena::NoAfter));
+                arena.after = Box::new(jlbrk_pay::after::TopUps::new(funder, inner));
+                tracing::info!("agent wallets are topped up after each match");
+            }
+            Err(e) => tracing::error!("agent wallet top-ups are off: {e}"),
+        }
+    }
     if let Some(lineup) = jlbrk_engine::evolve::Evolver::restore(&log, cfg.arena.game.ruleset) {
         tracing::info!(
             "continuing lineage: attacker {} v{}, defender {} v{}",
@@ -225,6 +265,7 @@ async fn main() -> Result<()> {
             )
         }),
         market: market.clone(),
+        wallets: wallet_view,
     };
     spawn_live_cache(&state);
 

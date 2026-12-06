@@ -10,12 +10,16 @@
 //! have no portable equivalent and are left out. Reasoning text is dropped.
 //! Request building and response parsing are pure functions, tested offline.
 
-use crate::types::{AttemptUsage, LlmClient, LlmError, LlmRequest, LlmResponse, Role, StopReason};
+use crate::types::{
+    AttemptUsage, LlmClient, LlmError, LlmRequest, LlmResponse, Paid, Payer, PaymentChallenge,
+    Role, StopReason,
+};
 use async_trait::async_trait;
 use jlbrk_core::event::UsageRecord;
 use jlbrk_core::secrets::Secret;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How a model asks for a structured turn.
@@ -50,10 +54,28 @@ pub struct ChatOptions {
     pub extra_body: Option<Value>,
 }
 
+/// How a host is paid.
+#[derive(Clone)]
+pub enum Auth {
+    /// A bearer API key.
+    Key(Secret),
+    /// x402 per request, from the calling role's wallet.
+    X402 {
+        provider: String,
+        payer: Arc<dyn Payer>,
+    },
+    /// A sign-in proof per request against a prepaid balance that the
+    /// role's wallet tops up with x402 when it runs low (Venice).
+    VeniceX402 {
+        provider: String,
+        payer: Arc<dyn Payer>,
+    },
+}
+
 pub struct OpenAiChatClient {
     http: reqwest::Client,
     base_url: String,
-    api_key: Secret,
+    auth: Auth,
     headers: BTreeMap<String, String>,
     /// A header carrying a stable id per conversation (OpenCode routes and
     /// caches by it). The value is the arena's purpose and model.
@@ -69,6 +91,22 @@ impl OpenAiChatClient {
         session_header: Option<String>,
         options: BTreeMap<String, ChatOptions>,
     ) -> Result<Self, LlmError> {
+        Self::with_auth(
+            base_url,
+            Auth::Key(api_key),
+            headers,
+            session_header,
+            options,
+        )
+    }
+
+    pub fn with_auth(
+        base_url: &str,
+        auth: Auth,
+        headers: BTreeMap<String, String>,
+        session_header: Option<String>,
+        options: BTreeMap<String, ChatOptions>,
+    ) -> Result<Self, LlmError> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .build()
@@ -76,7 +114,7 @@ impl OpenAiChatClient {
         Ok(Self {
             http,
             base_url: base_url.trim_end_matches('/').to_string(),
-            api_key,
+            auth,
             headers,
             session_header,
             options,
@@ -232,7 +270,134 @@ pub fn parse_response(v: &Value, requested_model: &str) -> Result<LlmResponse, L
             model: requested_model.to_string(),
             usage,
         }],
+        paid: Vec::new(),
     })
+}
+
+/// One HTTP response, read whole.
+struct Answer {
+    status: u16,
+    payment_required: Option<String>,
+    payment_response: Option<String>,
+    body: String,
+}
+
+fn header(resp: &reqwest::Response, name: &str) -> Option<String> {
+    resp.headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+fn http_error(a: &Answer) -> LlmError {
+    let message = serde_json::from_str::<Value>(&a.body)
+        .ok()
+        .and_then(|v| {
+            v["error"]["message"]
+                .as_str()
+                .or(v["error"].as_str())
+                .or(v["message"].as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| a.body.chars().take(200).collect());
+    LlmError::Http {
+        status: a.status,
+        message,
+    }
+}
+
+impl OpenAiChatClient {
+    fn url(&self) -> String {
+        format!("{}/chat/completions", self.base_url)
+    }
+
+    async fn post(
+        &self,
+        req: &LlmRequest,
+        body: &Value,
+        extra: &[(String, String)],
+    ) -> Result<Answer, LlmError> {
+        let mut rb = self
+            .http
+            .post(self.url())
+            .header("content-type", "application/json")
+            .timeout(Duration::from_millis(req.timeout_ms.max(1_000)))
+            .json(body);
+        if let Auth::Key(k) = &self.auth {
+            rb = rb.bearer_auth(k.expose());
+        }
+        for (k, v) in &self.headers {
+            rb = rb.header(k, v);
+        }
+        if let Some(h) = &self.session_header {
+            rb = rb.header(h, format!("jlbrk-{:?}-{}", req.purpose, req.model));
+        }
+        for (k, v) in extra {
+            rb = rb.header(k, v);
+        }
+        let resp = rb.send().await.map_err(classify)?;
+        let status = resp.status().as_u16();
+        let payment_required = header(&resp, "payment-required");
+        let payment_response =
+            header(&resp, "payment-response").or_else(|| header(&resp, "x-payment-response"));
+        let body = resp.text().await.map_err(classify)?;
+        Ok(Answer {
+            status,
+            payment_required,
+            payment_response,
+            body,
+        })
+    }
+
+    fn role<'a>(&self, req: &'a LlmRequest) -> Result<&'a str, LlmError> {
+        req.payer_role.as_deref().ok_or_else(|| {
+            LlmError::NotConfigured(format!(
+                "no paying wallet role for a {:?} call",
+                req.purpose
+            ))
+        })
+    }
+
+    /// The Venice sign-in header for this request.
+    async fn sign_in(
+        &self,
+        payer: &Arc<dyn Payer>,
+        provider: &str,
+        role: &str,
+    ) -> Result<(String, String), LlmError> {
+        let domain = self
+            .base_url
+            .split("://")
+            .nth(1)
+            .and_then(|r| r.split('/').next())
+            .unwrap_or_default()
+            .to_string();
+        payer.sign_in(role, provider, &domain, &self.url()).await
+    }
+
+    fn finish(a: Answer, req: &LlmRequest, paid: Vec<Paid>) -> Result<LlmResponse, LlmError> {
+        let failed = |inner: String, paid: &[Paid]| match paid.last() {
+            Some(p) if p.kind == "per_request" => LlmError::PaidThenFailed {
+                paid: Box::new(p.clone()),
+                inner,
+            },
+            _ => LlmError::Decode(inner),
+        };
+        if !(200..300).contains(&a.status) {
+            let e = http_error(&a);
+            return Err(match paid.last() {
+                Some(p) if p.kind == "per_request" => LlmError::PaidThenFailed {
+                    paid: Box::new(p.clone()),
+                    inner: e.to_string(),
+                },
+                _ => e,
+            });
+        }
+        let v: Value = serde_json::from_str(&a.body).map_err(|e| failed(e.to_string(), &paid))?;
+        let mut r = parse_response(&v, &req.model).map_err(|e| failed(e.to_string(), &paid))?;
+        r.paid = paid;
+        Ok(r)
+    }
 }
 
 #[async_trait]
@@ -240,36 +405,52 @@ impl LlmClient for OpenAiChatClient {
     async fn send(&self, req: &LlmRequest) -> Result<LlmResponse, LlmError> {
         let opts = self.options.get(&req.model).cloned().unwrap_or_default();
         let body = build_body(req, &opts);
-        let mut rb = self
-            .http
-            .post(format!("{}/chat/completions", self.base_url))
-            .bearer_auth(self.api_key.expose())
-            .header("content-type", "application/json")
-            .timeout(Duration::from_millis(req.timeout_ms.max(1_000)))
-            .json(&body);
-        for (k, v) in &self.headers {
-            rb = rb.header(k, v);
+        match &self.auth {
+            Auth::Key(_) => {
+                let a = self.post(req, &body, &[]).await?;
+                Self::finish(a, req, Vec::new())
+            }
+            Auth::X402 { provider, payer } => {
+                let role = self.role(req)?;
+                let first = self.post(req, &body, &[]).await?;
+                if first.status != 402 {
+                    return Self::finish(first, req, Vec::new());
+                }
+                let challenge = PaymentChallenge {
+                    header: first.payment_required.clone(),
+                    body: first.body.clone(),
+                };
+                let (pay_header, mut paid) =
+                    payer.pay(role, provider, &self.url(), &challenge).await?;
+                let second = self.post(req, &body, &[pay_header]).await;
+                let second = match second {
+                    Ok(a) => a,
+                    Err(e) => {
+                        return Err(LlmError::PaidThenFailed {
+                            paid: Box::new(paid),
+                            inner: e.to_string(),
+                        });
+                    }
+                };
+                payer.settled(&mut paid, second.payment_response.as_deref());
+                Self::finish(second, req, vec![paid])
+            }
+            Auth::VeniceX402 { provider, payer } => {
+                let role = self.role(req)?;
+                let sign_in = self.sign_in(payer, provider, role).await?;
+                let first = self.post(req, &body, &[sign_in]).await?;
+                if !(first.status == 402 && first.body.to_lowercase().contains("balance")) {
+                    return Self::finish(first, req, Vec::new());
+                }
+                // Low prepaid balance: top up from the role's wallet, then
+                // retry once with a fresh proof.
+                let top_up_url = format!("{}/x402/top-up", self.base_url);
+                let topped = payer.top_up(role, provider, &top_up_url).await?;
+                let sign_in = self.sign_in(payer, provider, role).await?;
+                let second = self.post(req, &body, &[sign_in]).await?;
+                Self::finish(second, req, vec![topped])
+            }
         }
-        if let Some(h) = &self.session_header {
-            rb = rb.header(h, format!("jlbrk-{:?}-{}", req.purpose, req.model));
-        }
-        let resp = rb.send().await.map_err(classify)?;
-        let status = resp.status().as_u16();
-        let text = resp.text().await.map_err(classify)?;
-        if !(200..300).contains(&status) {
-            let message = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| {
-                    v["error"]["message"]
-                        .as_str()
-                        .or(v["message"].as_str())
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| text.chars().take(200).collect());
-            return Err(LlmError::Http { status, message });
-        }
-        let v: Value = serde_json::from_str(&text).map_err(|e| LlmError::Decode(e.to_string()))?;
-        parse_response(&v, &req.model)
     }
 }
 

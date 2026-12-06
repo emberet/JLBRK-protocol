@@ -10,9 +10,20 @@ Read these before changing anything:
 - This is a sandboxed CTF between the owner's own agents. Do not add scanners,
   exploit tooling, attack libraries, or anything aimed at third-party systems.
   Seeds stay at the level of spec Appendix D.
-- Default cluster is devnet. Never sign, deploy or send on mainnet from code or
-  scripts in this repo; `jlbrk-ctl set-mainnet-ca` is the only path to mainnet and
-  it refuses unless `jlbrk-ctl ready --cluster mainnet-beta` is green.
+- Default cluster is devnet. Never deploy to mainnet from code or scripts in
+  this repo, and never sign or send on mainnet before go-live:
+  `jlbrk-ctl set-mainnet-ca` is the only path to mainnet and it refuses unless
+  `jlbrk-ctl ready --cluster mainnet-beta` is green. After go-live the software
+  signs on mainnet only as the payout keys and the agent wallets below allow.
+- Agent wallets (x402, docs/decisions.md 2026-12-06): one hot wallet per role
+  (interrogator team, informant, house handler, each research agent) pays
+  open-weight and abliterated model hosts; Claude calls never touch a wallet.
+  A role wallet signs only USDC `TransferChecked` payments to allowlisted
+  payees within the per-request and per-day caps and its balance, and Venice
+  sign-in messages. The funding wallet only swaps SOL to USDC through Jupiter
+  within its caps and sends USDC to the listed role wallets. `jlbrk-chain::guard`
+  enforces both. Each wallet holds at most its cap. Mainnet keypairs, their
+  first funding, the payee allowlist and the first live swap are Ember's.
 - Secrets live only in the environment or `.env` (gitignored): API keys, keypair
   paths, X credentials. Never log, print or commit them. The live session key is
   redacted from every public payload until it is revealed.
@@ -30,8 +41,10 @@ Read these before changing anything:
   only as validated playbook ops (a defence playbook must also pass a
   qualification match) and as research notes. `jlbrk-ctl research sandbox-test`
   must pass before any job runs.
-- Research wallets are watched, never held: the software reads public transfers
-  to them and never stores or uses their keys outside devnet rehearsals.
+- Research agents' public wallets (the funding behind their Claude allowance)
+  are watched, never held: the software reads public transfers to them and
+  never stores or uses their keys outside devnet rehearsals. A research agent
+  on an open-weight model pays from its x402 agent wallet instead (above).
 
 ## Layout
 

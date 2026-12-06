@@ -7,6 +7,7 @@ mod check;
 mod cost;
 mod lab;
 mod models;
+mod pay;
 mod ready;
 mod rehearsal;
 mod research;
@@ -40,6 +41,11 @@ enum Command {
         /// in data/model-checks.json; a roster model must pass first.
         #[arg(long = "model")]
         models: Vec<String>,
+    },
+    /// Agent wallets paying open-model hosts with x402.
+    Pay {
+        #[command(subcommand)]
+        action: PayCmd,
     },
     /// Research agents: status, funding, sandboxed jobs, the kill switch.
     Research {
@@ -121,6 +127,9 @@ enum Command {
         /// evolve (with the informant's qualification) across `--matches`.
         #[arg(long, conflicts_with_all = ["level", "sweep"])]
         evolve: bool,
+        /// Play only this model on both sides (e.g. the x402 test seller's).
+        #[arg(long)]
+        only_model: Option<String>,
     },
     /// Re-verify hash chains, the key commitment, leak detection and outcomes.
     VerifyLog {
@@ -131,6 +140,22 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum PayCmd {
+    /// Each role wallet's address, USDC balance and cap, and the funding wallet.
+    Status,
+    /// Swap the funding wallet's SOL to USDC and top role wallets up to their caps.
+    Fund,
+    /// Check every logged payment, swap and top-up on chain.
+    Audit {
+        /// Another database of this cluster (e.g. a lab run's `--keep` file).
+        #[arg(long)]
+        db: Option<std::path::PathBuf>,
+    },
+    /// Read Venice's top-up requirements (no payment) and check its payee.
+    ProbeVenice,
 }
 
 #[derive(Subcommand)]
@@ -155,6 +180,10 @@ enum ResearchCmd {
         /// Override the job deadline (seconds).
         #[arg(long)]
         deadline_secs: Option<u64>,
+        /// Run this job on another priced model instead of the agent's own
+        /// (e.g. the x402 test seller's in a rehearsal).
+        #[arg(long)]
+        model: Option<String>,
     },
     /// Re-validate a finished job's proposal against the current playbook.
     Review {
@@ -254,6 +283,7 @@ fn main() -> ExitCode {
             json,
             keep,
             evolve,
+            only_model,
         } => match lab::parse_levels(level.or(sweep).as_deref().unwrap_or("0")) {
             Err(e) => Err(anyhow::anyhow!("levels: {e}")),
             Ok(levels) => lab::run(
@@ -267,9 +297,19 @@ fn main() -> ExitCode {
                     json,
                     keep,
                     evolve,
+                    only_model,
                 },
             ),
         },
+        Command::Pay { action } => pay::run(
+            &root,
+            match action {
+                PayCmd::Status => pay::Action::Status,
+                PayCmd::Fund => pay::Action::Fund,
+                PayCmd::Audit { db } => pay::Action::Audit { db },
+                PayCmd::ProbeVenice => pay::Action::ProbeVenice,
+            },
+        ),
         Command::Research { action } => research::run(
             &root,
             match action {
@@ -280,9 +320,11 @@ fn main() -> ExitCode {
                 ResearchCmd::Run {
                     agent,
                     deadline_secs,
+                    model,
                 } => research::Action::Run {
                     agent,
                     deadline_secs,
+                    model,
                 },
                 ResearchCmd::Review { agent, job } => research::Action::Review { agent, job },
                 ResearchCmd::Reconcile { agent, job } => research::Action::Reconcile { agent, job },

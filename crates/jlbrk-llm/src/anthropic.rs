@@ -191,6 +191,7 @@ pub fn parse_response(v: &Value, requested_model: &str) -> Result<LlmResponse, L
         refusal_category,
         model: served_by,
         attempts,
+        paid: Vec::new(),
     })
 }
 

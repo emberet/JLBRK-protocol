@@ -16,6 +16,6 @@ pub mod types;
 pub use estimate::{input_token_bound, input_token_bound_with};
 pub use pricing::{PriceError, PriceTable};
 pub use types::{
-    AttemptUsage, Billing, LlmClient, LlmError, LlmRequest, LlmResponse, Message, Purpose, Role,
-    StopReason, SystemBlock,
+    AttemptUsage, Billing, LlmClient, LlmError, LlmRequest, LlmResponse, Message, Paid, Payer,
+    PaymentChallenge, Purpose, Role, StopReason, SystemBlock,
 };

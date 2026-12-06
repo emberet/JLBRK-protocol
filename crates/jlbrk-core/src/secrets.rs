@@ -49,6 +49,32 @@ fn env_secret(name: &str) -> Option<Secret> {
         .map(Secret::new)
 }
 
+/// The environment variable naming a role wallet's keypair file
+/// (`research:res_a` -> `JLBRK_AGENT_WALLET_RESEARCH_RES_A`).
+pub fn agent_wallet_env(role: &str) -> String {
+    let tail: String = role
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("JLBRK_AGENT_WALLET_{tail}")
+}
+
+/// A role wallet's keypair path from the environment.
+pub fn agent_wallet_path(role: &str) -> Option<String> {
+    env_path(&agent_wallet_env(role))
+}
+
+/// The funding wallet's keypair path from the environment.
+pub fn funding_keypair_path() -> Option<String> {
+    env_path("JLBRK_FUNDING_KEYPAIR")
+}
+
 /// A model platform's key, by the variable name its config gives. Only
 /// names shaped like `*_API_KEY` are read.
 pub fn provider_key(env_name: &str) -> Option<Secret> {

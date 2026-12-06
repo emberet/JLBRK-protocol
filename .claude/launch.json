@@ -36,6 +36,19 @@
       ],
       "port": 8790,
       "url": "http://127.0.0.1:8790"
+    },
+    {
+      "name": "jlbrk-x402-rehearsal",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "JLBRK_CLUSTER_CONFIG=data/x402-rehearsal/cluster.toml",
+        "./target/release/jlbrk-api",
+        "--port",
+        "8797",
+        "--no-arena"
+      ],
+      "port": 8797,
+      "url": "http://127.0.0.1:8797"
     }
   ]
 }

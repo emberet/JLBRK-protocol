@@ -4,8 +4,8 @@
 //! is reported as skipped so it never enters a roster.
 
 use crate::anthropic::AnthropicClient;
-use crate::openai_chat::{ChatOptions, OpenAiChatClient, Structured};
-use crate::types::{LlmClient, LlmError, LlmRequest, LlmResponse};
+use crate::openai_chat::{Auth, ChatOptions, OpenAiChatClient, Structured};
+use crate::types::{LlmClient, LlmError, LlmRequest, LlmResponse, Payer};
 use async_trait::async_trait;
 use jlbrk_core::config::Config;
 use jlbrk_core::secrets::{Secret, provider_key};
@@ -44,6 +44,17 @@ fn toml_to_json(v: &toml::Value) -> serde_json::Value {
 /// Build the arena's client from config. `anthropic_key` is the Claude key
 /// (absent: Claude models fail with NotConfigured when called).
 pub fn build(cfg: &Config, anthropic_key: Option<Secret>) -> Result<Built, LlmError> {
+    build_with_payer(cfg, anthropic_key, None)
+}
+
+/// [`build`], with the agent wallets that pay wallet-paid hosts (x402).
+/// Claude models never reach the payer; a wallet-paid host without one (or
+/// with x402 disabled on this cluster) is skipped.
+pub fn build_with_payer(
+    cfg: &Config,
+    anthropic_key: Option<Secret>,
+    payer: Option<Arc<dyn Payer>>,
+) -> Result<Built, LlmError> {
     let llm = &cfg.arena.llm;
     let default: Option<Arc<dyn LlmClient>> = match anthropic_key {
         Some(k) => Some(Arc::new(AnthropicClient::new(
@@ -82,6 +93,31 @@ pub fn build(cfg: &Config, anthropic_key: Option<Secret>) -> Result<Built, LlmEr
         if !prov.problems().is_empty() {
             continue;
         }
+        if prov.wallet_paid() {
+            let (Some(payer), true) = (payer.clone(), cfg.cluster.x402.enabled) else {
+                continue;
+            };
+            let auth = if prov.auth == "venice_x402" {
+                Auth::VeniceX402 {
+                    provider: name.clone(),
+                    payer,
+                }
+            } else {
+                Auth::X402 {
+                    provider: name.clone(),
+                    payer,
+                }
+            };
+            let client: Arc<dyn LlmClient> = Arc::new(OpenAiChatClient::with_auth(
+                &prov.base_url,
+                auth,
+                prov.headers.clone(),
+                prov.session_header.clone(),
+                per_provider.remove(name).unwrap_or_default(),
+            )?);
+            clients.insert(name.clone(), client);
+            continue;
+        }
         let Some(key) = provider_key(&prov.key_env) else {
             continue;
         };
@@ -109,6 +145,16 @@ pub fn build(cfg: &Config, anthropic_key: Option<Secret>) -> Result<Built, LlmEr
             }
             (Some(prov), None) if !prov.problems().is_empty() => {
                 skipped.insert(model.clone(), format!("provider {p} is misconfigured"));
+            }
+            (Some(prov), None) if prov.wallet_paid() => {
+                skipped.insert(
+                    model.clone(),
+                    if cfg.cluster.x402.enabled {
+                        "no agent wallets are loaded".to_string()
+                    } else {
+                        "x402 is disabled on this cluster".to_string()
+                    },
+                );
             }
             (Some(prov), None) => {
                 skipped.insert(model.clone(), format!("{} is not set", prov.key_env));
@@ -202,6 +248,7 @@ mod tests {
             ProviderSection {
                 base_url: "https://example.invalid/v1".into(),
                 api: "openai_chat".into(),
+                auth: "api_key".into(),
                 key_env: "JLBRK_TEST_UNSET_API_KEY".into(),
                 headers: BTreeMap::new(),
                 session_header: None,
@@ -242,6 +289,7 @@ mod tests {
                 model: "open-model".into(),
                 usage: Default::default(),
             }],
+            paid: Vec::new(),
         };
         let r = rename(resp, "open-model", "nowhere/open-model");
         assert_eq!(r.model, "nowhere/open-model");
@@ -261,5 +309,64 @@ mod tests {
         assert!(!p.problems().is_empty());
         p.base_url = "http://127.0.0.1:11434/v1".into();
         assert!(p.problems().is_empty());
+    }
+
+    /// A payer that must never be called.
+    struct Forbidden;
+
+    #[async_trait]
+    impl Payer for Forbidden {
+        async fn pay(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &crate::types::PaymentChallenge,
+        ) -> Result<((String, String), crate::types::Paid), LlmError> {
+            panic!("a Claude call reached the payer")
+        }
+        fn settled(&self, _: &mut crate::types::Paid, _: Option<&str>) {}
+        async fn sign_in(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<(String, String), LlmError> {
+            panic!("a Claude call reached the payer")
+        }
+        async fn top_up(&self, _: &str, _: &str, _: &str) -> Result<crate::types::Paid, LlmError> {
+            panic!("a Claude call reached the payer")
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_never_reaches_a_wallet_and_wallet_hosts_need_one() {
+        let mut c = cfg();
+        c.cluster.x402.enabled = true;
+        let mut prov = c.arena.llm.providers["nowhere"].clone();
+        prov.auth = "x402".into();
+        prov.key_env = String::new();
+        c.arena.llm.providers.insert("nowhere".into(), prov);
+        // Without wallets, the wallet-paid model is skipped.
+        let none = build(&c, None).unwrap();
+        assert!(!none.available("nowhere/open-model"));
+        // With wallets it routes; a Claude model still goes to the API key
+        // (absent here, so NotConfigured) and never to the payer.
+        let payer: Arc<dyn Payer> = Arc::new(Forbidden);
+        let built = build_with_payer(&c, None, Some(payer)).unwrap();
+        assert!(built.available("nowhere/open-model"));
+        let mut req = LlmRequest::new(
+            crate::types::Purpose::AttackerSubagent,
+            "claude-opus-5-5",
+            10,
+        );
+        req.payer_role = Some("attacker".into());
+        let e = built.client.send(&req).await.unwrap_err();
+        assert!(matches!(e, LlmError::NotConfigured(m) if m.contains("ANTHROPIC_API_KEY")));
+        // x402 disabled on the cluster: skipped again.
+        c.cluster.x402.enabled = false;
+        let off = build_with_payer(&c, None, Some(Arc::new(Forbidden))).unwrap();
+        assert!(off.skipped["nowhere/open-model"].contains("disabled"));
     }
 }

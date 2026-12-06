@@ -71,6 +71,33 @@ redeploy devnet too; `ready` checks that `program_id` equals the IDL address.
 - Payout wallet: the buffer.
 - Ops: fees plus Bet rent; `ready` warns below 0.05 SOL.
 
+## 4b. Agent wallets (x402)
+
+Only if open-weight or abliterated models play (Venice or a Bazaar reseller).
+Claude models never use these wallets.
+
+1. Make a funding keypair and one per role, outside the repo:
+   ```bash
+   for r in funding attacker defender handler research_res_attack_01 research_res_defence_01; do
+     solana-keygen new --no-bip39-passphrase -o ~/jlbrk-mainnet/agent-$r.json
+   done
+   chmod 600 ~/jlbrk-mainnet/agent-*.json
+   ```
+   Put the paths in `.env`: `JLBRK_FUNDING_KEYPAIR` and
+   `JLBRK_AGENT_WALLET_<ROLE>` (see `.env.example`). Every key must differ from
+   the others and from ops, payout, creator and the treasury.
+2. In `config/cluster.mainnet-beta.toml`: `[x402] enabled = true` with
+   `network = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"` and Circle USDC, and
+   `fees.agents_bps` (a share of the team's half; 0 keeps it all for the treasury).
+3. Run `jlbrk-ctl pay probe-venice` (no payment) and copy Venice's Solana
+   `payTo` into `[x402.payees] venice = [...]`. For a reseller, its payee the
+   same way, one by one.
+4. Send the funding wallet a little SOL (it keeps 0.02 SOL for fees), then
+   `jlbrk-ctl pay fund` once and `jlbrk-ctl pay status`.
+5. One Venice top-up (about $5 from one role wallet) by running one match or
+   `jlbrk-ctl check --model venice/<model>`; then `jlbrk-ctl pay audit` and look
+   up the swap and payment signatures on an explorer.
+
 ## 5. Keep `ready` green
 
 ```bash
@@ -82,8 +109,10 @@ the treasury is distinct), the treasury on chain, each key loads, matches and
 signs a no-op offline, the payout buffer, `jlbrk-bets` deployed with this
 build's id, a one-token Claude call (about $0.00001), Pyth SOL/USD, the 18+
 gate and current non-placeholder Terms and disclaimer, a fresh `data/mainnet/`,
-budget and model pins, the clock against chain time, and (as a warning) the
-character pool for agent faces. `--offline` skips the
+budget and model pins, the clock against chain time, the agent wallets (payees
+for every wallet-paid host that plays, every key loads and is distinct, the
+funding wallet's fee reserve) and (as a warning) the character pool for agent
+faces. `--offline` skips the
 network checks and is never green.
 
 ## 5b. Before the flip: things `ready` cannot check

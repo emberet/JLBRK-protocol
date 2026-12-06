@@ -59,6 +59,7 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
     let arena = Arc::new(Arena::new(cfg.clone(), log.clone(), runner, bank));
     let a2 = arena.clone();
     let state = AppState {
+        wallets: None,
         cfg: cfg.clone(),
         log: log.clone(),
         live: Arc::new(RwLock::new(LiveSnapshot::default())),

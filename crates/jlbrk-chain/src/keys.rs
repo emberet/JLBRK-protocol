@@ -21,6 +21,13 @@ pub enum Role {
     Payout,
     /// Throwaway devnet/localnet wallets used by the rehearsal kit.
     Rehearsal(String),
+    /// An agent role's hot wallet (`attacker`, `defender`, `handler`,
+    /// `research:<id>`): pays x402 for open-model calls in USDC, to allowlisted
+    /// payees only, and signs sign-in proofs for hosts that take them.
+    Agent(String),
+    /// Receives the agents' share of creator rewards, swaps SOL to USDC, and
+    /// tops the agent wallets up to their caps. Nothing else.
+    Funding,
 }
 
 impl fmt::Display for Role {
@@ -30,6 +37,8 @@ impl fmt::Display for Role {
             Role::Creator => f.write_str("creator"),
             Role::Payout => f.write_str("payout"),
             Role::Rehearsal(n) => write!(f, "rehearsal:{n}"),
+            Role::Agent(n) => write!(f, "agent:{n}"),
+            Role::Funding => f.write_str("funding"),
         }
     }
 }
@@ -90,6 +99,27 @@ impl RoleKey {
     pub fn wallet_sign_message(&self, msg: &[u8]) -> Option<solana_signature::Signature> {
         use solana_signer::Signer;
         matches!(self.role, Role::Rehearsal(_)).then(|| self.keypair.sign_message(msg))
+    }
+
+    /// Sign a host sign-in proof (Sign-In With Solana text). Agent wallets
+    /// only, and only text that is a sign-in message: it moves no money.
+    pub fn sign_in_proof(&self, siws_text: &str) -> Option<solana_signature::Signature> {
+        use solana_signer::Signer;
+        let is_sign_in = siws_text.contains(" wants you to sign in with your Solana account:");
+        (matches!(self.role, Role::Agent(_)) && is_sign_in)
+            .then(|| self.keypair.sign_message(siws_text.as_bytes()))
+    }
+
+    /// Partly sign a transaction message as one of its required signers
+    /// (x402: the facilitator is the fee payer and signs later). The message
+    /// must pass the guard first; see `x402` in `jlbrk-pay`.
+    pub fn sign_message_bytes_checked(
+        &self,
+        message: &[u8],
+    ) -> Option<solana_signature::Signature> {
+        use solana_signer::Signer;
+        matches!(self.role, Role::Agent(_) | Role::Rehearsal(_))
+            .then(|| self.keypair.sign_message(message))
     }
 
     pub(crate) fn keypair(&self) -> &Keypair {

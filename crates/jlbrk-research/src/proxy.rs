@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Where a job's calls go. (`Debug` never shows a key.)
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum Upstream {
     /// The Claude Messages API (`POST {base}/v1/messages`).
     Anthropic {
@@ -40,6 +40,25 @@ pub enum Upstream {
     },
     /// An OpenAI-compatible chat API (`POST {base}/chat/completions`).
     OpenAi { base_url: String, key: Secret },
+    /// An OpenAI-compatible host paid from the research agent's own wallet
+    /// with x402 (per request, or Venice's sign-in with prepaid top-ups).
+    X402 {
+        base_url: String,
+        provider: String,
+        role: String,
+        venice: bool,
+        payer: std::sync::Arc<dyn jlbrk_llm::Payer>,
+    },
+}
+
+impl std::fmt::Debug for Upstream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Upstream::Anthropic { base_url, .. } => write!(f, "Anthropic({base_url})"),
+            Upstream::OpenAi { base_url, .. } => write!(f, "OpenAi({base_url})"),
+            Upstream::X402 { base_url, role, .. } => write!(f, "X402({base_url}, {role})"),
+        }
+    }
 }
 
 /// What one job may do.
@@ -209,6 +228,19 @@ impl Proxy {
 
     /// Release a reservation and log the call's cost (`None`: not billed).
     fn settle(&self, token: &str, grant: &Grant, amount: Pusd, usage: Option<Option<UsageRecord>>) {
+        self.settle_floor(token, grant, amount, usage, Pusd::ZERO);
+    }
+
+    /// Settle at the call's price, at least `floor` (what an x402 payment
+    /// for this call actually cost).
+    fn settle_floor(
+        &self,
+        token: &str,
+        grant: &Grant,
+        amount: Pusd,
+        usage: Option<Option<UsageRecord>>,
+        floor: Pusd,
+    ) {
         let cost = match &usage {
             None => Pusd::ZERO,
             Some(Some(u)) => self
@@ -222,9 +254,15 @@ impl Proxy {
                         model: grant.model.clone(),
                         usage: *u,
                     }],
+                    paid: Vec::new(),
                 })
                 .unwrap_or(amount),
             Some(None) => amount,
+        };
+        let cost = if usage.is_some() {
+            cost.max(floor)
+        } else {
+            cost
         };
         {
             let mut g = self.lock();
@@ -246,6 +284,7 @@ impl Proxy {
                         usage: usage_reported.unwrap_or_default(),
                         cost_pusd: cost.0,
                         at_reservation: usage_reported.is_none(),
+                        wallet_paid: matches!(grant.upstream, Upstream::X402 { .. }),
                     }),
                 )
                 .ok();
@@ -331,6 +370,22 @@ async fn forward(
             );
         }
     };
+    forward_response(proxy, token, grant, amount, resp, stream, tap, Pusd::ZERO).await
+}
+
+/// Pass an upstream response back to the job, settling the call from its
+/// usage (at least `floor`).
+#[allow(clippy::too_many_arguments)]
+async fn forward_response(
+    proxy: Proxy,
+    token: String,
+    grant: Grant,
+    amount: Pusd,
+    resp: reqwest::Response,
+    stream: bool,
+    tap: UsageTap,
+    floor: Pusd,
+) -> Response {
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let content_type = resp
         .headers()
@@ -354,7 +409,7 @@ async fn forward(
         if let Ok(v) = serde_json::from_slice::<Value>(&body) {
             tap(&v, &mut usage);
         }
-        proxy.settle(&token, &grant, amount, Some(usage));
+        proxy.settle_floor(&token, &grant, amount, Some(usage), floor);
         return Response::builder()
             .status(status)
             .header("content-type", content_type)
@@ -393,7 +448,7 @@ async fn forward(
                 }
             }
         }
-        proxy.settle(&token, &grant, amount, Some(usage));
+        proxy.settle_floor(&token, &grant, amount, Some(usage), floor);
     });
     Response::builder()
         .status(status)
@@ -514,11 +569,55 @@ async fn openai(State(p): State<Proxy>, headers: HeaderMap, body: Bytes) -> Resp
         m.remove("max_completion_tokens");
         m.insert("max_tokens".into(), json!(max_tokens));
     }
-    let amount = reservation(&p, &model, body.len(), max_tokens);
+    // Price by the job's model id (open models are priced under their arena
+    // id, e.g. `opencode/qwen3`, while the job names the upstream model).
+    let priced = p
+        .lock()
+        .get(&token)
+        .map(|(g, _)| g.model.clone())
+        .unwrap_or_else(|| model.clone());
+    let amount = reservation(&p, &priced, body.len(), max_tokens);
     let grant = match p.reserve(&token, &model, amount) {
         Ok(g) => g,
         Err(r) => return r.response(),
     };
+    if let Upstream::X402 {
+        base_url,
+        provider,
+        role,
+        venice,
+        payer,
+    } = &grant.upstream
+    {
+        let (base_url, provider, role, venice, payer) = (
+            base_url.clone(),
+            provider.clone(),
+            role.clone(),
+            *venice,
+            payer.clone(),
+        );
+        v["model"] = json!(grant.upstream_model);
+        let stream = v["stream"].as_bool().unwrap_or(false);
+        if stream {
+            v["stream_options"] = json!({"include_usage": true});
+        }
+        return x402_call(
+            p.clone(),
+            token,
+            grant,
+            amount,
+            v,
+            stream,
+            X402Call {
+                base_url,
+                provider,
+                role,
+                venice,
+                payer,
+            },
+        )
+        .await;
+    }
     let Upstream::OpenAi { base_url, key } = &grant.upstream else {
         p.settle(&token, &grant, amount, None);
         return err(
@@ -544,6 +643,180 @@ async fn openai(State(p): State<Proxy>, headers: HeaderMap, body: Bytes) -> Resp
         .timeout(Duration::from_secs(300))
         .json(&v);
     forward(p.clone(), token, grant, amount, req, stream, openai_usage).await
+}
+
+struct X402Call {
+    base_url: String,
+    provider: String,
+    role: String,
+    venice: bool,
+    payer: std::sync::Arc<dyn jlbrk_llm::Payer>,
+}
+
+/// A call to a wallet-paid host: pay the 402 (or sign in and top up the
+/// prepaid balance) from the research agent's wallet, log the payment, and
+/// settle the call at no less than what it paid.
+async fn x402_call(
+    p: Proxy,
+    token: String,
+    grant: Grant,
+    amount: Pusd,
+    v: Value,
+    stream: bool,
+    c: X402Call,
+) -> Response {
+    let url = format!("{}/chat/completions", c.base_url.trim_end_matches('/'));
+    let domain = c
+        .base_url
+        .split("://")
+        .nth(1)
+        .and_then(|r| r.split('/').next())
+        .unwrap_or_default()
+        .to_string();
+    let build = |extra: &[(String, String)]| {
+        let mut rb = p
+            .http
+            .post(&url)
+            .header("content-type", "application/json")
+            .timeout(Duration::from_secs(300))
+            .json(&v);
+        for (k, val) in extra {
+            rb = rb.header(k, val);
+        }
+        rb
+    };
+    let fail = |m: String| {
+        p.settle(&token, &grant, amount, None);
+        err(StatusCode::BAD_GATEWAY, "api_error", &m)
+    };
+    let mut paid: Vec<jlbrk_llm::Paid> = Vec::new();
+    let resp = if c.venice {
+        let si = match c.payer.sign_in(&c.role, &c.provider, &domain, &url).await {
+            Ok(h) => h,
+            Err(e) => return fail(e.to_string()),
+        };
+        let first = match build(&[si]).send().await {
+            Ok(r) => r,
+            Err(e) => return fail(e.without_url().to_string()),
+        };
+        if first.status().as_u16() != 402 {
+            first
+        } else {
+            let body = first.text().await.unwrap_or_default();
+            if !body.to_lowercase().contains("balance") {
+                p.settle(&token, &grant, amount, None);
+                return err(StatusCode::PAYMENT_REQUIRED, "billing_error", &body);
+            }
+            let top_up = format!("{}/x402/top-up", c.base_url.trim_end_matches('/'));
+            match c.payer.top_up(&c.role, &c.provider, &top_up).await {
+                Ok(t) => paid.push(t),
+                Err(e) => return fail(e.to_string()),
+            }
+            let si = match c.payer.sign_in(&c.role, &c.provider, &domain, &url).await {
+                Ok(h) => h,
+                Err(e) => return fail(e.to_string()),
+            };
+            match build(&[si]).send().await {
+                Ok(r) => r,
+                Err(e) => return fail(e.without_url().to_string()),
+            }
+        }
+    } else {
+        let first = match build(&[]).send().await {
+            Ok(r) => r,
+            Err(e) => return fail(e.without_url().to_string()),
+        };
+        if first.status().as_u16() != 402 {
+            first
+        } else {
+            let header = first
+                .headers()
+                .get("payment-required")
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_string);
+            let body = first.text().await.unwrap_or_default();
+            let challenge = jlbrk_llm::PaymentChallenge { header, body };
+            let (pay_header, mut record) =
+                match c.payer.pay(&c.role, &c.provider, &url, &challenge).await {
+                    Ok(x) => x,
+                    Err(e) => {
+                        p.settle(&token, &grant, amount, None);
+                        return err(
+                            StatusCode::PAYMENT_REQUIRED,
+                            "billing_error",
+                            &e.to_string(),
+                        );
+                    }
+                };
+            let second = build(&[pay_header]).send().await;
+            let second = match second {
+                Ok(r) => r,
+                Err(e) => {
+                    p.log_payment(&grant, &record, true);
+                    p.settle_floor(&token, &grant, amount, Some(None), Pusd(record.usd_pusd));
+                    return err(
+                        StatusCode::BAD_GATEWAY,
+                        "api_error",
+                        &e.without_url().to_string(),
+                    );
+                }
+            };
+            let settlement = second
+                .headers()
+                .get("payment-response")
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_string);
+            c.payer.settled(&mut record, settlement.as_deref());
+            paid.push(record);
+            second
+        }
+    };
+    let floor: u64 = paid
+        .iter()
+        .filter(|x| x.kind == "per_request")
+        .map(|x| x.usd_pusd)
+        .sum();
+    for x in &paid {
+        p.log_payment(&grant, x, false);
+    }
+    forward_response(
+        p.clone(),
+        token,
+        grant,
+        amount,
+        resp,
+        stream,
+        openai_usage,
+        Pusd(floor),
+    )
+    .await
+}
+
+impl Proxy {
+    fn log_payment(&self, grant: &Grant, x: &jlbrk_llm::Paid, then_failed: bool) {
+        self.log
+            .append(
+                &EpochId::research(),
+                Stream::Ops,
+                &EpochClock::start_now(),
+                &EventKind::X402Payment(jlbrk_core::event::X402Payment {
+                    ledger: None,
+                    call_id: None,
+                    role: x.role.clone(),
+                    provider: x.provider.clone(),
+                    kind: x.kind.clone(),
+                    network: x.network.clone(),
+                    amount_atomic: x.amount_atomic,
+                    usd_pusd: x.usd_pusd,
+                    pay_to: x.pay_to.clone(),
+                    tx_sig: x.tx_sig.clone(),
+                    settled: x.settled,
+                    then_failed,
+                }),
+            )
+            .ok();
+        let _ = grant;
+    }
 }
 
 /// A tiny cancellation handle (the crate does not depend on tokio-util).
@@ -669,6 +942,32 @@ mod tests {
         // The job's call count (refused calls do not use it up).
         p.reserve("tok", "claude-sonnet-5-5", small).unwrap();
         assert!(p.reserve("tok", "claude-sonnet-5-5", small).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_open_model_is_priced_by_its_arena_id() {
+        // The job names the upstream model ("haiku-standin"); the price table
+        // knows it as "x402test/haiku-standin". The call must be priced (and
+        // reach the upstream, unreachable here), not refused as unpriced.
+        let dir = tempfile::tempdir().unwrap();
+        let p = proxy(dir.path());
+        let mut g = grant(0.05);
+        g.model = "x402test/haiku-standin".into();
+        g.upstream_model = "haiku-standin".into();
+        g.upstream = Upstream::OpenAi {
+            base_url: "http://127.0.0.1:9/v1".into(),
+            key: Secret::new("test".into()),
+        };
+        p.grant("tok", g);
+        let mut h = HeaderMap::new();
+        h.insert("authorization", "Bearer tok".parse().unwrap());
+        let body = json!({"model": "haiku-standin", "max_tokens": 200,
+            "messages": [{"role": "user", "content": "hi"}]});
+        let r = openai(State(p.clone()), h, Bytes::from(body.to_string())).await;
+        assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+        // The reservation was released: nothing spent, one call used.
+        let (spent, calls) = p.spent("tok").unwrap();
+        assert_eq!((spent, calls), (Pusd::ZERO, 1));
     }
 
     #[test]

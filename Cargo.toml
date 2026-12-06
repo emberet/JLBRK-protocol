@@ -21,6 +21,7 @@ jlbrk-report = { path = "crates/jlbrk-report" }
 jlbrk-learn = { path = "crates/jlbrk-learn" }
 jlbrk-engine = { path = "crates/jlbrk-engine" }
 jlbrk-research = { path = "crates/jlbrk-research" }
+jlbrk-pay = { path = "crates/jlbrk-pay" }
 jlbrk-payout = { path = "crates/jlbrk-payout" }
 jlbrk-announce = { path = "crates/jlbrk-announce" }
 

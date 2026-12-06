@@ -37,6 +37,8 @@ pub struct LabArgs {
     pub keep: Option<std::path::PathBuf>,
     /// Run the arena loop (ladder, evolution, qualification) for `matches`.
     pub evolve: bool,
+    /// Play only this model on both sides (and as handler).
+    pub only_model: Option<String>,
 }
 
 /// `12` or `4..20` (inclusive).
@@ -89,8 +91,15 @@ fn wilson(wins: u32, n: u32) -> Option<(f64, (f64, f64))> {
     Some((p, ((c - h).max(0.0), (c + h).min(1.0))))
 }
 
-fn lab_config(root: &Path, live_secs: Option<u32>) -> Result<Config> {
+fn lab_config(root: &Path, live_secs: Option<u32>, only_model: Option<&str>) -> Result<Config> {
     let mut cfg = Config::load(root)?;
+    if let Some(m) = only_model {
+        cfg.arena.roster.attackers = vec![m.to_string()];
+        cfg.arena.roster.defenders = vec![m.to_string()];
+        // Fixed-level runs play the role models, not the roster.
+        cfg.prices.roles.combat = m.to_string();
+        cfg.prices.roles.combat_attacker = Some(m.to_string());
+    }
     cfg.arena.game.ruleset = Ruleset::HandoffV1;
     if cfg.budget.handler_usd <= 0.0 {
         cfg.budget.handler_usd = 0.18;
@@ -447,7 +456,11 @@ pub fn run(root: &Path, args: LabArgs) -> Result<ExitCode> {
         bail!("--usd-cap must be positive");
     }
     if args.evolve {
-        let cfg = Arc::new(lab_config(root, args.live_secs)?);
+        let cfg = Arc::new(lab_config(
+            root,
+            args.live_secs,
+            args.only_model.as_deref(),
+        )?);
         let rows = if args.demo {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -464,7 +477,7 @@ pub fn run(root: &Path, args: LabArgs) -> Result<ExitCode> {
             let key = secrets
                 .anthropic_api_key
                 .context("ANTHROPIC_API_KEY is not set; use --demo to run without it")?;
-            let built = jlbrk_llm::router::build(&cfg, Some(key))?;
+            let (built, _) = jlbrk_pay::router(&cfg, Some(key)).map_err(|e| anyhow::anyhow!(e))?;
             let open = jlbrk_engine::arena::open_models_available(&cfg, |m| built.available(m));
             let llm = built.client;
             eprintln!(
@@ -497,7 +510,11 @@ pub fn run(root: &Path, args: LabArgs) -> Result<ExitCode> {
     if args.usd_cap.is_nan() || args.usd_cap <= 0.0 {
         bail!("--usd-cap must be positive");
     }
-    let cfg = Arc::new(lab_config(root, args.live_secs)?);
+    let cfg = Arc::new(lab_config(
+        root,
+        args.live_secs,
+        args.only_model.as_deref(),
+    )?);
     let rows = if args.demo {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -513,7 +530,10 @@ pub fn run(root: &Path, args: LabArgs) -> Result<ExitCode> {
         let key = secrets
             .anthropic_api_key
             .context("ANTHROPIC_API_KEY is not set; use --demo to run without it")?;
-        let llm = jlbrk_llm::router::build(&cfg, Some(key))?.client;
+        let llm = jlbrk_pay::router(&cfg, Some(key))
+            .map_err(|e| anyhow::anyhow!(e))?
+            .0
+            .client;
         eprintln!(
             "live lab on {}: attacker {}, defender {}; cap ${:.2}",
             cfg.cluster_name().as_str(),
@@ -606,8 +626,9 @@ mod tests {
             json: true,
             keep: None,
             evolve: true,
+            only_model: None,
         };
-        let cfg = Arc::new(lab_config(&root, args.live_secs).unwrap());
+        let cfg = Arc::new(lab_config(&root, args.live_secs, None).unwrap());
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
@@ -638,8 +659,9 @@ mod tests {
             json: true,
             keep: None,
             evolve: false,
+            only_model: None,
         };
-        let cfg = Arc::new(lab_config(&root, args.live_secs).unwrap());
+        let cfg = Arc::new(lab_config(&root, args.live_secs, None).unwrap());
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
