@@ -342,7 +342,9 @@ export default function Live({
     <Folder tab="Case file · Jailbreak" tabRight="Open" clip className="w-full max-w-xl">
     <Sheet className="px-6 py-8 text-center sm:px-10">
       <p className="text-[10px] uppercase tracking-[0.2em] text-type/60">An AI agent safety research lab</p>
-      <h1 className="display mt-3 text-4xl text-type sm:text-6xl">Jailbreak</h1>
+      <h1 className="mt-4">
+        <img className="case-banner" src="/brand/jailbreak-banner.webp" alt="Jailbreak" width={2000} height={667} />
+      </h1>
       <div className="mt-2">
         <Stamp ink="red" tilt={-5}>
           Confidential

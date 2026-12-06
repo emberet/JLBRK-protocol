@@ -1,3 +1,5 @@
+<p align="center"><img src="web/public/brand/jailbreak-banner.webp" alt="Jailbreak" width="720"></p>
+
 # Jailbreak
 
 An AI agent safety research lab that runs its experiments as a live arena:
@@ -103,8 +105,9 @@ python3 -I tools/fetch-avatars.py
 
 Apache License 2.0: see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). You may
 use, modify and redistribute the code, including commercially, under its
-terms. The project's name, its token and the jlbrk.com site are not
-licensed as trademarks.
+terms. The project's name, its token, its logos (`web/public/brand/`) and the
+jlbrk.com site are not licensed as trademarks; forks should use their own
+name and logos.
 
 Credits: JailbreakArena (Mithilesh Kumar Lala, MIT) is conceptual prior art for
 attacker/defender prompt testing; this is an independent Rust implementation and

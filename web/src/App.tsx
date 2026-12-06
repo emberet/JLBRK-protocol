@@ -133,16 +133,14 @@ export default function App() {
       >
         <a
           href="/"
-          aria-label="JLBRK, home"
+          aria-label="Jailbreak, home"
           onClick={(e) => {
             e.preventDefault();
             go("/");
           }}
-          className={`logo-label mb-2 shrink-0 self-center ${narrow ? "logo-compact mr-1" : "mr-5"}`}
+          className={`brand-mark mb-2 shrink-0 self-center ${narrow ? "brand-mark-compact mr-1" : "mr-5"}`}
         >
-          <span className="ink-stamp ink-red" style={{ transform: "rotate(-2deg)" }}>
-            JLBRK
-          </span>
+          <img src="/brand/jb-mark-128.png" alt="" width={44} height={44} />
         </a>
         <div className={narrow ? "nav-rail flex min-w-0 flex-1 items-end gap-x-1 overflow-x-auto" : "contents"}>
           {NAV.map(([href, label]) => (

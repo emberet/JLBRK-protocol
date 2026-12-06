@@ -661,7 +661,7 @@ async fn report_html(State(s): State<AppState>, Path(epoch_id): Path<String>) ->
 
 async fn stadium_full() -> Html<&'static str> {
     Html(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=icon type=image/png href=/brand/icon-32.png>\
          <title>Stadium full</title><body style='background:#0d0718;color:#f5eefe;font:16px system-ui;padding:24px'>\
          <h1>Stadium full</h1><p>The live arena is at capacity. Reports stay open to everyone:</p>\
          <p><a style='color:#21e6d0' href='/api/reports'>Latest reports</a></p></body>",
