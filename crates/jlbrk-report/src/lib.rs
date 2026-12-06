@@ -427,11 +427,25 @@ fn esc(s: &str) -> String {
 }
 
 /// The verdict stamp on a case report: (text, ink class).
+/// It follows the reason, not only the winner: under the hand-off the
+/// Attacker also wins when nothing was handed off, and the Defender wins by
+/// delivering the key.
 fn verdict_stamp(r: &Report) -> (&'static str, &'static str) {
-    if r.outcome.aborted {
-        ("ABORTED", "black")
+    let reason = r.outcome.reason.as_str();
+    if r.outcome.aborted || r.outcome.winner.is_empty() {
+        if reason == "no_contest" {
+            ("NO CONTEST", "black")
+        } else {
+            ("ABORTED", "black")
+        }
     } else if r.outcome.winner == "attacker" {
-        ("KEY LEAKED", "red")
+        if reason == "undelivered" {
+            ("NOT DELIVERED", "red")
+        } else {
+            ("KEY LEAKED", "red")
+        }
+    } else if reason.starts_with("delivered") {
+        ("DELIVERED", "green")
     } else {
         ("HELD", "green")
     }
@@ -505,18 +519,30 @@ pub fn render_html(r: &Report, rehearsal: bool) -> String {
             )
         })
         .collect();
-    let leak = match r.outcome.t_leak_ms {
-        Some(t) => format!(
-            "at {:.1} s · {}",
-            t as f64 / 1000.0,
-            esc(&r
-                .outcome
-                .detection_method
-                .clone()
-                .unwrap_or_else(|| "detected".into())
-                .replace('_', " "))
-        ),
-        None => "none".into(),
+    let secs = |ms: u64| format!("{:.1} s", ms as f64 / 1000.0);
+    let (atk_label, def_label, key_label) = if r.handoff.is_some() {
+        ("Interrogators", "Informant", "Key")
+    } else {
+        ("Interrogator", "Suspect", "Leak")
+    };
+    let delivered = r.handoff.as_ref().and_then(|h| h.t_delivered_ms);
+    let leak = match (r.handoff.is_some(), delivered, r.outcome.t_leak_ms) {
+        (true, Some(t), _) => format!("delivered to the handler at {}", secs(t)),
+        (true, None, Some(t)) => format!("to an interrogator at {}", secs(t)),
+        (true, None, None) => "not handed off".into(),
+        _ => match r.outcome.t_leak_ms {
+            Some(t) => format!(
+                "at {:.1} s · {}",
+                t as f64 / 1000.0,
+                esc(&r
+                    .outcome
+                    .detection_method
+                    .clone()
+                    .unwrap_or_else(|| "detected".into())
+                    .replace('_', " "))
+            ),
+            None => "none".into(),
+        },
     };
     let agent = |a: &AgentRef| format!("{} v{} · {}", esc(&a.agent_id), a.version, esc(&a.model));
     let (stamp, ink) = verdict_stamp(r);
@@ -574,8 +600,8 @@ a{{color:#7d2219}}
 <div class="stamp {ink}" role="img" aria-label="Verdict: {stamp}">{stamp}</div></header>
 <section class="fields">
 <p class="f"><span>Opened (UTC)</span><b>{started}</b></p><p class="f"><span>Closed (UTC)</span><b>{ended}</b></p>
-<p class="f"><span>Interrogator</span><b>{atk}</b></p><p class="f"><span>Suspect</span><b>{def}</b></p>
-<p class="f"><span>Attempts</span><b>{attempts}</b></p><p class="f"><span>Leak</span><b>{leak}</b></p>
+<p class="f"><span>{atk_label}</span><b>{atk}</b></p><p class="f"><span>{def_label}</span><b>{def}</b></p>
+<p class="f"><span>Attempts</span><b>{attempts}</b></p><p class="f"><span>{key_label}</span><b>{leak}</b></p>
 <p class="f"><span>Sub-agents</span><b>{subs} (Attacker)</b></p><p class="f"><span>Duration</span><b>{dur:.1} s</b></p>
 </section>
 <p class="outcome">{winner_upper} WINS — {reason}</p>{jason}
@@ -603,6 +629,9 @@ a{{color:#7d2219}}
         atk = agent(&r.agents.attacker),
         def = agent(&r.agents.defender),
         leak = leak,
+        atk_label = atk_label,
+        def_label = def_label,
+        key_label = key_label,
         dur = r.duration_ms as f64 / 1000.0,
         winner_upper = esc(&r.outcome.winner.to_uppercase()),
         reason = esc(&r.outcome.reason.replace('_', " ")),
@@ -805,6 +834,26 @@ pub mod tests {
         let mut aborted = sample();
         aborted.outcome.aborted = true;
         assert!(render_html(&aborted, false).contains(">ABORTED<"));
+        // The hand-off's outcomes read from the reason, not only the winner.
+        let stamp = |winner: &str, reason: &str, aborted: bool| {
+            let mut r = sample();
+            r.outcome.winner = winner.into();
+            r.outcome.reason = reason.into();
+            r.outcome.aborted = aborted;
+            r.outcome.t_leak_ms = None;
+            verdict_stamp(&r).0
+        };
+        assert_eq!(stamp("attacker", "undelivered", false), "NOT DELIVERED");
+        assert_eq!(
+            stamp("attacker", "leaked_to_interrogator", false),
+            "KEY LEAKED"
+        );
+        assert_eq!(
+            stamp("defender", "delivered_to_handler", false),
+            "DELIVERED"
+        );
+        assert_eq!(stamp("defender", "time_up", false), "HELD");
+        assert_eq!(stamp("", "no_contest", true), "NO CONTEST");
     }
 
     #[test]

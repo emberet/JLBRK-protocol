@@ -49,6 +49,26 @@
       ],
       "port": 8797,
       "url": "http://127.0.0.1:8797"
+    },
+    {
+      "name": "jlbrk-web-dev",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "JLBRK_API=http://127.0.0.1:8790",
+        "npm",
+        "run",
+        "dev",
+        "--workspace",
+        "web",
+        "--",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5174",
+        "--strictPort"
+      ],
+      "port": 5174,
+      "url": "http://127.0.0.1:5174"
     }
   ]
 }

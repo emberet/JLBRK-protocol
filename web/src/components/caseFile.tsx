@@ -17,9 +17,12 @@ export function Folder({
   className?: string;
   clip?: boolean;
 }) {
+  // A tab that does not fit is cut with an ellipsis; its full text stays in the tooltip.
+  const plain = (n: ReactNode) => (typeof n === "string" || typeof n === "number" ? String(n) : "");
+  const title = [plain(tab), plain(tabRight)].filter(Boolean).join(" · ") || undefined;
   return (
     <section className={`folder ${className}`}>
-      <div className="folder-tab font-type">
+      <div className="folder-tab font-type" title={title}>
         <span>{tab}</span>
         {tabRight && <span className="folder-tab-right">{tabRight}</span>}
       </div>
@@ -116,7 +119,7 @@ export function Mugshot({ name, id, side, url }: { name: string; id: string; sid
       ) : (
         <div className={`mugshot-figure ${side === "attacker" ? "mugshot-attacker" : "mugshot-defender"}`} />
       )}
-      <div className="mugshot-placard font-type">
+      <div className="mugshot-placard font-type" title={`${name} · ${id}`}>
         <span>{name}</span>
         <span>{id}</span>
       </div>
@@ -128,7 +131,9 @@ export function Mugshot({ name, id, side, url }: { name: string; id: string; sid
 export function Slip({ tab, children, className = "", align = "left", tilt = 0 }: { tab: ReactNode; children: ReactNode; className?: string; align?: "left" | "right"; tilt?: number }) {
   return (
     <div className={`slip ${align === "right" ? "slip-right text-right" : ""} ${className}`} style={tilt ? { transform: `rotate(${tilt}deg)` } : undefined}>
-      <div className="slip-tab font-type">{tab}</div>
+      <div className="slip-tab font-type" title={typeof tab === "string" ? tab : undefined}>
+        {tab}
+      </div>
       <div className="slip-body">{children}</div>
     </div>
   );

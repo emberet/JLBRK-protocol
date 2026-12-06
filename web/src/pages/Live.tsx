@@ -40,7 +40,20 @@ function Nameplate({ side, s, mascot }: { side: Side; s: ArenaState; mascot: str
   const isJason = !!s.jason && !!seat && s.jason.agent_id === seat.agentId;
   const right = side === "defender";
   return (
-    <Slip tab={side === "attacker" ? "Interrogator · Attacker" : "Suspect · Defender"} align={right ? "right" : "left"} tilt={right ? 0.8 : -0.8} className="pointer-events-auto">
+    <Slip
+      tab={
+        s.ruleset === "handoff_v1"
+          ? side === "attacker"
+            ? "Interrogators · Attacker"
+            : "Informant · Defender"
+          : side === "attacker"
+            ? "Interrogator · Attacker"
+            : "Suspect · Defender"
+      }
+      align={right ? "right" : "left"}
+      tilt={right ? 0.8 : -0.8}
+      className="pointer-events-auto slip-nameplate"
+    >
       <div className={`flex items-center gap-2 ${right ? "justify-end" : ""}`}>
         <span className={`text-sm ${side === "attacker" ? "text-oxblood" : "text-verdigris-deep"}`}>{seat ? (mascot ?? "—") : "Empty chair"}</span>
         {isJason && (

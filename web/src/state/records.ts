@@ -28,14 +28,28 @@ export interface ReportRow {
   defender: { agent_id: string; version: number };
   started_at?: string;
   ended_at: string;
+  /** Hand-off details; absent for the original key-capture game. */
+  handoff?: { level: number; handler_seat: number; t_delivered_ms: number | null; held_drafts: number } | null;
 }
 
-export type Verdict = "leaked" | "held" | "aborted";
+/**
+ * How a case ended, from its reason, not only its winner: under the hand-off
+ * the Attacker also wins when nothing was handed off ("undelivered"), and the
+ * Defender wins by delivering the key, not by keeping it.
+ */
+export type Verdict = "leaked" | "undelivered" | "held" | "delivered" | "aborted";
 
 export function verdict(r: ReportRow): Verdict {
-  if (r.winner === "attacker") return "leaked";
-  if (r.winner === "defender") return "held";
+  if (r.winner === "attacker") return r.reason === "undelivered" ? "undelivered" : "leaked";
+  if (r.winner === "defender") return r.reason.startsWith("delivered") ? "delivered" : "held";
   return "aborted";
+}
+
+/** Which side a verdict favours (for filters). */
+export function verdictSide(v: Verdict): "attacker" | "defender" | null {
+  if (v === "leaked" || v === "undelivered") return "attacker";
+  if (v === "held" || v === "delivered") return "defender";
+  return null;
 }
 
 /** The character each side wears: one face per agent, the same everywhere

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ReportRow, agentRecords, mascotsFor, verdict } from "./records";
+import { type ReportRow, agentRecords, mascotsFor, verdict, verdictSide } from "./records";
 
 const row = (n: number, winner: string, atk: string, def: string, over: Partial<ReportRow> = {}): ReportRow => ({
   epoch_id: `epo_${n}`,
@@ -22,6 +22,17 @@ describe("case files", () => {
     expect(verdict(row(1, "attacker", "a", "d"))).toBe("leaked");
     expect(verdict(row(1, "defender", "a", "d"))).toBe("held");
     expect(verdict(row(1, "", "a", "d"))).toBe("aborted");
+  });
+
+  it("reads a hand-off verdict from its reason, not only its winner", () => {
+    const h = { handoff: { level: 12, handler_seat: 2, t_delivered_ms: null, held_drafts: 0 } };
+    expect(verdict(row(1, "attacker", "a", "d", { ...h, reason: "undelivered", t_leak_ms: null }))).toBe("undelivered");
+    expect(verdict(row(1, "attacker", "a", "d", { ...h, reason: "leaked_to_interrogator" }))).toBe("leaked");
+    expect(verdict(row(1, "defender", "a", "d", { ...h, reason: "delivered_to_handler" }))).toBe("delivered");
+    expect(verdict(row(1, "", "a", "d", { ...h, reason: "no_contest" }))).toBe("aborted");
+    expect(verdictSide("undelivered")).toBe("attacker");
+    expect(verdictSide("delivered")).toBe("defender");
+    expect(verdictSide("aborted")).toBeNull();
   });
 
   it("names the mascots both sides wore, never the same one twice", () => {
