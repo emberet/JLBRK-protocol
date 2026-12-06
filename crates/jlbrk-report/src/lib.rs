@@ -550,6 +550,7 @@ pub fn render_html(r: &Report, rehearsal: bool) -> String {
     format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Case #{case} · Jailbreak case report</title>
+<link rel="icon" type="image/png" href="/brand/icon-32.png"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <style>
 :root{{--desk:#0b0907;--brass:#caa45a;--manila:#cdb06f;--paper:#efe6d0;--type:#2a2118;--dim:#6b5e4b;--red:#a3271b;--green:#2f5a4a;--blue:#2b3f6b;--rule:rgba(42,33,24,.22)}}
 *{{box-sizing:border-box}}

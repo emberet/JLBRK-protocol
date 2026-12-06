@@ -133,7 +133,7 @@ export default function App() {
       >
         <a
           href="/"
-          aria-label="JLBRK, home"
+          aria-label="Jailbreak, home"
           onClick={(e) => {
             e.preventDefault();
             go("/");

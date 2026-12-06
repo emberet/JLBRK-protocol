@@ -526,6 +526,20 @@ a.folder:focus-visible .folder-tab {
   padding: 1px 8px 1px 11px;
 }
 
+/* The landing banner: a print clipped into the case file. */
+.case-banner {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 5px solid #f7f1e3;
+  border-radius: 2px;
+  box-shadow: 0 1px 0 rgb(0 0 0 / 0.15), 0 8px 18px rgb(40 25 10 / 0.35);
+  transform: rotate(-1.2deg);
+}
+.reduce-motion .case-banner {
+  transform: none;
+}
+
 /* Accessibility toggles: typed boxes on a paper strip. */
 .form-strip {
   display: flex;
@@ -1023,6 +1037,7 @@ a.folder:focus-visible .folder-tab {
   padding: 1px 5px 1px 7px;
 }
 
+
 /* Display settings behind a small menu. */
 .prefs-menu > summary {
   list-style: none;
@@ -1131,4 +1146,15 @@ body:has(.phone-tabs) {
   vertical-align: -0.06em;
   background: currentColor;
   border-radius: 1px;
+}
+
+/* The model line on a side's nameplate wraps rather than hide anything
+   (the "scripted demo" note must always show). */
+.nameplate-model {
+  max-width: 16rem;
+  white-space: normal;
+  line-height: 1.35;
+}
+.slip-right .nameplate-model {
+  margin-left: auto;
 }

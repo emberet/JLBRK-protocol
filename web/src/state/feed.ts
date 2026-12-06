@@ -13,6 +13,8 @@ export interface PublicConfig {
   token: { mint: string; buy_url: string };
   /** The public source repository, if set. */
   source_url?: string;
+  /** Demo mode: scripted replies stand in for every model. */
+  demo?: boolean;
   epoch: { live_secs: number; betting_window_secs: number; stride_secs: number };
   max_sessions: number;
 }

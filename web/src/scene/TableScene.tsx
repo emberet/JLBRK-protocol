@@ -4,6 +4,7 @@
 // unredacted text and never simulates the match. Choreography is derived from
 // that state, so a reload lands in the right place without replaying a drop.
 
+import { type Occupant, seatStep } from "./seat";
 import { CameraControls, CameraControlsImpl } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, Noise, Vignette } from "@react-three/postprocessing";
@@ -35,7 +36,6 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-type Occupant = { agentId: string; url: string } | null;
 
 // Drop: slump, the hatch opens, the chair falls, the hatch shuts.
 const DROP = { open: [0.9, 1.25], fall: 1.15, gone: 2.05, close: [2.3, 2.8], end: 2.85 } as const;
@@ -82,23 +82,29 @@ function Seat({
   };
 
   useEffect(() => {
-    const cur = shownRef.current;
-    if (cur?.agentId === occ?.agentId) return;
-    if (!animate) {
-      anim.current = null;
-      dropping.current = false;
-      show(occ);
-      invalidate();
-      return;
-    }
-    if (cur) {
-      // Someone is sitting: a loser goes through the floor; someone who is
-      // simply not in the next match is lifted out. Then the newcomer arrives.
-      queued.current = occ;
-      if (anim.current?.kind !== "drop" && anim.current?.kind !== "lift") anim.current = { kind: occ ? "lift" : "drop", t0: clock.elapsedTime };
-    } else if (occ) {
-      show(occ);
-      anim.current = { kind: "arrive", t0: clock.elapsedTime };
+    // A loser goes through the floor; someone who is simply not in the next
+    // match is lifted out; then the newcomer arrives (see seat.ts).
+    const step = seatStep(shownRef.current, occ, anim.current?.kind ?? null, animate);
+    switch (step.kind) {
+      case "none":
+        return;
+      case "show":
+        anim.current = null;
+        dropping.current = false;
+        show(step.occ);
+        invalidate();
+        return;
+      case "queue":
+        queued.current = step.occ;
+        return;
+      case "leave":
+        queued.current = step.occ;
+        anim.current = { kind: step.how, t0: clock.elapsedTime };
+        return;
+      case "arrive":
+        show(step.occ);
+        anim.current = { kind: "arrive", t0: clock.elapsedTime };
+        return;
     }
   }, [occ?.agentId, occ?.url, animate]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -188,6 +194,8 @@ type Heads = Record<Side, THREE.Vector3>;
 
 /** Speech cards never ride up over the HUD slips (clock and title holder). */
 const TOP_CLEAR = 138;
+/** The least room the house's docked card leaves under it for the nameplates. */
+const HOUSE_CLEAR = 104;
 
 /** Does a shot show the speech cards over the heads, or docked like subtitles? */
 const anchored = (shot: Shot) => shot === "wide" || shot === "wide-high";
@@ -199,8 +207,16 @@ const anchored = (shot: Shot) => shot === "wide" || shot === "wide-high";
  */
 function Projector({ overlay, anchors, take, directed }: { overlay: Overlay; anchors: React.MutableRefObject<Record<Side | "house", THREE.Vector3>>; take: React.MutableRefObject<Take>; directed: boolean }) {
   const v = useMemo(() => new THREE.Vector3(), []);
-  useFrame(({ camera, size }) => {
+  useFrame(({ camera, size, gl }) => {
     const docked = directed && !anchored(take.current.shot);
+    // The house's docked card stays above the side nameplates over the
+    // stage, however tall they are (a long model name wraps to a third line).
+    const stage = gl.domElement.getBoundingClientRect();
+    let lowClear = HOUSE_CLEAR;
+    for (const plate of document.querySelectorAll<HTMLElement>(".slip-nameplate")) {
+      const r = plate.getBoundingClientRect();
+      if (r.height > 0 && r.top < stage.bottom) lowClear = Math.max(lowClear, Math.round(stage.bottom - r.top) + 10);
+    }
     for (const key of ["attacker", "defender", "house"] as const) {
       const el = overlay[key].current;
       if (!el) continue;
@@ -214,7 +230,7 @@ function Projector({ overlay, anchors, take, directed }: { overlay: Overlay; anc
         // Subtitles: each voice in its top corner; the house's notes low on the
         // right, by the Defender who answers them.
         x = key === "attacker" ? pad : size.width - w - pad;
-        y = key === "house" ? size.height - h - 104 : TOP_CLEAR;
+        y = key === "house" ? size.height - h - lowClear : TOP_CLEAR;
       } else {
         v.copy(anchors.current[key]).project(camera);
         seen = v.z < 1;
