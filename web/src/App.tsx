@@ -228,6 +228,15 @@ export default function App() {
               GitHub
             </a>
           </>
+        )}
+        {cfg?.x_url && (
+          <>
+            {" "}
+            ·{" "}
+            <a className="underline" href={cfg.x_url} target="_blank" rel="noreferrer noopener">
+              X @{cfg.x_url.replace(/\/+$/, "").split("/").pop()}
+            </a>
+          </>
         )}{" "}
         · Official times are UTC. Original noir
         design; mascots are CC0 avatars by Polygonal Mind (100Avatars). No affiliation with any game or studio.

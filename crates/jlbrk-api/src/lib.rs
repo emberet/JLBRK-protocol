@@ -288,6 +288,7 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
         "rehearsal_banner": s.rehearsal() && a.ui.rehearsal_banner_when_not_mainnet,
         "display_timezone": a.ui.display_timezone,
         "source_url": a.ui.source_url,
+        "x_url": a.ui.x_url,
         // Demo mode: the agents' named models are played by scripted replies.
         "demo": s.demo,
         "official_probes_visible": a.ui.official_probes_visible,
