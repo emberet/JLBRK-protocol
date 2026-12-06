@@ -989,6 +989,9 @@ pub struct UiSection {
     /// The public source repository, linked from every page (empty: none).
     #[serde(default)]
     pub source_url: String,
+    /// The project's X account, linked from every page (empty: none).
+    #[serde(default)]
+    pub x_url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

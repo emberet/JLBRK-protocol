@@ -24,6 +24,8 @@ key-capture game is still supported (`[game] ruleset` in `config/arena.toml`).
 
 Nothing in this product contacts or probes any third-party system.
 
+Site: [jlbrk.com](https://jlbrk.com) · X: [@jlbrkai](https://x.com/jlbrkai)
+
 - Architecture: [`docs/architecture.md`](docs/architecture.md)
 - Verify a match yourself: [`docs/verify.md`](docs/verify.md)
 - Spec: [`docs/jlbrk-v0.5-plan.md`](docs/jlbrk-v0.5-plan.md)
