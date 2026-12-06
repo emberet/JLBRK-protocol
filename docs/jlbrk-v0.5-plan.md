@@ -1301,7 +1301,7 @@ announcer = "claude-haiku-5-5"
 ### 11.1 New private monorepo
 
 - GitHub owner: `emberet`
-- Suggested name: `jlbrk`
+- Name: `JLBRK-protocol` (renamed from `jlbrk` on 2026-12-06)
 - Visibility: **private**
 - Default branch: `main`
 - License: Ember’s choice (record it; if undecided, start with a private unlicensed repo and add a LICENSE before any public code drop)
