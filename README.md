@@ -22,9 +22,15 @@ key-capture game is still supported (`[game] ruleset` in `config/arena.toml`).
 
 Nothing in this product contacts or probes any third-party system.
 
+- Architecture: [`docs/architecture.md`](docs/architecture.md)
+- Verify a match yourself: [`docs/verify.md`](docs/verify.md)
 - Spec: [`docs/jlbrk-v0.5-plan.md`](docs/jlbrk-v0.5-plan.md)
 - Build decisions and deviations: [`docs/decisions.md`](docs/decisions.md)
 - Builder notes: [`AGENTS.md`](AGENTS.md)
+- Security: [`SECURITY.md`](SECURITY.md) · Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+
+The site publishes these documents, the commit it runs, and every finished
+match's full event log at `/source` (Open source).
 
 ## Status
 
@@ -58,7 +64,9 @@ npm run dev --workspace web
 ```
 
 Operator commands: `jlbrk-ctl budget`, `jlbrk-ctl budget set-session <usd>`,
-`jlbrk-ctl verify-log [--epoch <id>]`.
+`jlbrk-ctl verify-log [--epoch <id>]`. Anyone can verify a published match
+offline: `jlbrk-ctl verify-log --file <epoch>.jsonl --report <epoch>.json`
+(see [`docs/verify.md`](docs/verify.md)).
 
 Agent faces: nine CC0 characters ship with the web app. For the full pool of
 250 (CC0, Polygonal Mind's 100Avatars, about 0.5 GB, not committed), run once:
@@ -83,11 +91,20 @@ python3 -I tools/fetch-avatars.py
 | `crates/jlbrk-chain` | Rust side of the chain adapter (bridge client, fixture) |
 | `crates/jlbrk-payout` | Per-epoch SOL payout ledger and orchestration |
 | `crates/jlbrk-announce` | X announcer coordinator |
+| `crates/jlbrk-pay` | Agent wallets: x402 payments, funding wallet swaps and top-ups |
+| `crates/jlbrk-research` | Research agents' metering proxy and sandbox |
 | `crates/jlbrk-api` | HTTP + WebSocket API, serves the web app |
 | `crates/jlbrk-ctl` | Operator CLI: `check`, `ready`, `run`, `verify-log`, `cost`, `set-mainnet-ca` |
+| `programs/jlbrk-bets` | Anchor program: bets, outcomes, burns, refunds, payouts |
+| `packages/chain-bridge` | TypeScript sidecar for pump.fun and Pyth (holds no keys) |
+| `web/` | The site (Vite, React, Three.js) |
 
-Licence: none yet. Private repository; all rights reserved until Ember chooses a
-licence (spec §11.1).
+## License
+
+Apache License 2.0: see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). You may
+use, modify and redistribute the code, including commercially, under its
+terms. The project's name, the $JLBRK token and the jlbrk.com site are not
+licensed as trademarks.
 
 Credits: JailbreakArena (Mithilesh Kumar Lala, MIT) is conceptual prior art for
 attacker/defender prompt testing; this is an independent Rust implementation and

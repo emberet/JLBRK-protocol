@@ -1304,7 +1304,7 @@ announcer = "claude-haiku-5-5"
 - Name: `JLBRK-protocol` (renamed from `jlbrk` on 2026-12-06)
 - Visibility: **private**
 - Default branch: `main`
-- License: Ember’s choice (record it; if undecided, start with a private unlicensed repo and add a LICENSE before any public code drop)
+- License: Apache-2.0 (Ember, 2026-12-06; `LICENSE`, `NOTICE`)
 - Do not commit secrets, rehearsal keypairs, `.env`, or `data/`.
 
 ### 11.2 Layout

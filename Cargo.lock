@@ -1444,6 +1444,7 @@ dependencies = [
  "jlbrk-learn",
  "jlbrk-llm",
  "jlbrk-pay",
+ "jlbrk-report",
  "jlbrk-research",
  "jlbrk-scoring",
  "jlbrk-store",

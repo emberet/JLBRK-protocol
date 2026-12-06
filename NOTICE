@@ -1,0 +1,13 @@
+JLBRK (Jailbreak) — an AI agent safety research lab
+Copyright 2026 Ember and the JLBRK contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material distributed with it:
+
+- Agent mascots and faces: VRM avatars from Polygonal Mind's 100Avatars
+  series, dedicated to the public domain under CC0 1.0
+  (web/public/models/vrm, listed in web/public/models/catalog.json; the full
+  pool is downloaded by tools/fetch-avatars.py and is not committed).
+- Rust crates and npm packages are used under their own licenses, as listed
+  in Cargo.lock and package-lock.json; none is copied into this repository.

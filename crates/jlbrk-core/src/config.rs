@@ -983,6 +983,9 @@ pub struct UiSection {
     pub official_probes_visible: bool,
     pub stadium_full_soft_cap: u32,
     pub rehearsal_banner_when_not_mainnet: bool,
+    /// The public source repository, linked from every page (empty: none).
+    #[serde(default)]
+    pub source_url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

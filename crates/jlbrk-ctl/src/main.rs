@@ -139,6 +139,14 @@ enum Command {
         /// Print the reports as JSON.
         #[arg(long)]
         json: bool,
+        /// Verify a downloaded log bundle (`/api/epochs/<id>/log` on the site)
+        /// instead of this machine's database. Needs no config, keys or network.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// With --file: the match's published report (`/api/reports/<id>`), to
+        /// check that its transcript hash and outcome match the log.
+        #[arg(long, requires = "file")]
+        report: Option<PathBuf>,
     },
 }
 
@@ -243,6 +251,22 @@ fn resolve_root(arg: Option<PathBuf>) -> Result<PathBuf> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // Verifying a downloaded log needs no repository, config or .env.
+    if let Command::VerifyLog {
+        epoch,
+        json,
+        file: Some(file),
+        report,
+    } = cli.command
+    {
+        return match verify_log::run_file(&file, report.as_deref(), epoch, json) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let root = match resolve_root(cli.root) {
         Ok(r) => r,
         Err(e) => {
@@ -272,7 +296,7 @@ fn main() -> ExitCode {
             ready::run_set_mainnet_ca(&root, &ca, dry_run, yes)
         }
         Command::Cost { epochs, json } => cost::run(&root, epochs, json),
-        Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
+        Command::VerifyLog { epoch, json, .. } => verify_log::run(&root, epoch, json),
         Command::Lab {
             demo,
             level,

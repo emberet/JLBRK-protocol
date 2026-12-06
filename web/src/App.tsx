@@ -7,6 +7,7 @@ import { useNarrow } from "./components/DebateCards";
 import Live from "./pages/Live";
 import { History, Leaderboard, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
 import { Research } from "./pages/Research";
+import { Source } from "./pages/Source";
 import { atTable, inRoom, parseRoute } from "./room/routes";
 
 const NAV: [string, string][] = [
@@ -14,6 +15,7 @@ const NAV: [string, string][] = [
   ["/history", "Case files"],
   ["/leaderboard", "Records"],
   ["/research", "Research"],
+  ["/source", "Open source"],
   ["/rules", "Rules"],
   ["/legal/terms", "Terms"],
 ];
@@ -96,6 +98,8 @@ export default function App() {
         return <Systems />;
       case "research":
         return <Research />;
+      case "source":
+        return <Source doc={focus.doc} go={go} />;
       case "stadium-full":
         return <StadiumFull />;
       default:
@@ -215,7 +219,17 @@ export default function App() {
       </nav>
       <main className={`flex flex-1 flex-col ${onStage ? "" : "desk"}`}>{page}</main>
       <footer className="folder-foot px-4 py-3 text-[11px]">
-        {link("/legal/terms", "Terms", "underline")} · {link("/rules", "Rules & disclaimer", "underline")} · Official times are UTC. Original noir
+        {link("/legal/terms", "Terms", "underline")} · {link("/rules", "Rules & disclaimer", "underline")} · {link("/source", "Open source (Apache-2.0)", "underline")}
+        {cfg?.source_url && (
+          <>
+            {" "}
+            ·{" "}
+            <a className="underline" href={cfg.source_url} target="_blank" rel="noreferrer noopener">
+              GitHub
+            </a>
+          </>
+        )}{" "}
+        · Official times are UTC. Original noir
         design; mascots are CC0 avatars by Polygonal Mind (100Avatars). No affiliation with any game or studio.
       </footer>
       <AgeGate c={c} minYears={cfg?.age_gate_min_years ?? 18} />

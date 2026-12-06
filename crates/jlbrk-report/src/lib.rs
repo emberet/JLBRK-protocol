@@ -589,6 +589,7 @@ a{{color:#7d2219}}
 <h2>5. Interview log</h2><ol class="log">{timeline}</ol>
 <h2>6. Evidence integrity</h2>
 <p>transcript_hash <code>{th}</code></p><p>report_hash <code>{rh}</code></p><p>key fingerprint <code>{fp}</code></p><p>events <code>{seq0}–{seq1}</code></p>
+<p>The full event log, once published: <a href="/api/epochs/{epoch}/log" download>download (.jsonl)</a>. Check it, and this report, on your own machine with <code>jlbrk-ctl verify-log --file</code> (<a href="/source/verify">how</a>).</p>
 <footer class="sign"><span>Filed {ended} · report <code>{rid}</code> · <a href="/api/reports/{epoch}">Raw JSON</a></span><span class="stamp small blue">Filed</span></footer>
 </article></main></body></html>"#,
         banner = banner,

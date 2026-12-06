@@ -159,7 +159,17 @@ export function History() {
       )}
       <div className="grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
         {list.slice(0, shown).map((r) => (
-          <CaseFolder key={r.epoch_id} r={r} />
+          <div key={r.epoch_id} className="grid content-start gap-1">
+            <CaseFolder r={r} />
+            <a
+              href={`/api/epochs/${r.epoch_id}/log`}
+              download
+              className="justify-self-end text-[11px] text-ash underline"
+              title="The match's full event log, to re-verify with jlbrk-ctl verify-log --file"
+            >
+              Event log (.jsonl)
+            </a>
+          </div>
         ))}
       </div>
       {list.length > shown && (

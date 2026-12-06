@@ -14,6 +14,7 @@ export type Focus =
   | { kind: "research" }
   | { kind: "rules"; slide: number }
   | { kind: "terms" }
+  | { kind: "source"; doc: string | null }
   | { kind: "systems" }
   | { kind: "stadium-full" };
 
@@ -24,7 +25,7 @@ export interface Parsed {
 }
 
 export function parseRoute(path: string): Parsed {
-  const p = path.replace(/\/+$/, "") || "/";
+  const p = path.split(/[?#]/, 1)[0].replace(/\/+$/, "") || "/";
   switch (p) {
     case "/":
       return { focus: { kind: "landing" } };
@@ -48,11 +49,15 @@ export function parseRoute(path: string): Parsed {
       return { focus: { kind: "rules", slide: 1 } };
     case "/legal/terms":
       return { focus: { kind: "terms" } };
+    case "/source":
+      return { focus: { kind: "source", doc: null } };
     case "/systems":
       return { focus: { kind: "systems" } };
     case "/stadium-full":
       return { focus: { kind: "stadium-full" } };
   }
+  const doc = /^\/source\/([a-z0-9][a-z0-9_-]{0,80})$/.exec(p);
+  if (doc) return { focus: { kind: "source", doc: doc[1] } };
   const rules = /^\/rules\/(\d+)$/.exec(p);
   if (rules) return { focus: { kind: "rules", slide: clampSlide(Number(rules[1])) } };
   // Links from the Tower, which is gone: its agent files now open the records.
@@ -82,6 +87,8 @@ export function pathFor(f: Focus): string {
       return f.slide <= 1 ? "/rules" : `/rules/${f.slide}`;
     case "terms":
       return "/legal/terms";
+    case "source":
+      return f.doc ? `/source/${f.doc}` : "/source";
     case "systems":
       return "/systems";
     case "stadium-full":
@@ -91,7 +98,7 @@ export function pathFor(f: Focus): string {
 
 /** Routes shown in the room (the canvas stays mounted across them). */
 export function inRoom(f: Focus): boolean {
-  return f.kind !== "systems" && f.kind !== "stadium-full" && f.kind !== "research";
+  return f.kind !== "systems" && f.kind !== "stadium-full" && f.kind !== "research" && f.kind !== "source";
 }
 
 /** Routes that sit on the live table (the HUD stays up). */

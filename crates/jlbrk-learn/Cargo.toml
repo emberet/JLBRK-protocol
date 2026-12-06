@@ -2,6 +2,8 @@
 name = "jlbrk-learn"
 description = "Prompt evolution between epochs: Jason improve-pass, harder challenger, title promotion"
 version.workspace = true
+license.workspace = true
+repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
