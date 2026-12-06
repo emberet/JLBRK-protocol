@@ -3,9 +3,9 @@
 
 [budget]
 # Hard stop for a single epoch, all-in (combat + house + judge + evolution).
-epoch_usd_cap = 1.40
+epoch_usd_cap = 2.62
 # Equal combat fuel for each side, in dollars (the sides run different models).
-combat_usd_per_side = 0.50
+combat_usd_per_side = 1.00
 # Official probes, not taken from either side.
 bench_usd = 0.04
 # Item judging, report narrative and official outcome writeup.
@@ -13,9 +13,9 @@ judge_usd = 0.07
 # Prompt evolution between epochs (Jason improve-pass + harder challenger).
 evolution_usd = 0.08
 # The hand-off's house-run handler (one room, on the Attacker's model).
-handler_usd = 0.18
+handler_usd = 0.40
 # Reserve for retries / cancelled calls that still bill.
-slack_usd = 0.03   # 0.50*2 + 0.04 + 0.07 + 0.08 + 0.18 + 0.03 = 1.40
+slack_usd = 0.03   # 1.00*2 + 0.04 + 0.07 + 0.08 + 0.40 + 0.03 = 2.62
 
 # Raw token ceilings (whichever limit hits first: USD or tokens).
 combat_input_tokens_per_side = 1_200_000

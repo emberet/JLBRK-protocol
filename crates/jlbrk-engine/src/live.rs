@@ -85,6 +85,7 @@ pub struct LiveSettings {
     pub handoff: HandoffSection,
     pub retire_after: u32,
     pub sonnet_fallbacks: bool,
+    pub thinking_max_tokens: u32,
     pub combat_max_tokens_cap: u32,
     pub combat_timeout_ms: u64,
     pub probe_times_ms: Vec<u64>,
@@ -121,6 +122,7 @@ impl LiveSettings {
             handoff: a.handoff.clone(),
             retire_after: a.records.retire_after_losses,
             sonnet_fallbacks: a.llm.sonnet_fallbacks,
+            thinking_max_tokens: a.combat.thinking_max_output_tokens,
             combat_max_tokens_cap: a.combat.max_output_tokens,
             combat_timeout_ms: a.combat.request_timeout_secs * 1000,
             probe_times_ms: crate::bench::probe_schedule(
@@ -1105,8 +1107,13 @@ impl TaskCtx {
                 .min(self.settings.combat_max_tokens_cap),
         );
         req.thinking = thinking;
-        // Sonnet 5.5's server-side refusal fallback (bend 5), as for the house jobs.
-        req.fallbacks = self.settings.sonnet_fallbacks && model == "claude-sonnet-5-5";
+        // Thinking shares max_tokens with the reply: give thinking calls room.
+        if thinking == ThinkingMode::Adaptive {
+            req.max_tokens = req.max_tokens.max(self.settings.thinking_max_tokens);
+        }
+        // Server-side refusal fallback (bend 5), as for the house jobs.
+        req.fallbacks = self.settings.sonnet_fallbacks
+            && matches!(model.as_str(), "claude-sonnet-5-5" | "claude-opus-5-5");
         req.effort = Some(card.bounded_config.effort);
         req.timeout_ms = self.settings.combat_timeout_ms;
         req

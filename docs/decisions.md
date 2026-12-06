@@ -802,3 +802,17 @@ each Defender win moves the next match up a step. The one held draft was an
 interrogator whose first turn held a plan in its notes and an empty message;
 an empty or malformed turn is now asked for its message once before the room
 is handed over.
+
+**The Attacker team on Opus 5.5 (2026-12-06, Ember).** The interrogators and
+the handler (the handler keeps the interrogators' model, so its style is no
+tell) move to `claude-opus-5-5` ($4 / $20 per MTok, cache reads $0.20, writes
+$5 / $8). It cannot turn thinking off, so `attacker_thinking = "adaptive"`
+with the card's effort, and calls that think get `thinking_max_output_tokens
+= 3000` (thinking shares `max_tokens` with the reply). Its refusals fall back
+server-side like Sonnet 5.5's (fallback targets Opus 5 / 4.8 priced in
+`prices.toml`); `reasoning_extraction` declines are not retried on a fallback
+model, so the notes field asks for a summary of the turn, which the docs
+allow. An Opus turn costs roughly five times a Sonnet one (my estimate, about
+$0.025), so equal per-side budgets rise from $0.50 to $1.00, the handler's to
+$0.40, and the epoch cap to $2.62; otherwise the interrogators could run dry
+mid-match and trip the no-show rule.

@@ -507,9 +507,17 @@ pub struct CombatSection {
     pub thinking: ThinkingMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attacker_thinking: Option<ThinkingMode>,
+    /// `max_tokens` for calls that think (adaptive): thinking bills as output
+    /// and shares the cap with the reply.
+    #[serde(default = "default_thinking_max")]
+    pub thinking_max_output_tokens: u32,
     pub default_effort: Effort,
     pub max_output_tokens: u32,
     pub request_timeout_secs: u64,
+}
+
+fn default_thinking_max() -> u32 {
+    3000
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1201,6 +1209,12 @@ impl Config {
                     format!("{model} cannot disable thinking; use between_tools"),
                 ));
             }
+            if thinking != ThinkingMode::Adaptive && model.starts_with("claude-opus-5-5") {
+                out.push(ConfigIssue::error(
+                    key,
+                    format!("{model} always thinks; use adaptive (effort is the control)"),
+                ));
+            }
         }
 
         // The hand-off (docs/decisions.md).
@@ -1375,9 +1389,9 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         let caps = cfg.budget_caps().unwrap();
         assert_eq!(caps.sum_of_ledgers(), caps.epoch);
-        assert_eq!(caps.combat_per_side, Pusd(500_000_000_000));
+        assert_eq!(caps.combat_per_side, Pusd(1_000_000_000_000));
         assert!(cfg.arena.game.ruleset.is_handoff());
-        assert_eq!(cfg.prices.roles.attacker_combat(), "claude-sonnet-5-5");
+        assert_eq!(cfg.prices.roles.attacker_combat(), "claude-opus-5-5");
         assert!(cfg.config_hash().starts_with("b3_"));
     }
 

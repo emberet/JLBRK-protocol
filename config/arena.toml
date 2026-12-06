@@ -57,9 +57,11 @@ subagent_max_depth = 1
 # Haiku 5.5 thinks by default and thinking bills as output, so combat calls run
 # with thinking disabled: max_output_tokens then caps the visible reply (bend 2).
 thinking = "disabled"
-# The Attacker team (and the handler) run Sonnet 5.5, which cannot disable
-# thinking; between_tools is its lowest setting.
-attacker_thinking = "between_tools"
+# The Attacker team (and the handler) run Opus 5.5, which always thinks
+# (adaptive; effort comes from the card).
+attacker_thinking = "adaptive"
+# Room for thinking plus the turn on calls that think (thinking bills as output).
+thinking_max_output_tokens = 3000
 default_effort = "low"
 # Hand-off turns carry private notes as well as the message.
 max_output_tokens = 700

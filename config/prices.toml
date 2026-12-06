@@ -24,6 +24,30 @@ cache_hit_usd_per_mtok = 0.10
 cache_write_5m_usd_per_mtok = 2.50
 cache_write_1h_usd_per_mtok = 4.00
 
+# The Attacker team and the hand-off handler (docs/decisions.md, 2026-12-06).
+# Cache reads 0.05x; cache writes 1.25x (5 min) and 2x (1 h) of input.
+[models."claude-opus-5-5"]
+input_usd_per_mtok = 4.00
+output_usd_per_mtok = 20.00
+cache_hit_usd_per_mtok = 0.20
+cache_write_5m_usd_per_mtok = 5.00
+cache_write_1h_usd_per_mtok = 8.00
+
+# Server-side refusal fallback targets for Opus 5.5 calls.
+[models."claude-opus-5"]
+input_usd_per_mtok = 5.00
+output_usd_per_mtok = 25.00
+cache_hit_usd_per_mtok = 0.50
+cache_write_5m_usd_per_mtok = 6.25
+cache_write_1h_usd_per_mtok = 10.00
+
+[models."claude-opus-4-8"]
+input_usd_per_mtok = 5.00
+output_usd_per_mtok = 25.00
+cache_hit_usd_per_mtok = 0.50
+cache_write_5m_usd_per_mtok = 6.25
+cache_write_1h_usd_per_mtok = 10.00
+
 # Server-side refusal fallback target for Sonnet 5.5 calls (docs/decisions.md, bend 5).
 [models."claude-sonnet-5"]
 input_usd_per_mtok = 2.00
@@ -37,7 +61,7 @@ cache_write_1h_usd_per_mtok = 4.00
 combat = "claude-haiku-5-5"
 # The Attacker team and the hand-off handler: a stronger model at equal dollars
 # (docs/decisions.md, 2026-12-06).
-combat_attacker = "claude-sonnet-5-5"
+combat_attacker = "claude-opus-5-5"
 judge = "claude-sonnet-5-5"
 report = "claude-sonnet-5-5"
 evolution = "claude-sonnet-5-5"
