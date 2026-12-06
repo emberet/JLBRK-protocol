@@ -88,7 +88,7 @@ pub struct ChainMarket {
     entering: Mutex<std::collections::HashSet<(u64, Pubkey)>>,
 }
 
-/// Every wager is one fixed entry: one unit, $1 of $JLBRK at the epoch's TWAP,
+/// Every wager is one fixed entry: one unit, $1 of the token at the epoch's TWAP,
 /// burned if the match completes and refunded if it is aborted. One entry per
 /// wallet per match.
 pub const ENTRY_UNITS: u64 = 1;

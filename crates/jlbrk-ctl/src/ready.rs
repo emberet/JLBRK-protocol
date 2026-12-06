@@ -786,7 +786,7 @@ pub async fn set_mainnet_ca(
     let report = probe.inspect_mint(&mint).await?;
     if !report.ok {
         bail!(
-            "refused: {mint} is not a usable $JLBRK mint:\n  - {}",
+            "refused: {mint} is not a usable token mint:\n  - {}",
             report.problems.join("\n  - ")
         );
     }

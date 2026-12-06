@@ -7,7 +7,7 @@ Throwaway wallets only (`tools/rehearsal/keys/`, gitignored). Offline demo model
 |---|---|
 | `jlbrk-bets` program (devnet, upgrade authority = rehearsal ops) | `8iSt9P9yy5LNHe4RozcX8NY6e9f9Ynv9KXTTzr4vNavB` |
 | Bets config (PDA of ops) | `JDj6o2fR1fJcd5FzCunKfNmk8sfYd3yVSbLGuYon67ui` |
-| Rehearsal $JLBRK (pump.fun `create_v2`, devnet) | `5sBeT1PFqNzbTL1xcZMV6W7T2WXqFJKun99umaAJ99W6` |
+| Rehearsal token (pump.fun `create_v2`, devnet) | `5sBeT1PFqNzbTL1xcZMV6W7T2WXqFJKun99umaAJ99W6` |
 | Ops / creator / payout / treasury | `CS5M7hYD…ULSUh` / `3JqWk8ns…YEYSM` / `J5PYtDF6…vqvDm` / `4ZZjxcWv…o48Fyc` |
 
 SOL/USD came from the live Pyth feed account on devnet ($70.59–$70.91).
@@ -67,7 +67,7 @@ demo model and full timings (45 s betting, 300 s live).
 - **A bet through the API** (`jlbrk-ctl rehearsal bet`, signed like a browser
   wallet, ops co-signed): 1 unit on the Attacker from bettor1 landed
   (`rrcfA9gJ…q6WUj`). A second bettor's was refused by the token program
-  (custom error 1, insufficient funds): its rehearsal $JLBRK was spent in
+  (custom error 1, insufficient funds): its rehearsal token was spent in
   November. That refusal is correct.
 - **Settlement of that epoch** (`epo_01M93VNBMF8F2NPANG5QR09N37`, Defender
   held): the losing escrow was burned; 498,420 lamports of creator fees were

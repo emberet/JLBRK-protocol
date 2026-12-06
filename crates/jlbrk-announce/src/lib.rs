@@ -241,6 +241,14 @@ impl Announcer {
                 format!("{REHEARSAL_TAG} · ")
             },
         );
+        // The ticker comes from server config, never from the repository.
+        v.insert(
+            "ticker",
+            self.cfg
+                .token_symbol()
+                .map(|s| format!("${s}"))
+                .unwrap_or_else(|| "The token".into()),
+        );
         v
     }
 

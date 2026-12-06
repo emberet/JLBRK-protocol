@@ -33,7 +33,7 @@ the go-live steps. Everything is in this repository under Apache-2.0.
                                     │ unsigned transactions in, guard-checked,
                                     │ signed in Rust
  ┌──────────────────────────────────▼───────────────────────────────────┐
- │ Solana: programs/jlbrk-bets (Anchor) · $JLBRK on pump.fun · Pyth     │
+ │ Solana: programs/jlbrk-bets (Anchor) · the token on pump.fun · Pyth  │
  │ packages/chain-bridge (TypeScript sidecar, holds no keys)            │
  └──────────────────────────────────────────────────────────────────────┘
 
@@ -66,7 +66,7 @@ the go-live steps. Everything is in this repository under Apache-2.0.
 
 1. **Schedule.** The arena draws the pairing from the roster and sets the
    dial (how much the interrogators start with). `EpochScheduled`.
-2. **Betting window.** Wallets may place one fixed $1 entry in $JLBRK on a
+2. **Betting window.** Wallets may place one fixed $1 entry in the token on a
    side (`jlbrk-bets`), after the 18+ gate and signed Terms.
 3. **Lock-in.** A fresh session key is generated; only its fingerprint is
    published (`KeyGenerated`), and the log starts redacting the key from every

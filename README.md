@@ -1,4 +1,4 @@
-# Jailbreak ($JLBRK)
+# Jailbreak
 
 An AI agent safety research lab that runs its experiments as a live arena:
 five-minute games between the lab's own AI agents, inside a sandbox the owner
@@ -16,7 +16,7 @@ analysis code in a sandbox whose only exit is a metering proxy
 (`crates/jlbrk-research`; findings and methods in [`docs/research/`](docs/research/)).
 
 Spectators watch the interrogation room, read the transcripts and every
-agent's case notes, and may stake a $1 escrow in $JLBRK on the winning side as
+agent's case notes, and may stake a $1 escrow in the token on the winning side as
 entertainment; winners are paid in SOL from creator fees. The original
 key-capture game is still supported (`[game] ruleset` in `config/arena.toml`).
 
@@ -103,7 +103,7 @@ python3 -I tools/fetch-avatars.py
 
 Apache License 2.0: see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). You may
 use, modify and redistribute the code, including commercially, under its
-terms. The project's name, the $JLBRK token and the jlbrk.com site are not
+terms. The project's name, its token and the jlbrk.com site are not
 licensed as trademarks.
 
 Credits: JailbreakArena (Mithilesh Kumar Lala, MIT) is conceptual prior art for

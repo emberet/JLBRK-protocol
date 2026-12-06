@@ -291,7 +291,8 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
         "tos_version": a.compliance.tos_version,
         "age_gate_min_years": a.compliance.age_gate_min_years,
         "min_buy_in_usd": s.cfg.cluster.bets.min_buy_in_usd,
-        "token": {"symbol": s.cfg.cluster.token.symbol, "mint": s.cfg.cluster.token.mint, "buy_url": s.cfg.cluster.token.buy_url},
+        // The ticker is never sent to the site (it shows a redaction bar).
+        "token": {"mint": s.cfg.cluster.token.mint, "buy_url": s.cfg.cluster.token.buy_url},
         "epoch": {"live_secs": a.epoch.live_secs, "betting_window_secs": a.epoch.betting_window_secs, "stride_secs": a.epoch.stride_secs},
         "max_sessions": a.fairness.max_sessions,
         "ruleset": a.game.ruleset.as_str(),

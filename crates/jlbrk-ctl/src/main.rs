@@ -80,7 +80,7 @@ enum Command {
     /// Go live: validate a mainnet pump.fun CA and switch to mainnet-beta.
     /// Refuses unless `ready --cluster mainnet-beta` is green.
     SetMainnetCa {
-        /// The mainnet $JLBRK mint (contract address).
+        /// The mainnet token mint (contract address).
         ca: String,
         /// Check everything and print the plan; send and write nothing.
         #[arg(long)]

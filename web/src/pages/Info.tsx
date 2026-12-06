@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CabinetHeading, Field, Folder, Mugshot, Sheet, Stamp, caseNo } from "../components/caseFile";
 import { Disclaimer } from "../components/ui";
+import { withTicker } from "../components/ticker";
 import type { Compliance } from "../state/compliance";
 import type { PublicConfig } from "../state/feed";
 import { fmtUtc } from "../state/feed";
@@ -64,7 +65,7 @@ export function Rules() {
                 <span className="text-sm text-oxblood">{String(i + 1).padStart(2, "0")}.</span>
                 <div>
                   <h2 className="text-[12px] text-oxblood">{t}</h2>
-                  <p className="mt-1 text-[14px] leading-relaxed">{d}</p>
+                  <p className="mt-1 text-[14px] leading-relaxed">{withTicker(d)}</p>
                 </div>
               </li>
             ))}

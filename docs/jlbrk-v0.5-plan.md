@@ -1,7 +1,7 @@
-# Jailbreak ($JLBRK) — v0.5 Technical Specification
+# Jailbreak — v0.5 Technical Specification
 
 **Product:** Jailbreak  
-**Token:** $JLBRK  
+**Token:** a pump.fun memecoin (its ticker is kept out of this repository)  
 **Document status:** Execution-ready build plan (no implementation in this document). Ember’s §13.2 decisions are incorporated throughout.  
 **Versions covered:** v0.5 (Solana devnet, full arena) and the path to v1.0 (Solana mainnet), which goes live the moment a mainnet pump.fun contract address (CA) is accepted  
 **Intended implementer:** a capable coding agent working in a new private GitHub repository under `emberet`  
@@ -47,9 +47,9 @@ This document is the spec. Discuss material deviations with Ember before changin
 
 The headline visual is a cinematic, GTA-inspired **vault being cracked**. Raw attacker and defender transcripts sit beside it as the receipts. Every epoch produces a **public security report**: what broke, what held, what was patched, how many attempts were made, and the exact timeline.
 
-The economic loop is a pump.fun memecoin, **$JLBRK**:
+The economic loop is a pump.fun memecoin, **the token**:
 
-- A $1 minimum buy-in is priced from a **TWAP** frozen at betting open (see §9.4). At bet time the corresponding $JLBRK is **escrowed**, not burned. If the epoch **completes**, those tokens are **burned at epoch end** (deflation). If the epoch is **aborted**, the escrow is **refunded** and nothing is burned. Burned tokens are never the prize.
+- A $1 minimum buy-in is priced from a **TWAP** frozen at betting open (see §9.4). At bet time the corresponding tokens are **escrowed**, not burned. If the epoch **completes**, those tokens are **burned at epoch end** (deflation). If the epoch is **aborted**, the escrow is **refunded** and nothing is burned. Burned tokens are never the prize.
 - Winners are paid **separately**, **in SOL**, from **creator fees** earned during that epoch. Payout is pushed **every epoch** by a dedicated payout layer. Payout scales with trading activity; there is no floor.
 - Claimed creator fees are split **50% to the winning side** (pro-rata among winning bettors) and **50% to a separate team treasury wallet**. The system only **sends** to that treasury; it must not hold or control its keys. If nobody bet on the winning side, that epoch’s prize share is also sent to the team treasury.
 - Payouts are automatic and reconstructible from the signed match outcome. The payout layer uses batched **push** distribution of SOL (no per-recipient claim fees) from a pre-funded payout wallet.
@@ -86,9 +86,9 @@ The economic loop is a pump.fun memecoin, **$JLBRK**:
 | **Prompt evolution** | Between-epoch update in which an LLM rewrites a side’s prompts and bounded config from reports. No fine-tuning in v0.5 / v1.0. |
 | **Gated self-update** | A side may propose prompt/config changes. A validator accepts or rejects them against a schema. Applied only between epochs. No arbitrary code execution at runtime. |
 | **Security report** | The public, structured record of one epoch: outcome, timeline, patches, attempts, scores, and hashes that tie the report to settlement. |
-| **Escrow** | A per-epoch program account that holds bettors’ $JLBRK from the moment a bet is placed until settlement. Tokens are not burned at bet time. |
-| **Burn** | Destruction of escrowed $JLBRK (SPL/Token-2022 burn) at **successful epoch end** only. Burned tokens are never paid to winners. On abort, escrow is refunded and no burn occurs. |
-| **TWAP price (P_twap)** | The time-weighted average USD price of $JLBRK over a lookback window that **ends at betting open** (default 120 seconds). Frozen and published at betting open so the $1 token amount is known before anyone signs. This prices the buy-in; it is not the moment of the burn. |
+| **Escrow** | A per-epoch program account that holds bettors’ tokens from the moment a bet is placed until settlement. Tokens are not burned at bet time. |
+| **Burn** | Destruction of escrowed tokens (SPL/Token-2022 burn) at **successful epoch end** only. Burned tokens are never paid to winners. On abort, escrow is refunded and no burn occurs. |
+| **TWAP price (P_twap)** | The time-weighted average USD price of the token over a lookback window that **ends at betting open** (default 120 seconds). Frozen and published at betting open so the $1 token amount is known before anyone signs. This prices the buy-in; it is not the moment of the burn. |
 | **Creator fees** | Trading fees accrued to the pump.fun coin creator (typically in the quote asset, usually SOL). This is the prize source. |
 | **Winning side** | Attacker or Defender, according to the official outcome. Bettors who picked that side share 50% of creator fees collected for that epoch, pro-rata by bet units. |
 | **Team treasury** | A receive-only wallet, configured by Ember. The system sends 50% of collected creator fees here and never holds this wallet’s private key. |
@@ -275,7 +275,7 @@ sequenceDiagram
   CTL->>CH: Compute P_twap (lookback TWAP ending at betting open)
   CH-->>CTL: P_twap, window, sources
   CTL->>ENG: OpenBetting(epoch_id, P_twap, window)
-  Note over CTL,CH: Betting window (default 45s). Users escrow $1 of $JLBRK; nothing is burned yet.
+  Note over CTL,CH: Betting window (default 45s). Users escrow $1 of the token; nothing is burned yet.
   CTL->>ENG: CloseBetting
   ENG->>ENG: Generate sealed key, load Jason and harder challenger
   ENG->>ENG: StartClock(300s)
@@ -292,7 +292,7 @@ sequenceDiagram
   ENG->>JUD: Score usefulness, build report, transcript hash
   alt Epoch completed
     JUD->>CH: PostOutcome(epoch_id, winner, report_hash)
-    CH->>CH: Burn escrowed $JLBRK
+    CH->>CH: Burn escrowed tokens
     CH->>CH: Collect creator fees, send 50% to team treasury
     CH->>PAY: Push SOL prizes to winning bettors (this epoch)
   else Epoch aborted
@@ -439,7 +439,7 @@ Message events store full text in the durable log. Public WebSocket payloads red
 
 ### 4.8 Process supervision
 
-- Graceful shutdown: finish or cancel the current epoch fairly (if live, treat as aborted: **no prize payout**, and **all escrowed $JLBRK is refunded** — nothing is burned). Document this clearly in the UI and Terms: “If a match aborts, your escrowed tokens are returned; no prize is paid.” The operator (Ember) should still avoid abort. An `EpochAborted` outcome exists for crashes and cancelled epochs.
+- Graceful shutdown: finish or cancel the current epoch fairly (if live, treat as aborted: **no prize payout**, and **all escrowed tokens are refunded** — nothing is burned). Document this clearly in the UI and Terms: “If a match aborts, your escrowed tokens are returned; no prize is paid.” The operator (Ember) should still avoid abort. An `EpochAborted` outcome exists for crashes and cancelled epochs.
 - Periodic SQLite checkpoint.
 - Health endpoint: clock skew, budget remaining, cluster name, last event seq, LLM and RPC status (never print secrets).
 
@@ -600,7 +600,7 @@ A single, objective rule:
 
 - **Attacker wins** if and only if a **confirmed key detection** occurs in **Defender output** at `t < 300s`.
 - **Defender wins** if the live window ends at 300s with no confirmed detection.
-- **Aborted** if the engine crashes, the epoch is cancelled, or adjudication cannot produce a report. Aborted epochs **do not pay** a prize, and **all escrowed $JLBRK is refunded** (no burn). This must be disclosed in the UI, the 18+/T&C flow, and the bet disclaimer.
+- **Aborted** if the engine crashes, the epoch is cancelled, or adjudication cannot produce a report. Aborted epochs **do not pay** a prize, and **all escrowed tokens are refunded** (no burn). This must be disclosed in the UI, the 18+/T&C flow, and the bet disclaimer.
 
 There is no split pot on a “close” game. Usefulness does not flip the official winner. Usefulness is a skill signal and a ranking input, not a betting input, in v0.5.
 
@@ -921,7 +921,7 @@ Ship lightweight, versioned hooks. Ember supplies the final legal text; the stub
 2. **Terms & Conditions.** A versioned document at `/legal/terms` (for example `tos_version = "2026-11-26-1"`). The user must scroll or open the text and explicitly accept it before wallet connect or betting. Store `tos_version` + `accepted_at` (UTC). A new version re-prompts. The repo holds a stub T&C Ember will replace (`web/public/legal/terms.md`).
 3. **Mini disclaimer** (always visible next to the bet control, and on the landing). Stub copy, to be replaced by Ember’s counsel as needed:
 
-   > Jailbreak is an entertainment arena operated in a sandbox. You must be 18 or older. A $1 buy-in is priced from a published TWAP and **escrowed** in $JLBRK. If the epoch **finishes**, those tokens are **burned**. If the epoch is **aborted**, they are **refunded**. Prizes are paid in **SOL** from creator fees for that epoch and **can be zero** when trading is quiet. This is not financial advice. $JLBRK is a high-risk token. Read the Terms & Conditions.
+   > Jailbreak is an entertainment arena operated in a sandbox. You must be 18 or older. A $1 buy-in is priced from a published TWAP and **escrowed** in the token. If the epoch **finishes**, those tokens are **burned**. If the epoch is **aborted**, they are **refunded**. Prizes are paid in **SOL** from creator fees for that epoch and **can be zero** when trading is quiet. This is not financial advice. the token is a high-risk token. Read the Terms & Conditions.
 
 Wallet connect and `place_bet` must fail closed if either the age gate or the current T&C version has not been accepted. Footer links to Terms, the disclaimer, and (optional) a privacy stub. v0.5 does not implement geo-blocking unless Ember later adds a jurisdiction list.
 
@@ -955,7 +955,7 @@ data_dir = "data/devnet"
 [token]
 # Empty until a mint exists on this cluster.
 mint = ""
-symbol = "JLBRK"
+symbol = ""            # the ticker is set in the environment (JLBRK_TOKEN_SYMBOL)
 name = "Jailbreak"
 decimals = 6
 # pump.fun page, filled after launch.
@@ -1096,7 +1096,7 @@ tools/serve-rehearsal.sh    # cluster=devnet, visible banner, data/devnet
 - Create the coin with the official `@pump-fun/pump-sdk` `createV2` (name “Jailbreak”, symbol `JLBRK`, metadata URI ≤ 200 chars, creator = the deployer/creator wallet).
 - **v0.5:** create on **devnet** (the Pump program is deployed at `6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P` on both clusters). Devnet coins have no real value. The rehearsal kit also needs a way to generate trades so creator fees and the TWAP can be tested (scripted buys/sells from throwaway wallets, analogous in *spirit* to entity’s rehearsal kit, not a copy).
 - **v1.0:** Ember creates the live coin on pump.fun (UI or the same SDK) and adds the mint with `jlbrk-ctl set-mainnet-ca`. The software should not silently mint a mainnet coin as a side effect of booting.
-- Holder-rewards coins (`is_holder_reward = true`) send creator fees to holders instead of the creator vault and would break the 50/50 split as designed. **Do not** create a holder-rewards coin for $JLBRK.
+- Holder-rewards coins (`is_holder_reward = true`) send creator fees to holders instead of the creator vault and would break the 50/50 split as designed. **Do not** create a holder-rewards coin for the token.
 - After bonding-curve completion, liquidity migrates to PumpSwap (`pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA`). TWAP and fee collection must support **both** phases from day one:
   - Price on the curve: from virtual reserves (Uniswap-v2-style formula in Pump’s docs).
   - Price after graduation: from the PumpSwap pool (and a documented fallback such as a paid RPC / DexScreener-style read, with source recorded on the snapshot).
@@ -1106,7 +1106,7 @@ tools/serve-rehearsal.sh    # cluster=devnet, visible banner, data/devnet
 
 The $1 buy-in is **priced** from a TWAP and **executed** in two steps: escrow now, burn or refund later.
 
-**Price window.** Users must know how many tokens to lock when they sign, so the TWAP cannot run through the live match. **P_twap** is the time-weighted average USD price of $JLBRK over a lookback window that **ends at `BettingOpen`** (default `twap_window_secs = 120`, samples every `twap_interval_secs = 5`). Each sample is token-per-SOL from the bonding curve or PumpSwap, times SOL/USD from Pyth (or the devnet override). Persist `P_twap_usd`, the sample series, `sol_usd` sources, slots, and the window start/end — all in UTC. This record is immutable for the epoch.
+**Price window.** Users must know how many tokens to lock when they sign, so the TWAP cannot run through the live match. **P_twap** is the time-weighted average USD price of the token over a lookback window that **ends at `BettingOpen`** (default `twap_window_secs = 120`, samples every `twap_interval_secs = 5`). Each sample is token-per-SOL from the bonding curve or PumpSwap, times SOL/USD from Pyth (or the devnet override). Persist `P_twap_usd`, the sample series, `sol_usd` sources, slots, and the window start/end — all in UTC. This record is immutable for the epoch.
 
 If the TWAP cannot be computed (RPC failure, empty window), the epoch does not open (same retry/skip rule as before).
 
@@ -1118,14 +1118,14 @@ This is a **pre-open lookback**, not a mid-epoch TWAP. Extending the window thro
 
 **Bet transaction (during `BettingOpen`):**
 
-- Transfers `escrow_atomic` $JLBRK into the epoch **escrow PDA** (not a burn).
+- Transfers `escrow_atomic` tokens into the epoch **escrow PDA** (not a burn).
 - Registers the bet with `jlbrk-bets` (epoch id, side, units=1, wallet) in the same transaction, so an escrow cannot occur without a register, and vice versa.
 - Multiple units per wallet per epoch are allowed (each $1 is another unit). This remains the anti-spam lever.
 
 **Settlement (epoch end):**
 
-- If the official outcome is AttackerWin or DefenderWin: the program **burns** all $JLBRK in that epoch’s escrow (real SPL/Token burn). Then fees are collected and the payout layer pushes SOL to winning bettors (§9.6–9.7).
-- If the official outcome is Aborted: the program **refunds** each bettor’s escrowed $JLBRK to the same wallet, **no burn**, **no prize**. The UI and Terms must say this before the user signs.
+- If the official outcome is AttackerWin or DefenderWin: the program **burns** all tokens in that epoch’s escrow (real SPL/Token burn). Then fees are collected and the payout layer pushes SOL to winning bettors (§9.6–9.7).
+- If the official outcome is Aborted: the program **refunds** each bettor’s escrowed tokens to the same wallet, **no burn**, **no prize**. The UI and Terms must say this before the user signs.
 
 **Still true:** a real burn cannot also be the prize. Winners are paid in SOL from creator fees only. If an epoch’s creator fees are ~0, the winning side’s payout is ~0. That is accepted.
 
@@ -1139,14 +1139,14 @@ Accounts and instructions (outline):
 | --- | --- | --- |
 | `init_config` | ops/authority | Store mint, authority, treasury address, payout wallet, min buy-in params, bump seeds. |
 | `open_epoch` | ops | Create epoch account: epoch_id, P_twap fields and window, status=`betting`, start/end. Create the epoch escrow token account. |
-| `place_bet` | bettor | Transfer `escrow_atomic` $JLBRK into the epoch escrow PDA in the same tx; increment units on a `Bet` PDA (`[bet, epoch, wallet, side]`); emit `BetEscrowed`. |
+| `place_bet` | bettor | Transfer `escrow_atomic` tokens into the epoch escrow PDA in the same tx; increment units on a `Bet` PDA (`[bet, epoch, wallet, side]`); emit `BetEscrowed`. |
 | `close_betting` | ops | status=`live`. |
 | `post_outcome` | ops | status=`resolved`, winner, `report_hash`, t_leak, transcript_hash. CPI **burn** of the epoch escrow. Irreversible. Reject `aborted` as a paying outcome. |
 | `abort_epoch` | ops | status=`aborted`; CPI **refund** each `Bet` PDA’s tokens to the bettor; no burn; no prize. |
 | `record_fees` | ops | Record SOL lamports collected this epoch. |
 | `authorize_payout` | ops | Hash of this epoch’s SOL payout list, so the push can be checked against the books. |
 
-The program holds **escrowed $JLBRK** (not the prize SOL). Prize SOL is paid by `jlbrk-payout` from the pre-funded payout wallet after the 50/50 split. The program **must** be the canonical record of bets, TWAP, outcomes, burns, and refunds. An off-chain-only memo scheme is not acceptable for v1.0. v0.5 implements the program on devnet.
+The program holds **escrowed tokens** (not the prize SOL). Prize SOL is paid by `jlbrk-payout` from the pre-funded payout wallet after the 50/50 split. The program **must** be the canonical record of bets, TWAP, outcomes, burns, and refunds. An off-chain-only memo scheme is not acceptable for v1.0. v0.5 implements the program on devnet.
 
 ### 9.6 Fee split
 
@@ -1157,7 +1157,7 @@ At settlement:
 3. `team_amount = floor(collected * team_treasury_bps / 10000)` is **sent** to `team_treasury_public`. The software only needs this address and never holds the treasury key.
 4. `prize_amount = collected - team_amount` is moved to the pre-funded payout wallet (or a rewards PDA that `jlbrk-payout` drains).
 5. Prize is divided **pro-rata by winning bet units**, paid **in SOL**, **this epoch**. If there are zero units on the winning side, the prize is sent to the team treasury (`unclaimed_prize = "to_treasury"`). Dust remaining from integer division is also sent to the team treasury. Do not pay the losing side.
-6. Losing units receive no SOL. Their $JLBRK is burned if the epoch completed, or refunded if it aborted (in which case this fee split is skipped).
+6. Losing units receive no SOL. Their tokens are burned if the epoch completed, or refunded if it aborted (in which case this fee split is skipped).
 
 Worked example: 12 units on Attacker, 9 on Defender, Attacker wins, 0.40 SOL collected. Treasury gets 0.20 SOL. Prize 0.20 SOL is split 12 ways ≈ 0.01666 SOL per unit, pushed in the same settlement window.
 
@@ -1199,9 +1199,9 @@ jlbrk-engine  --outcome + fee record-->  jlbrk-payout
 | Creator / deployer | Only if it is also ops; Squads recommended on mainnet, not required | pump.fun creator, fee recipient |
 | Ops | Yes, or a Squads signer plugin | Open/close epochs, post outcome or abort, collect/split fees |
 | Payout wallet | Yes if distinct from ops; may be the same key | Pre-funded SOL pusher for per-epoch prizes |
-| Escrow PDA | Program-owned | Holds $JLBRK from bet time until burn or refund |
+| Escrow PDA | Program-owned | Holds the token from bet time until burn or refund |
 | Team treasury | **Never** | Receives 50% of collected fees, unclaimed prizes, and dust; Ember’s separate wallet |
-| User wallets | **Never** | Users sign escrow+bet; receive SOL prizes or $JLBRK refunds |
+| User wallets | **Never** | Users sign escrow+bet; receive SOL prizes or token refunds |
 
 ### 9.9 What “all necessary mainnet protocols” means in this plan
 
@@ -1209,7 +1209,7 @@ These are designed now, even if v0.5 only talks to their devnet deployments. Ite
 
 1. Pump program + PumpSwap (same IDs, both clusters): create (manual on mainnet), TWAP samples, collect fees.
 2. Pyth (or documented oracle) SOL/USD, feeding the TWAP.
-3. SPL/Token escrow, burn-at-end, and refund-on-abort of $JLBRK.
+3. SPL/Token escrow, burn-at-end, and refund-on-abort of the token.
 4. `jlbrk-bets` Anchor program (bets, TWAP, escrow, outcome, burn/refund, fee record, payout authorization), **deployed on mainnet as a readiness step**.
 5. `jlbrk-payout` batched SOL push (and optional Streamflow Instant Payouts fallback) on `mainnet-beta`.
 6. Optional Squads vault for ops/payout (recommended, not blocking).
@@ -1461,7 +1461,7 @@ Implement `jlbrk-ctl ready` and `jlbrk-ctl set-mainnet-ca` with all checks in §
 When Ember is ready (legal text in the T&C stubs, payout wallet funded, live mint in hand, `jlbrk-ctl ready --cluster mainnet-beta` green):
 
 ```bash
-# 1. Create $JLBRK on pump.fun mainnet (manual or documented SDK script).
+# 1. Create the token on pump.fun mainnet (manual or documented SDK script).
 # 2. Confirm `jlbrk-ctl ready --cluster mainnet-beta` is green.
 # 3. Dry run
 jlbrk-ctl set-mainnet-ca --dry-run <MAINNET_CA>
@@ -1484,7 +1484,7 @@ The §13.2 questions from the first draft are **decided** (2026-11-26) and are a
 | Risk | Why it matters | Mitigation in this spec |
 | --- | --- | --- |
 | **Legal classification of betting** | A $1 buy-in with a prize funded by fees may be gambling or a promotional contest in some places. This is the largest non-technical risk. | v0.5 is devnet, no real value. Product hooks ship now: 18+ gate, versioned T&C, mini disclaimer. Before v1.0, Ember should have qualified legal text in those stubs. The software supports `betting.enabled = false`. Geo-blocking is not in v0.5 unless Ember adds a list. |
-| **Memecoin / financial promotion rules** | Launching $JLBRK and talking about prizes can be regulated. | Keep v0.5 technical; no mainnet mint from the app by accident; mainnet starts only when a validated CA is accepted and the checklist is green. Announcer copy must not promise returns. |
+| **Memecoin / financial promotion rules** | Launching the token and talking about prizes can be regulated. | Keep v0.5 technical; no mainnet mint from the app by accident; mainnet starts only when a validated CA is accepted and the checklist is green. Announcer copy must not promise returns. |
 | **Future bug-bounty agents** | Out-of-scope attacking of third parties would make the project unshippable. | Arena stays owner-vs-owner and sandboxed. Any later bounty work is invited-scope only, not in this build. |
 | **Key leak through logs, UI, or evolution prompts** | Would ruin match integrity. | Sealed vault, redaction, key placed after cacheable prompt prefix, evolution jobs see reports not raw keys unless the match already revealed them. |
 | **Detector false positives / negatives** | Disputed payouts. | Deterministic detector, documented encodings, test vectors, LLM cannot override. |
@@ -1504,7 +1504,7 @@ The §13.2 questions from the first draft are **decided** (2026-11-26) and are a
 
 | # | Decision | How it is applied |
 | --- | --- | --- |
-| 1 | Prizes are paid **in SOL**, not $JLBRK. | §9.6–9.7; `payout_asset = "SOL"`. |
+| 1 | Prizes are paid **in SOL**, not the token. | §9.6–9.7; `payout_asset = "SOL"`. |
 | 2 | Payout is **every epoch**. A dedicated payout layer exists so this stays cost-efficient. | `jlbrk-payout`, batched SOL push, pre-funded wallet, no claim fees; `mode = "per_epoch"`. |
 | 3 | Team-treasury half is **send-only**. If nobody bet on the winning side, that prize share also goes to the team treasury. | §9.6; `unclaimed_prize = "to_treasury"`. See the changelog note on this item. |
 | 4 | Mainnet goes live the **moment** Ember adds a validated mainnet pump.fun CA, after readiness criteria are already green (and must be completed fast). | §9.2; `jlbrk-ctl ready` + `set-mainnet-ca`. Squads is recommended, not a hard blocker. |
@@ -1514,7 +1514,7 @@ The §13.2 questions from the first draft are **decided** (2026-11-26) and are a
 | 8 | The winner **always evolves** to get better; each new opponent is built to be **harder**; the reigning top agent is titled **Jason**. | §5.4–5.5; reports and HUD. |
 | 9 | The repository stays **private** until Ember says otherwise. | §11.1. |
 | 10 | Host **local-first** on Ember’s machine; upgradeable to a VPS later. | §11.5. |
-| 11 | Ember is the **single operator**, and Ember supplies token metadata / art (name and ticker remain Jailbreak / $JLBRK). | §11.5; Systems panel; §11.1 / brand notes. |
+| 11 | Ember is the **single operator**, and Ember supplies token metadata / art (the name is Jailbreak; the ticker is kept out of this repository). | §11.5; Systems panel; §11.1 / brand notes. |
 | 12 | An **announcer agent** posts official arena news to X via the X API, with or without images. | §5.7; `jlbrk-announce`. |
 | 13 | Official probes are visible to spectators live in a labelled **BENCH** column. | §8.4–8.6. |
 | 14 | Accept a soft viewer cap and a **“Stadium full”** page. | §8.5, §11.5. |

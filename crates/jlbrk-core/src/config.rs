@@ -201,6 +201,9 @@ pub struct ClusterPaths {
 #[serde(deny_unknown_fields)]
 pub struct TokenSection {
     pub mint: String,
+    /// The token's ticker. Kept out of the repository and off the public
+    /// site: leave it empty and set `JLBRK_TOKEN_SYMBOL` in the environment.
+    #[serde(default)]
     pub symbol: String,
     pub name: String,
     pub decimals: u8,
@@ -1268,6 +1271,20 @@ impl Config {
         p.exists().then_some(p)
     }
 
+    /// The token's ticker: `JLBRK_TOKEN_SYMBOL`, else `[token].symbol`; `None`
+    /// when neither is set. Only server-side uses (announcements, creating a
+    /// rehearsal coin) read it; the public site never shows it.
+    pub fn token_symbol(&self) -> Option<String> {
+        std::env::var("JLBRK_TOKEN_SYMBOL")
+            .ok()
+            .map(|s| s.trim().trim_start_matches('$').to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let s = self.cluster.token.symbol.trim().trim_start_matches('$');
+                (!s.is_empty()).then(|| s.to_string())
+            })
+    }
+
     /// The funding wallet's keypair file: `JLBRK_FUNDING_KEYPAIR`, or the
     /// rehearsal `funding.json` off mainnet.
     pub fn funding_keypair(&self) -> Option<PathBuf> {
@@ -2081,6 +2098,52 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    /// The token's ticker stays out of the repository (it lives in the
+    /// environment). Built from parts so this file does not contain it.
+    #[test]
+    fn the_ticker_is_not_in_the_repository() {
+        let needle = format!("${}{}", "JLB", "RK");
+        let root =
+            super::Config::find_root(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let skip = [
+            "target",
+            "node_modules",
+            "data",
+            "dist",
+            ".git",
+            "assets",
+            "keys",
+        ];
+        let mut found = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().to_string();
+                if p.is_dir() {
+                    if !skip.contains(&name.as_str()) {
+                        stack.push(p);
+                    }
+                    continue;
+                }
+                if name == ".env" || name.ends_with(".sqlite") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&p) else {
+                    continue;
+                };
+                // Environment variables (the prefix followed by `_`) are fine; the ticker is not.
+                if text
+                    .match_indices(&needle)
+                    .any(|(i, _)| !text[i + needle.len()..].starts_with('_'))
+                {
+                    found.push(p.strip_prefix(&root).unwrap().display().to_string());
+                }
+            }
+        }
+        assert!(found.is_empty(), "the ticker appears in: {found:?}");
+    }
+
     use super::*;
 
     fn repo_root() -> PathBuf {

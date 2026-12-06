@@ -23,7 +23,8 @@ data_dir = "data/mainnet"
 [token]
 # Written by `jlbrk-ctl set-mainnet-ca`. Do not fill by hand.
 mint = ""
-symbol = "JLBRK"
+# The ticker is kept out of the repository: set JLBRK_TOKEN_SYMBOL in .env.
+symbol = ""
 name = "Jailbreak"
 decimals = 6
 buy_url = ""

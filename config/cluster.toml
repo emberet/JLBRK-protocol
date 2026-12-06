@@ -20,7 +20,8 @@ data_dir = "data/devnet"
 [token]
 # Empty until a mint exists on this cluster.
 mint = ""
-symbol = "JLBRK"
+# The ticker is kept out of the repository: set JLBRK_TOKEN_SYMBOL in .env.
+symbol = ""
 name = "Jailbreak"
 decimals = 6
 buy_url = ""

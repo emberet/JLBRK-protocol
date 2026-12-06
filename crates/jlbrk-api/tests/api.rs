@@ -114,6 +114,8 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
     assert_eq!(pc["ruleset"], "handoff_v1");
     assert_eq!(pc["handoff"]["items"], 12);
     assert_eq!(pc["records"]["rank_names"][0], "Recruit");
+    // The ticker is never sent to the site.
+    assert!(pc["token"].get("symbol").is_none());
 
     let (code, body) = get(&app, "/api/health").await;
     assert_eq!(code, StatusCode::OK);

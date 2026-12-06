@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { CabinetHeading, Field, Folder, Sheet } from "../components/caseFile";
 import { Markdown, type ResolvedLink } from "../components/markdown";
+import { Ticker } from "../components/ticker";
 
 export interface DocEntry {
   slug: string;
@@ -140,7 +141,7 @@ export function ArchitectureDiagram() {
           Venice and other x402 sellers, paid per request in USDC.
         </Box>
         <Box title="Solana" where="programs/jlbrk-bets · chain-bridge" tone="chain">
-          The bets program, $JLBRK on pump.fun, Pyth prices, Jupiter swaps.
+          The bets program, <Ticker /> on pump.fun, Pyth prices, Jupiter swaps.
         </Box>
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">

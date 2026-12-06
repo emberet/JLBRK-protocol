@@ -50,7 +50,7 @@ pub enum Action {
     /// Create missing throwaway keys, check the cluster, fund the wallets
     /// (localnet faucet; on devnet, from a funded ops wallet).
     Setup,
-    /// Create the rehearsal $JLBRK coin on pump.fun (`create_v2`).
+    /// Create the rehearsal token on pump.fun (`create_v2`).
     CreateCoin,
     /// Buy on the bonding curve from a trader wallet.
     Buy {
@@ -654,7 +654,7 @@ impl Kit {
             .instructions(
                 "pump.create",
                 json!({"mint": mint.pubkey().to_string(), "creator": creator.to_string(), "user": ops.pubkey().to_string(),
-                       "name": "Jailbreak", "symbol": "JLBRK",
+                       "name": "Jailbreak", "symbol": self.cfg.token_symbol().unwrap_or_else(|| "DEVTEST".into()),
                        "uri": "https://jlbrk.invalid/rehearsal.json"}),
             )
             .await?;
@@ -707,7 +707,7 @@ impl Kit {
                 .unwrap_or(0);
             let amount = held / 100 * u64::from(sell_pct.unwrap_or(50).min(100));
             if amount == 0 {
-                bail!("{trader} holds no $JLBRK to sell");
+                bail!("{trader} holds none of the token to sell");
             }
             (
                 "pump.sell",
