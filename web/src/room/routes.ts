@@ -11,6 +11,7 @@ export type Focus =
   | { kind: "ledger" }
   | { kind: "history" }
   | { kind: "records" }
+  | { kind: "research" }
   | { kind: "rules"; slide: number }
   | { kind: "terms" }
   | { kind: "systems" }
@@ -39,6 +40,8 @@ export function parseRoute(path: string): Parsed {
       return { focus: { kind: "history" } };
     case "/leaderboard":
       return { focus: { kind: "records" } };
+    case "/research":
+      return { focus: { kind: "research" } };
     case "/tower":
       return { focus: { kind: "records" }, redirect: "/leaderboard" };
     case "/rules":
@@ -73,6 +76,8 @@ export function pathFor(f: Focus): string {
       return "/history";
     case "records":
       return "/leaderboard";
+    case "research":
+      return "/research";
     case "rules":
       return f.slide <= 1 ? "/rules" : `/rules/${f.slide}`;
     case "terms":
@@ -86,7 +91,7 @@ export function pathFor(f: Focus): string {
 
 /** Routes shown in the room (the canvas stays mounted across them). */
 export function inRoom(f: Focus): boolean {
-  return f.kind !== "systems" && f.kind !== "stadium-full";
+  return f.kind !== "systems" && f.kind !== "stadium-full" && f.kind !== "research";
 }
 
 /** Routes that sit on the live table (the HUD stays up). */

@@ -49,6 +49,19 @@ fn env_secret(name: &str) -> Option<Secret> {
         .map(Secret::new)
 }
 
+/// A model platform's key, by the variable name its config gives. Only
+/// names shaped like `*_API_KEY` are read.
+pub fn provider_key(env_name: &str) -> Option<Secret> {
+    let shaped = env_name.ends_with("_API_KEY")
+        && env_name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if !shaped {
+        return None;
+    }
+    env_secret(env_name)
+}
+
 fn env_path(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()

@@ -6,12 +6,14 @@ import { useArenaFeed, usePublicConfig } from "./state/feed";
 import { useNarrow } from "./components/DebateCards";
 import Live from "./pages/Live";
 import { History, Leaderboard, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
+import { Research } from "./pages/Research";
 import { atTable, inRoom, parseRoute } from "./room/routes";
 
 const NAV: [string, string][] = [
   ["/live", "The room"],
   ["/history", "Case files"],
   ["/leaderboard", "Records"],
+  ["/research", "Research"],
   ["/rules", "Rules"],
   ["/legal/terms", "Terms"],
 ];
@@ -92,6 +94,8 @@ export default function App() {
         return <Terms cfg={cfg} c={c} />;
       case "systems":
         return <Systems />;
+      case "research":
+        return <Research />;
       case "stadium-full":
         return <StadiumFull />;
       default:

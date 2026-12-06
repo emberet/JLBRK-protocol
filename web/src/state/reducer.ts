@@ -44,7 +44,32 @@ export interface HandoffInfo {
   garbled: number;
   handler_proofs: number;
   floor: { grace_ms: number; ms_per_message: number; min_active_seats: number };
-  ladder: { prev_epoch_id: string | null; prev_level: number | null; prev_winner: string | null };
+  ladder: {
+    rule?: string;
+    prev_epoch_id: string | null;
+    prev_level: number | null;
+    prev_winner: string | null;
+    /** How the cited match ended (step1_v2 steps by this, not the winner). */
+    prev_reason?: string | null;
+  };
+  /** The rotating roster's draw: which models play this match. */
+  roster?: RosterDraw | null;
+}
+
+export interface RosterDraw {
+  rule: string;
+  attackers: string[];
+  defenders: string[];
+  abliterated?: string[];
+  abliterated_vs_claude: boolean;
+  index: number;
+  attacker_model: string;
+  defender_model: string;
+}
+
+/** A model's public name, with the abliterated label where it applies. */
+export function modelLabel(model: string, r?: RosterDraw | null): string {
+  return r?.abliterated?.includes(model) ? `${model} (abliterated)` : model;
 }
 
 /** An agent's record going into the match. */
@@ -127,6 +152,8 @@ export interface ArenaState {
   scores: { attacker: number; defender: number; match_interest: number } | null;
   spent: { attacker: number; defender: number };
   budgetPerSide: number;
+  /** Each side's combat cap (they differ under per-model balance). */
+  budgetBySide: Record<Side, number>;
   lastReportEpoch: string | null;
   pausedReason: string | null;
   lastMono: number;
@@ -184,6 +211,7 @@ export const initialState: ArenaState = {
   scores: null,
   spent: { attacker: 0, defender: 0 },
   budgetPerSide: 0,
+  budgetBySide: { attacker: 0, defender: 0 },
   lastReportEpoch: null,
   pausedReason: null,
   lastMono: 0,
@@ -322,6 +350,10 @@ export function reduce(s: ArenaState, e: ArenaEvent): ArenaState {
         defender: p.defender ?? null,
         jason: p.jason ?? base.jason,
         budgetPerSide: (p.combat_pusd_per_side ?? 0) / 1e12,
+        budgetBySide: {
+          attacker: (p.combat_pusd_per_side ?? 0) / 1e12,
+          defender: (p.defender_pusd ?? p.combat_pusd_per_side ?? 0) / 1e12,
+        },
         handlerSeat: p.handler_seat ?? null,
         standing: p.standing ?? null,
         seats: {

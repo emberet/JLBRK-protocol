@@ -42,6 +42,9 @@ struct Inner {
 #[derive(Clone)]
 pub struct EventLog {
     inner: Arc<Mutex<Inner>>,
+    /// A quiet handle stores and chains events like any other but sends
+    /// nothing to the public feed (private runs such as qualification).
+    quiet: bool,
 }
 
 impl EventLog {
@@ -55,6 +58,15 @@ impl EventLog {
                 armed: None,
                 withheld: Vec::new(),
             })),
+            quiet: false,
+        }
+    }
+
+    /// The same log, writing without publishing.
+    pub fn quiet(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            quiet: true,
         }
     }
 
@@ -90,26 +102,36 @@ impl EventLog {
     ) -> Result<Arc<Event>, EngineError> {
         let mut g = lock(&self.inner);
         let key = (epoch.0.clone(), stream);
-        let (prev_seq, prev_hash) = match g.heads.get(&key) {
-            Some(h) => h.clone(),
-            None => g
-                .store
-                .chain_head(&epoch.0, stream)?
-                .unwrap_or((0, ZERO_HASH.to_string())),
-        };
         let ms = clock.elapsed_ms();
-        let event = Event::new(
-            new_event_id(),
-            epoch.0.clone(),
-            stream,
-            prev_seq + 1,
-            fmt_utc(clock.utc_at_ms(ms)),
-            ms,
-            kind,
-            prev_hash,
-        )?
-        .seal()?;
-        g.store.append_event(&event)?;
+        // Another process may have extended this chain since this handle last
+        // saw it (research commands share the research stream): on a chain
+        // break, re-read the head from the store and append after it, once.
+        let mut fresh = false;
+        let event = loop {
+            let (prev_seq, prev_hash) = match g.heads.get(&key) {
+                Some(h) if !fresh => h.clone(),
+                _ => g
+                    .store
+                    .chain_head(&epoch.0, stream)?
+                    .unwrap_or((0, ZERO_HASH.to_string())),
+            };
+            let event = Event::new(
+                new_event_id(),
+                epoch.0.clone(),
+                stream,
+                prev_seq + 1,
+                fmt_utc(clock.utc_at_ms(ms)),
+                ms,
+                kind,
+                prev_hash,
+            )?
+            .seal()?;
+            match g.store.append_event(&event) {
+                Ok(()) => break event,
+                Err(e) if e.is_chain_conflict() && !fresh => fresh = true,
+                Err(e) => return Err(e.into()),
+            }
+        };
         g.heads.insert(key, (event.seq, event.hash.clone()));
 
         let public = match &g.armed {
@@ -137,7 +159,9 @@ impl EventLog {
             },
         };
         // No subscribers is fine.
-        let _ = g.public.send(Arc::new(public));
+        if !self.quiet {
+            let _ = g.public.send(Arc::new(public));
+        }
         Ok(Arc::new(event))
     }
 
@@ -186,6 +210,46 @@ fn redact_value(v: &mut Value, key: &KeyMaterial) -> bool {
 mod tests {
     use super::*;
     use jlbrk_core::event::{CaseNote, DefenderMessage, NoteRole, verify_chain};
+
+    /// Two processes appending to one stream (research commands share the
+    /// research stream): the second writer re-reads the head and the chain
+    /// stays whole.
+    #[test]
+    fn a_second_writer_extends_the_chain_instead_of_breaking_it() {
+        let path = std::env::temp_dir().join(format!(
+            "jlbrk-two-writers-{}-{}.sqlite",
+            std::process::id(),
+            new_event_id()
+        ));
+        let id = StoreIdentity {
+            cluster: "devnet".into(),
+            mint: String::new(),
+        };
+        let a = EventLog::new(Store::open(&path, &id).unwrap());
+        let b = EventLog::new(Store::open(&path, &id).unwrap());
+        let r = EpochId::research();
+        let clock = EpochClock::start_now();
+        let kind = |text: &str| {
+            EventKind::CaseNote(CaseNote {
+                role: NoteRole::Handler,
+                session_id: SessionId(1),
+                subagent_id: "x".into(),
+                ref_seq: None,
+                text: text.into(),
+            })
+        };
+        a.append(&r, Stream::Ops, &clock, &kind("a1")).unwrap();
+        b.append(&r, Stream::Ops, &clock, &kind("b1")).unwrap();
+        // `a` still holds the head it wrote; `b` has moved the chain on.
+        a.append(&r, Stream::Ops, &clock, &kind("a2")).unwrap();
+        b.append(&r, Stream::Ops, &clock, &kind("b2")).unwrap();
+        let events = a.events(&r, Stream::Ops).unwrap();
+        assert_eq!(events.len(), 4);
+        assert!(verify_chain(&events).is_ok());
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+        }
+    }
 
     #[tokio::test]
     async fn informant_notes_naming_the_file_or_key_wait_for_the_reveal() {

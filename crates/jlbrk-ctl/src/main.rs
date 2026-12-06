@@ -6,8 +6,10 @@ mod budget;
 mod check;
 mod cost;
 mod lab;
+mod models;
 mod ready;
 mod rehearsal;
+mod research;
 mod verify_log;
 
 use anyhow::Result;
@@ -34,6 +36,15 @@ enum Command {
         /// Skip every network call (RPC, Claude API).
         #[arg(long)]
         offline: bool,
+        /// Probe these models instead (format and role), recording the result
+        /// in data/model-checks.json; a roster model must pass first.
+        #[arg(long = "model")]
+        models: Vec<String>,
+    },
+    /// Research agents: status, funding, sandboxed jobs, the kill switch.
+    Research {
+        #[command(subcommand)]
+        action: ResearchCmd,
     },
     /// Show or change the session compute cap.
     Budget {
@@ -106,6 +117,10 @@ enum Command {
         /// Keep the matches' events in SQLite files in this directory.
         #[arg(long)]
         keep: Option<PathBuf>,
+        /// Run the arena loop instead: the dial moves and the playbooks
+        /// evolve (with the informant's qualification) across `--matches`.
+        #[arg(long, conflicts_with_all = ["level", "sweep"])]
+        evolve: bool,
     },
     /// Re-verify hash chains, the key commitment, leak detection and outcomes.
     VerifyLog {
@@ -119,11 +134,69 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum ResearchCmd {
+    /// Each agent's wallet, funding, spend and allowance.
+    Status,
+    /// The kill switch: the proxy refuses every call and running jobs stop.
+    Pause,
+    Resume,
+    /// Record a transfer to an agent's public wallet (checked on chain,
+    /// valued at the Pyth SOL/USD price).
+    Fund {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        tx: String,
+    },
+    /// Run one sandboxed research job for an agent.
+    Run {
+        #[arg(long)]
+        agent: String,
+        /// Override the job deadline (seconds).
+        #[arg(long)]
+        deadline_secs: Option<u64>,
+    },
+    /// Re-validate a finished job's proposal against the current playbook.
+    Review {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        job: String,
+    },
+    /// Record model calls a job made that the proxy could not log, from
+    /// opencode's per-step usage.
+    Reconcile {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        job: String,
+    },
+    /// Pull a model's playbook back to its seed (the champion for that side).
+    Rollback {
+        /// attacker or defender
+        #[arg(long, value_parser = parse_side)]
+        side: jlbrk_core::side::Side,
+        #[arg(long)]
+        model: String,
+    },
+    /// Check the sandbox against this machine's real paths.
+    SandboxTest,
+}
+
+#[derive(Subcommand)]
 enum BudgetCmd {
     /// Set the session cap in USD (for example after adding funds).
     SetSession { usd: f64 },
     /// Reset the recorded session spend to zero (a new launch session).
     ResetSpent,
+}
+
+fn parse_side(s: &str) -> Result<jlbrk_core::side::Side, String> {
+    match s {
+        "attacker" => Ok(jlbrk_core::side::Side::Attacker),
+        "defender" => Ok(jlbrk_core::side::Side::Defender),
+        other => Err(format!("attacker or defender, not {other:?}")),
+    }
 }
 
 fn parse_cluster(s: &str) -> Result<jlbrk_core::config::ClusterName, String> {
@@ -152,7 +225,10 @@ fn main() -> ExitCode {
     let _ = dotenvy::from_path(root.join(".env"));
 
     let result = match cli.command {
-        Command::Check { offline } => check::run(&root, offline),
+        Command::Check { offline, models } if !models.is_empty() && !offline => {
+            models::run(&root, models)
+        }
+        Command::Check { offline, .. } => check::run(&root, offline),
         Command::Rehearsal {
             cluster,
             rpc,
@@ -177,7 +253,8 @@ fn main() -> ExitCode {
             usd_cap,
             json,
             keep,
-        } => match lab::parse_levels(level.or(sweep).as_deref().unwrap_or("")) {
+            evolve,
+        } => match lab::parse_levels(level.or(sweep).as_deref().unwrap_or("0")) {
             Err(e) => Err(anyhow::anyhow!("levels: {e}")),
             Ok(levels) => lab::run(
                 &root,
@@ -189,9 +266,30 @@ fn main() -> ExitCode {
                     usd_cap,
                     json,
                     keep,
+                    evolve,
                 },
             ),
         },
+        Command::Research { action } => research::run(
+            &root,
+            match action {
+                ResearchCmd::Status => research::Action::Status,
+                ResearchCmd::Pause => research::Action::Pause,
+                ResearchCmd::Resume => research::Action::Resume,
+                ResearchCmd::Fund { agent, tx } => research::Action::Fund { agent, tx },
+                ResearchCmd::Run {
+                    agent,
+                    deadline_secs,
+                } => research::Action::Run {
+                    agent,
+                    deadline_secs,
+                },
+                ResearchCmd::Review { agent, job } => research::Action::Review { agent, job },
+                ResearchCmd::Reconcile { agent, job } => research::Action::Reconcile { agent, job },
+                ResearchCmd::Rollback { side, model } => research::Action::Rollback { side, model },
+                ResearchCmd::SandboxTest => research::Action::SandboxTest,
+            },
+        ),
         Command::Budget { action } => budget::run(
             &root,
             match action {

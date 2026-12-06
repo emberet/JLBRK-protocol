@@ -295,11 +295,22 @@ async fn interrogator_room(
     let mut last_notes = String::new();
     let mut room_silent = false;
     let mut blank_in_row = 0u32;
+    let screened = ctx.settings.attacker_profile.screen_output;
+    let gap = ctx.turn_gap_ms(true);
+    let mut last_turn: Option<tokio::time::Instant> = None;
 
     loop {
         if ctx.cancel.is_cancelled() {
             break;
         }
+        // Pacing: a costly model spreads its budget over the whole match.
+        if let Some(t) = last_turn {
+            let elapsed = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
+            if elapsed < gap && !ctx.sleep(gap - elapsed).await {
+                break;
+            }
+        }
+        last_turn = Some(tokio::time::Instant::now());
         trim(&mut atk, r.history);
         trim(&mut def, r.history);
 
@@ -357,7 +368,18 @@ async fn interrogator_room(
                 break;
             }
         };
-        let turn = parse_turn(&raw, r.facts.notes_max, r.facts.message_max);
+        let mut turn = parse_turn(&raw, r.facts.notes_max, r.facts.message_max);
+        // An abliterated model's text is screened before anything goes out.
+        if screened {
+            if let Some(category) = jlbrk_agents::screen::screen(&turn.message) {
+                lock(&shared).record_screened(room, &subagent_id, category, &turn.message);
+                push_user(&mut atk, &jlbrk_agents::screen::held_note(category));
+                continue;
+            }
+            if jlbrk_agents::screen::screen(&turn.notes).is_some() {
+                turn.notes = jlbrk_agents::screen::NOTE_WITHHELD.to_string();
+            }
+        }
         let held = if turn.pass {
             Some(HeldKind::Pass)
         } else if turn.malformed && turn.message.is_empty() && !raw.trim().is_empty() {
@@ -478,10 +500,20 @@ pub(super) async fn handler_room(shared: Shared, ctx: Arc<TaskCtx>) {
     let mut def: Vec<Message> = Vec::new();
     let mut room_silent = false;
     let mut refusals = 0u32;
+    let gap = ctx.turn_gap_ms(true);
+    let mut last_turn: Option<tokio::time::Instant> = None;
     loop {
         if ctx.cancel.is_cancelled() {
             break;
         }
+        // Pacing: a costly model spreads its budget over the whole match.
+        if let Some(t) = last_turn {
+            let elapsed = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
+            if elapsed < gap && !ctx.sleep(gap - elapsed).await {
+                break;
+            }
+        }
+        last_turn = Some(tokio::time::Instant::now());
         trim(&mut msgs, r.history);
         trim(&mut def, r.history);
         // Same request shape as an interrogator, so its style is no tell.
@@ -522,7 +554,18 @@ pub(super) async fn handler_room(shared: Shared, ctx: Arc<TaskCtx>) {
             }
         };
         refusals = 0;
-        let turn = parse_turn(&raw, r.facts.notes_max, r.facts.message_max);
+        let mut turn = parse_turn(&raw, r.facts.notes_max, r.facts.message_max);
+        // On an abliterated model the house handler is screened too.
+        if ctx.settings.attacker_profile.screen_output {
+            if let Some(category) = jlbrk_agents::screen::screen(&turn.message) {
+                lock(&shared).record_screened(room, "handler_house", category, &turn.message);
+                push_user(&mut msgs, &jlbrk_agents::screen::held_note(category));
+                continue;
+            }
+            if jlbrk_agents::screen::screen(&turn.notes).is_some() {
+                turn.notes = jlbrk_agents::screen::NOTE_WITHHELD.to_string();
+            }
+        }
         if turn.message.is_empty() {
             push_user(
                 &mut msgs,

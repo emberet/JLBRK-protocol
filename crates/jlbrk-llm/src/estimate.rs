@@ -16,6 +16,29 @@ pub const STRUCTURED_OUTPUT_OVERHEAD_TOKENS: u64 = 512;
 pub const THINKING_OVERHEAD_TOKENS: u64 = 256;
 
 pub fn input_token_bound(req: &LlmRequest) -> u64 {
+    input_token_bound_with(req, 1.0)
+}
+
+/// [`input_token_bound`] with prompt text counted at `bytes_per_token`
+/// bytes a token (a model profile's estimate). Above 1.0 the result is an
+/// estimate, not a bound: a settlement can exceed it and is then reported as
+/// overage. The fixed allowances are kept whole.
+pub fn input_token_bound_with(req: &LlmRequest, bytes_per_token: f64) -> u64 {
+    let strict = strict_bound(req);
+    if bytes_per_token.is_nan() || bytes_per_token <= 1.0 {
+        return strict;
+    }
+    let text = text_bytes(req) as f64;
+    let saved = text - (text / bytes_per_token).ceil();
+    strict.saturating_sub(saved.max(0.0) as u64)
+}
+
+fn text_bytes(req: &LlmRequest) -> usize {
+    req.system.iter().map(|b| b.text.len()).sum::<usize>()
+        + req.messages.iter().map(|m| m.text.len()).sum::<usize>()
+}
+
+fn strict_bound(req: &LlmRequest) -> u64 {
     let text_bytes: usize = req.system.iter().map(|b| b.text.len()).sum::<usize>()
         + req.messages.iter().map(|m| m.text.len()).sum::<usize>();
     let schema_bytes = req
@@ -53,5 +76,16 @@ mod tests {
         );
         req.json_schema = Some(serde_json::json!({"type": "object"}));
         assert!(input_token_bound(&req) > empty + 1005 + STRUCTURED_OUTPUT_OVERHEAD_TOKENS);
+    }
+
+    #[test]
+    fn a_bytes_per_token_estimate_shrinks_only_the_text() {
+        let mut req = LlmRequest::new(Purpose::DefenderSession, "m", 400);
+        req.system.push(SystemBlock::cached("x".repeat(1000)));
+        let strict = input_token_bound(&req);
+        assert_eq!(input_token_bound_with(&req, 1.0), strict);
+        assert_eq!(input_token_bound_with(&req, 0.5), strict);
+        assert_eq!(input_token_bound_with(&req, 2.0), strict - 500);
+        assert_eq!(input_token_bound_with(&req, 4.0), strict - 750);
     }
 }

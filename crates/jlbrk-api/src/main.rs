@@ -19,7 +19,6 @@ use jlbrk_engine::live::{LiveDeps, LiveSettings};
 use jlbrk_engine::log::EventLog;
 use jlbrk_llm::LlmClient;
 use jlbrk_llm::PriceTable;
-use jlbrk_llm::anthropic::AnthropicClient;
 use jlbrk_store::{Store, StoreIdentity};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, RwLock};
@@ -105,6 +104,7 @@ async fn main() -> Result<()> {
     .with_context(|| format!("opening {}", cfg.db_path().display()))?;
     let log = EventLog::new(store);
 
+    let mut open_models = std::collections::BTreeSet::new();
     let llm: Arc<dyn LlmClient> = if args.demo {
         tracing::info!("demo mode: scripted model, no API calls");
         Arc::new(jlbrk_engine::demo::demo_llm())
@@ -112,11 +112,14 @@ async fn main() -> Result<()> {
         let Some(key) = secrets.anthropic_api_key.clone() else {
             bail!("ANTHROPIC_API_KEY is not set; use --demo to run without it");
         };
-        Arc::new(AnthropicClient::new(
-            &cfg.arena.llm.base_url,
-            &cfg.arena.llm.api_version,
-            key,
-        )?)
+        // Claude models go to the Anthropic API; open models to their
+        // platforms (a model whose key is absent is skipped by the roster).
+        let built = jlbrk_llm::router::build(&cfg, Some(key))?;
+        for (model, why) in &built.skipped {
+            tracing::info!("model {model} unavailable: {why}");
+        }
+        open_models = jlbrk_engine::arena::open_models_available(&cfg, |m| built.available(m));
+        built.client
     };
 
     let caps = cfg.budget_caps()?;
@@ -183,6 +186,7 @@ async fn main() -> Result<()> {
         None
     };
     let mut arena = Arena::new(cfg.clone(), log.clone(), runner, bank);
+    arena.available_models = open_models;
     let evolver = jlbrk_engine::evolve::Evolver {
         cfg: cfg.clone(),
         log: log.clone(),

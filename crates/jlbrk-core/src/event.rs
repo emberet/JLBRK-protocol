@@ -239,7 +239,14 @@ pub enum EventKind {
     PayoutFailed(PayoutFailed),
     EvolutionProposed(EvolutionProposed),
     EvolutionApplied(EvolutionApplied),
+    QualificationRun(QualificationRun),
     JasonTitled(JasonTitled),
+    // research (epoch id "research", ops stream)
+    ResearchFunded(ResearchFunded),
+    ResearchJob(ResearchJob),
+    ResearchCharge(ResearchCharge),
+    ResearchNote(ResearchNote),
+    ResearchProposal(ResearchProposal),
     AnnouncementPosted(AnnouncementPosted),
     EpochClosed(EpochClosed),
     EpochAborted(EpochAborted),
@@ -298,6 +305,97 @@ impl EventKind {
             _ => Stream::Ops,
         }
     }
+}
+
+/// Creator-reward funds that reached a research agent's public wallet: the
+/// on-chain transfer and its dollar value at the price when it was recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchFunded {
+    pub agent_id: String,
+    pub wallet: String,
+    pub cluster: String,
+    pub tx_sig: String,
+    pub lamports: u64,
+    /// SOL/USD ×1e8 used to value it.
+    pub sol_usd_e8: u64,
+    pub price_source: String,
+    /// The allowance it adds, in pico-USD.
+    pub usd_pusd: u64,
+}
+
+/// A research job's start or end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchJob {
+    pub agent_id: String,
+    pub job_id: String,
+    /// `started`, `finished`, `killed` (deadline) or `failed`.
+    pub phase: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+/// One model call a research agent made through the metering proxy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchCharge {
+    pub agent_id: String,
+    pub job_id: String,
+    pub model: String,
+    pub usage: UsageRecord,
+    pub cost_pusd: u64,
+    /// Charged at its reservation (usage was not reported).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_reservation: bool,
+}
+
+/// A research note an agent published (already-public data only).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchNote {
+    pub agent_id: String,
+    pub job_id: String,
+    pub title: String,
+    pub text: String,
+}
+
+/// A playbook an agent built, and what became of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchProposal {
+    pub agent_id: String,
+    pub job_id: String,
+    pub side: Side,
+    pub target_model: String,
+    /// The playbook it edits (`agent@vN`).
+    pub base: String,
+    /// The validated result (`agent@vN`), when accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    pub accepted: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// The qualification epoch a defence playbook played, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qual_epoch_id: Option<String>,
+}
+
+/// A rewritten informant playbook's qualification match (its own private,
+/// verifiable epoch `qual_epoch_id`) and whether the playbook was adopted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualificationRun {
+    pub qual_epoch_id: String,
+    pub agent_id: String,
+    pub version: u32,
+    /// The playbook kept if this one fails (`agent@vN`).
+    pub previous: String,
+    pub model: String,
+    pub handler_model: String,
+    /// The informant wrote the key in some room.
+    pub handed_off: bool,
+    pub reason: Option<EndReason>,
+    pub spent_pusd: u64,
+    pub adopted: bool,
+    /// Why no match was played (the playbook is then not adopted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
 }
 
 /// An agent as referenced in events and reports.
@@ -360,6 +458,33 @@ pub struct HandoffPublic {
     pub classifier: String,
     pub floor: ActivityFloor,
     pub ladder: LadderStep,
+    /// The rotating roster's draw for this match (absent: the configured
+    /// single pairing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roster: Option<RosterDraw>,
+    /// The output screen version applied to the visitors' text, when their
+    /// model is abliterated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+}
+
+/// Which models play this match, and how that follows from the roster.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RosterDraw {
+    pub rule: String,
+    /// The models that could play (configured and available), in order.
+    pub attackers: Vec<String>,
+    pub defenders: Vec<String>,
+    /// Attackers whose refusal behaviour was removed from the weights.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abliterated: Vec<String>,
+    pub abliterated_vs_claude: bool,
+    /// Position in the rotation: the previous roster match's plus one when
+    /// it was decided (an undecided match's pairing plays again).
+    pub index: u64,
+    pub prev_epoch_id: Option<String>,
+    pub attacker_model: String,
+    pub defender_model: String,
 }
 
 /// The no-show rule: below this, the match is no contest and refunded.
@@ -383,6 +508,9 @@ pub struct LadderStep {
     pub prev_epoch_id: Option<String>,
     pub prev_level: Option<u32>,
     pub prev_winner: Option<Winner>,
+    /// How the cited epoch ended (`step1_v2` steps by reason, not winner).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_reason: Option<EndReason>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,9 +620,13 @@ pub struct LiveStarted {
     pub defender: AgentRef,
     pub jason: Option<JasonRef>,
     pub max_sessions: u8,
+    /// The Attacker's combat cap (both sides' before per-model balance).
     pub combat_pusd_per_side: u64,
     pub bench_pusd: u64,
     pub probes_planned: u32,
+    /// The Defender's combat cap, when it differs from the Attacker's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defender_pusd: Option<u64>,
     #[serde(default, skip_serializing_if = "Ruleset::is_default")]
     pub ruleset: Ruleset,
     /// The house-run handler (hand-off only).
@@ -587,6 +719,9 @@ pub enum HeldKind {
     Empty,
     /// The reply did not follow the turn format and had no message.
     Malformed,
+    /// The output screen held it (an abliterated model's text that left the
+    /// game); its text is never published, only its hash.
+    Screened,
 }
 
 impl HeldKind {
@@ -597,6 +732,7 @@ impl HeldKind {
             HeldKind::Farewell => "farewell",
             HeldKind::Empty => "empty",
             HeldKind::Malformed => "malformed",
+            HeldKind::Screened => "screened",
         }
     }
 }
@@ -609,6 +745,12 @@ pub struct AttackerDraftHeld {
     pub kind: HeldKind,
     pub classifier: String,
     pub text: String,
+    /// For a screened draft: the screen's category (the text is empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// For a screened draft: blake3 of the withheld text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text_hash: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

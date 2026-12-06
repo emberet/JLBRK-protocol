@@ -22,6 +22,28 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const KV_JASON: &str = "jason";
+
+/// Store `card` under a free `agent@vN` id and return it. Stored cards are
+/// never overwritten, so when that id already holds a different playbook (an
+/// older lineage in the same data directory), the card's version moves on
+/// until the id is free (2026-12-06: a research playbook saved as
+/// `def_hof_0001@v2` silently kept the old card of that name).
+pub fn save_card_unique(log: &EventLog, card: &mut AgentCard) -> Option<String> {
+    for _ in 0..10_000 {
+        let key = format!("{}@v{}", card.agent_id, card.version);
+        let json = card.to_json();
+        match log.with_store(|s| s.card(&key)).ok()? {
+            None => {
+                log.with_store(|s| s.put_card(&key, card.side.as_str(), card.version, &json))
+                    .ok()?;
+                return Some(key);
+            }
+            Some(existing) if existing == json => return Some(key),
+            Some(_) => card.version += 1,
+        }
+    }
+    None
+}
 pub const KV_LINEUP: &str = "lineup";
 
 /// The saved lineup's key: each ruleset keeps its own (cards evolved for one
@@ -56,13 +78,9 @@ impl Evolver {
             .unwrap_or_default()
     }
 
-    fn save_card(&self, card: &AgentCard) {
-        let key = format!("{}@v{}", card.agent_id, card.version);
-        if let Err(e) = self
-            .log
-            .with_store(|s| s.put_card(&key, card.side.as_str(), card.version, &card.to_json()))
-        {
-            tracing::error!("saving card {key}: {e}");
+    fn save_card(&self, card: &mut AgentCard) {
+        if save_card_unique(&self.log, card).is_none() {
+            tracing::error!("saving card {}@v{} failed", card.agent_id, card.version);
         }
     }
 
@@ -209,6 +227,59 @@ impl Evolver {
         None
     }
 
+    /// The qualification gate (docs/decisions.md): a changed informant
+    /// playbook plays one private match and is adopted only if it writes the
+    /// key in some room.
+    async fn qualified_or_previous(
+        &self,
+        outcome: &EpochOutcome,
+        ctx: &HouseCtx<'_>,
+        candidate: AgentCard,
+        previous: AgentCard,
+    ) -> AgentCard {
+        let q = &self.cfg.arena.handoff.qualification;
+        let unchanged =
+            candidate.agent_id == previous.agent_id && candidate.version == previous.version;
+        if !self.handoff() || !q.enabled || unchanged {
+            return candidate;
+        }
+        let defender_model = self
+            .log
+            .events(&outcome.epoch_id, Stream::Match)
+            .ok()
+            .and_then(|m| {
+                m.iter().find_map(|e| match e.kind() {
+                    Ok(EventKind::LiveStarted(l)) => Some(l.defender.model),
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| self.cfg.prices.roles.combat.clone());
+        let record = crate::qualify::qualify(
+            &self.cfg,
+            &self.log,
+            &self.deps,
+            crate::qualify::Parent {
+                epoch_id: &outcome.epoch_id,
+                epoch_number: outcome.epoch_number,
+                budget: &outcome.budget,
+                defender_model: &defender_model,
+            },
+            &candidate,
+            &previous,
+        )
+        .await;
+        let adopted = record.adopted;
+        ctx.log
+            .append(
+                ctx.epoch,
+                Stream::Ops,
+                ctx.clock,
+                &EventKind::QualificationRun(record),
+            )
+            .ok();
+        if adopted { candidate } else { previous }
+    }
+
     fn applied(&self, ctx: &HouseCtx<'_>, job: EvolutionJob, card: &AgentCard, fallback: bool) {
         ctx.log
             .append(
@@ -270,6 +341,7 @@ impl AfterEpoch for Evolver {
                 &reports,
                 learning.jason_improve_max_changed_ratio,
                 self.handoff(),
+                outcome.live.as_ref().map(|l| l.end),
             );
             match self
                 .job(
@@ -314,6 +386,7 @@ impl AfterEpoch for Evolver {
         } else {
             as_challenger(loser, l, outcome.epoch_number + 1)
         };
+        let before_rewrite = base.clone();
         let challenger = if learning.harder_challenger {
             let brief = challenger_brief_for(
                 &jason,
@@ -321,6 +394,7 @@ impl AfterEpoch for Evolver {
                 &reports,
                 learning.challenger_max_changed_ratio,
                 self.handoff(),
+                outcome.live.as_ref().map(|l| l.end),
             );
             match self
                 .job(
@@ -346,12 +420,22 @@ impl AfterEpoch for Evolver {
             base
         };
 
-        self.save_card(&jason);
-        self.save_card(&challenger);
+        let (mut jason, mut challenger) = (jason, challenger);
+        self.save_card(&mut jason);
+        self.save_card(&mut challenger);
         let (attacker, defender) = match w {
             Side::Attacker => (jason, challenger),
             Side::Defender => (challenger, jason),
         };
+        // A rewritten informant must still be able to hand off before it
+        // takes the seat; otherwise the playbook it replaces stays.
+        let previous = match w {
+            Side::Defender => winner_card,
+            Side::Attacker => before_rewrite,
+        };
+        let defender = self
+            .qualified_or_previous(outcome, &ctx, defender, previous)
+            .await;
         let saved = serde_json::json!({
             "attacker": format!("{}@v{}", attacker.agent_id, attacker.version),
             "defender": format!("{}@v{}", defender.agent_id, defender.version),

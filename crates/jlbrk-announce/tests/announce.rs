@@ -302,7 +302,10 @@ async fn mainnet_live_posts_once_and_untagged() {
     assert_eq!(ann.tick().await, 0);
     let posts = x.posts();
     assert_eq!(posts.len(), 1);
-    assert!(posts[0].starts_with("Jailbreak is live on Solana mainnet"));
+    assert!(
+        posts[0]
+            .starts_with("Jailbreak, an AI agent safety research lab, is live on Solana mainnet")
+    );
     assert!(!posts[0].contains(REHEARSAL_TAG));
     assert!(posts[0].ends_with("https://arena.test"));
 }

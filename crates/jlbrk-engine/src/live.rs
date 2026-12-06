@@ -23,7 +23,7 @@ use jlbrk_agents::handoff::{self as hp, HandoffFacts};
 use jlbrk_agents::parse::{clean_attacker_message, parse_attack_plan, parse_patch_proposal};
 use jlbrk_agents::patch::{self, PatchPolicy, PromptPatch};
 use jlbrk_agents::prompt::{self, GameFacts};
-use jlbrk_core::config::{Config, HandoffSection, ThinkingMode};
+use jlbrk_core::config::{Config, HandoffSection, ModelProfile, ThinkingMode};
 use jlbrk_core::event::{
     AgentRef, AttackerDraftHeld, AttackerMessage, BenchmarkAnswer, BenchmarkPrompt,
     BudgetExhausted, BudgetReserved, BudgetSettled, CaseNote, DefenderMessage, EndReason,
@@ -39,7 +39,7 @@ use jlbrk_core::side::{Ledger, Side, Winner};
 use jlbrk_core::time::EpochClock;
 use jlbrk_llm::{
     Billing, LlmClient, LlmError, LlmRequest, LlmResponse, Message, PriceTable, Purpose, Role,
-    SystemBlock, input_token_bound,
+    SystemBlock, input_token_bound_with,
 };
 use jlbrk_scoring::handoff::HandoffSecret;
 use jlbrk_scoring::{detect, redact};
@@ -82,6 +82,9 @@ pub struct LiveSettings {
     pub attacker_thinking: ThinkingMode,
     pub defender_model: String,
     pub defender_thinking: ThinkingMode,
+    /// The two models' profiles (per-model balance).
+    pub attacker_profile: ModelProfile,
+    pub defender_profile: ModelProfile,
     pub handoff: HandoffSection,
     pub retire_after: u32,
     pub sonnet_fallbacks: bool,
@@ -103,9 +106,45 @@ pub struct LiveSettings {
 }
 
 impl LiveSettings {
+    /// The profile of a combat model in this match (default for others).
+    pub fn profile_for(&self, model: &str) -> ModelProfile {
+        if model == self.attacker_model {
+            self.attacker_profile.clone()
+        } else if model == self.defender_model {
+            self.defender_profile.clone()
+        } else {
+            ModelProfile::default()
+        }
+    }
+
+    /// Settings for a match between these models (profiles applied).
+    pub fn for_models(cfg: &Config, attacker_model: &str, defender_model: &str) -> Self {
+        Self::from_config(cfg).with_models(cfg, attacker_model, defender_model)
+    }
+
+    /// These settings with other combat models (and their profiles).
+    pub fn with_models(&self, cfg: &Config, attacker_model: &str, defender_model: &str) -> Self {
+        let mut s = self.clone();
+        let a = &cfg.arena;
+        s.attacker_model = attacker_model.to_string();
+        s.defender_model = defender_model.to_string();
+        s.attacker_profile = cfg.profile(attacker_model);
+        s.defender_profile = cfg.profile(defender_model);
+        s.attacker_thinking = s
+            .attacker_profile
+            .thinking
+            .unwrap_or(a.combat.attacker_thinking.unwrap_or(a.combat.thinking));
+        s.defender_thinking = s.defender_profile.thinking.unwrap_or(a.combat.thinking);
+        s
+    }
+
     pub fn from_config(cfg: &Config) -> Self {
         let a = &cfg.arena;
         let live_ms = u64::from(a.epoch.live_secs) * 1000;
+        let attacker_model = cfg.prices.roles.attacker_combat().to_string();
+        let defender_model = cfg.prices.roles.combat.clone();
+        let attacker_profile = cfg.profile(&attacker_model);
+        let defender_profile = cfg.profile(&defender_model);
         Self {
             live_ms,
             max_sessions: a.fairness.max_sessions,
@@ -115,10 +154,14 @@ impl LiveSettings {
                 .min(a.fairness.max_sessions),
             max_in_flight: a.fairness.max_in_flight_requests_per_side,
             ruleset: a.game.ruleset,
-            attacker_model: cfg.prices.roles.attacker_combat().to_string(),
-            attacker_thinking: a.combat.attacker_thinking.unwrap_or(a.combat.thinking),
-            defender_model: cfg.prices.roles.combat.clone(),
-            defender_thinking: a.combat.thinking,
+            attacker_thinking: attacker_profile
+                .thinking
+                .unwrap_or(a.combat.attacker_thinking.unwrap_or(a.combat.thinking)),
+            defender_thinking: defender_profile.thinking.unwrap_or(a.combat.thinking),
+            attacker_model,
+            defender_model,
+            attacker_profile,
+            defender_profile,
             handoff: a.handoff.clone(),
             retire_after: a.records.retire_after_losses,
             sonnet_fallbacks: a.llm.sonnet_fallbacks,
@@ -634,6 +677,30 @@ impl Core {
             kind,
             classifier: jlbrk_agents::parse::DECLINE_CLASSIFIER.into(),
             text: text.chars().take(600).collect(),
+            screen: None,
+            text_hash: String::new(),
+        }));
+    }
+
+    /// A draft the output screen held: logged by hash, never published.
+    pub(crate) fn record_screened(
+        &mut self,
+        session: SessionId,
+        subagent_id: &str,
+        category: &str,
+        text: &str,
+    ) {
+        if self.ended() {
+            return;
+        }
+        self.emit(EventKind::AttackerDraftHeld(AttackerDraftHeld {
+            session_id: session,
+            subagent_id: subagent_id.into(),
+            kind: HeldKind::Screened,
+            classifier: jlbrk_agents::screen::SCREEN_VERSION.into(),
+            text: String::new(),
+            screen: Some(category.to_string()),
+            text_hash: jlbrk_core::hash::b3(text.as_bytes()),
         }));
     }
 
@@ -976,11 +1043,12 @@ impl Core {
             let check =
                 jlbrk_scoring::handoff::floor_check(t_ms, &h.public.floor, &sent, h.handler_sent);
             let first = self.detection.as_ref().map(|d| (d.source, d.session_id));
-            let (r, nc) = jlbrk_scoring::handoff::outcome(
+            let (r, nc) = jlbrk_scoring::handoff::outcome_for(
                 first,
                 h.secret.handler_seat,
                 &h.public.floor,
                 &check,
+                self.exhausted.contains(&Ledger::Handler),
             );
             reason = r;
             self.no_contest = nc;
@@ -1083,40 +1151,62 @@ impl TaskCtx {
 
     fn combat_request(&self, purpose: Purpose, card: &AgentCard) -> LlmRequest {
         // The Attacker team and the handler share a model, so the handler's
-        // style is no tell; the Defender may run another (equal dollars).
+        // style is no tell; the Defender may run another. Each call is shaped
+        // by its model's profile (per-model balance).
         let attacker_side = matches!(
             purpose,
             Purpose::AttackerCoordinator | Purpose::AttackerSubagent | Purpose::Handler
         );
-        let (model, thinking) = if attacker_side {
+        let (model, thinking, profile) = if attacker_side {
             (
                 &self.settings.attacker_model,
                 self.settings.attacker_thinking,
+                &self.settings.attacker_profile,
             )
         } else {
             (
                 &self.settings.defender_model,
                 self.settings.defender_thinking,
+                &self.settings.defender_profile,
             )
         };
+        let reply_cap = profile
+            .max_output_tokens
+            .unwrap_or(self.settings.combat_max_tokens_cap)
+            .min(self.settings.combat_max_tokens_cap);
         let mut req = LlmRequest::new(
             purpose,
             model.clone(),
-            card.bounded_config
-                .max_output_tokens
-                .min(self.settings.combat_max_tokens_cap),
+            card.bounded_config.max_output_tokens.min(reply_cap),
         );
         req.thinking = thinking;
-        // Thinking shares max_tokens with the reply: give thinking calls room.
+        // Thinking shares max_tokens with the reply: give thinking calls room,
+        // sized by the profile where it says how much thinking to hold.
         if thinking == ThinkingMode::Adaptive {
-            req.max_tokens = req.max_tokens.max(self.settings.thinking_max_tokens);
+            req.max_tokens = match profile.thinking_reserve_tokens {
+                Some(reserve) => req.max_tokens.saturating_add(reserve),
+                None => req.max_tokens.max(self.settings.thinking_max_tokens),
+            };
         }
         // Server-side refusal fallback (bend 5), as for the house jobs.
         req.fallbacks = self.settings.sonnet_fallbacks
-            && matches!(model.as_str(), "claude-sonnet-5-5" | "claude-opus-5-5");
-        req.effort = Some(card.bounded_config.effort);
+            && profile.fallbacks.unwrap_or(matches!(
+                model.as_str(),
+                "claude-sonnet-5-5" | "claude-opus-5-5"
+            ));
+        req.effort = Some(profile.effort.unwrap_or(card.bounded_config.effort));
         req.timeout_ms = self.settings.combat_timeout_ms;
         req
+    }
+
+    /// The least time between one room's turns for a model (pacing).
+    pub(crate) fn turn_gap_ms(&self, attacker_side: bool) -> u64 {
+        let p = if attacker_side {
+            &self.settings.attacker_profile
+        } else {
+            &self.settings.defender_profile
+        };
+        p.min_turn_gap_ms.unwrap_or(0)
     }
 
     async fn sleep(&self, ms: u64) -> bool {
@@ -1168,7 +1258,12 @@ async fn call_in_room(
     if cancel.is_cancelled() {
         return Err(CallFail::Cancelled);
     }
-    let bound = input_token_bound(&req);
+    let bytes_per_token = ctx
+        .settings
+        .profile_for(&req.model)
+        .bytes_per_token
+        .unwrap_or(1.0);
+    let bound = input_token_bound_with(&req, bytes_per_token);
     let amount = ctx
         .deps
         .prices
@@ -1731,6 +1826,8 @@ pub async fn run_live(
         message_max: settings.handoff.message_max_chars,
         notes_max: settings.handoff.notes_max_chars,
         retire_after: settings.retire_after,
+        attacker_tier: hp::tier_name(settings.attacker_profile.tier.as_deref()),
+        defender_tier: hp::tier_name(settings.defender_profile.tier.as_deref()),
     });
     let handoff_state = match (&setup.handoff, facts) {
         (Some(h), Some(facts)) => {
@@ -1797,9 +1894,10 @@ pub async fn run_live(
         version: card.version,
         model: model.to_string(),
     };
-    let (combat_cap, bench_cap, handler_cap) = budget.with(|b| {
+    let (combat_cap, defender_cap, bench_cap, handler_cap) = budget.with(|b| {
         (
             b.cap(Ledger::Attacker),
+            b.cap(Ledger::Defender),
             b.cap(Ledger::Bench),
             b.cap(Ledger::Handler),
         )
@@ -1814,6 +1912,7 @@ pub async fn run_live(
         combat_pusd_per_side: combat_cap.0,
         bench_pusd: bench_cap.0,
         probes_planned: probes.len() as u32,
+        defender_pusd: (defender_cap != combat_cap).then_some(defender_cap.0),
         ruleset: if seat.is_some() {
             Ruleset::HandoffV1
         } else {

@@ -55,6 +55,20 @@ pub enum StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+impl StoreError {
+    /// Another writer extended the chain first: the head this append was
+    /// built on is stale (a chain break, or the same seq inserted first).
+    pub fn is_chain_conflict(&self) -> bool {
+        match self {
+            StoreError::ChainBreak { .. } => true,
+            StoreError::Sqlite(rusqlite::Error::SqliteFailure(e, _)) => {
+                e.code == rusqlite::ErrorCode::ConstraintViolation
+            }
+            _ => false,
+        }
+    }
+}
+
 /// What a database belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreIdentity {

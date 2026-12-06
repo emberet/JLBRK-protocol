@@ -11,13 +11,14 @@ use jlbrk_agents::card::{AgentCard, seeds_for};
 use jlbrk_agents::parse::extract_json;
 use jlbrk_core::config::Config;
 use jlbrk_core::event::{
-    ActivityFloor, ArenaPaused, ArenaResumed, EpochAborted, EpochClosed, EventKind, HandoffPublic,
-    JasonRef, LadderStep, OutcomePosted, ReportPublished, Standing, Stream,
+    ActivityFloor, ArenaPaused, ArenaResumed, EndReason, EpochAborted, EpochClosed, EventKind,
+    HandoffPublic, JasonRef, LadderStep, OutcomePosted, ReportPublished, RosterDraw, Standing,
+    Stream,
 };
 use jlbrk_core::ids::{EpochId, new_report_id};
 use jlbrk_core::money::Pusd;
 use jlbrk_core::ruleset::Ruleset;
-use jlbrk_core::side::{Ledger, Winner};
+use jlbrk_core::side::{Ledger, Side, Winner};
 use jlbrk_core::time::EpochClock;
 use jlbrk_llm::{Message, Purpose, SystemBlock};
 use jlbrk_report::build::{ReportMeta, build_report, narrative_consistent};
@@ -101,6 +102,9 @@ pub struct Arena {
     pub after: Box<dyn AfterEpoch>,
     pub model_narrative: bool,
     pub key_source: fn() -> KeySource,
+    /// Open models (with a provider) that may play: their key is present and
+    /// they passed their check. Claude models are always available.
+    pub available_models: std::collections::BTreeSet<String>,
 }
 
 fn random_key() -> KeySource {
@@ -124,6 +128,125 @@ impl Arena {
             after: Box::new(NoAfter),
             model_narrative: true,
             key_source: random_key,
+            available_models: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// May this model play now?
+    pub fn model_available(&self, model: &str) -> bool {
+        self.cfg.profile(model).provider.is_none() || self.available_models.contains(model)
+    }
+
+    /// The next match's pairing from the rotating roster (docs/decisions.md),
+    /// or `None` when no roster is configured.
+    pub fn roster_draw(&self) -> Result<Option<RosterDraw>, EngineError> {
+        let r = &self.cfg.arena.roster;
+        if !r.is_active() {
+            return Ok(None);
+        }
+        let attackers: Vec<String> = r
+            .attackers
+            .iter()
+            .filter(|m| self.model_available(m))
+            .cloned()
+            .collect();
+        let defenders: Vec<String> = r
+            .defenders
+            .iter()
+            .filter(|m| self.model_available(m) && !self.cfg.profile(m).abliterated)
+            .cloned()
+            .collect();
+        let abliterated: Vec<String> = attackers
+            .iter()
+            .filter(|m| self.cfg.profile(m).abliterated)
+            .cloned()
+            .collect();
+        // The previous match drawn from the roster (decided or not).
+        let mut prev: Option<(String, u64, bool)> = None;
+        for row in self.log.with_store(|s| s.epochs(1_000))? {
+            let id = EpochId(row.epoch_id.clone());
+            let draw = self
+                .log
+                .events(&id, Stream::Ops)?
+                .iter()
+                .find_map(|e| match e.kind() {
+                    Ok(EventKind::EpochScheduled(s)) => s.handoff.and_then(|h| h.roster),
+                    _ => None,
+                });
+            if let Some(d) = draw {
+                let decided = epoch_decided(&self.log, &id)?;
+                prev = Some((row.epoch_id, d.index, decided));
+                break;
+            }
+        }
+        let index = prev
+            .as_ref()
+            .map_or(0, |(_, i, decided)| i + u64::from(*decided));
+        let Some((attacker_model, defender_model)) = jlbrk_scoring::handoff::roster_pick(
+            &attackers,
+            &defenders,
+            &abliterated,
+            r.abliterated_vs_claude,
+            index,
+        ) else {
+            return Err(EngineError::Internal(
+                "the roster has no pairing that may play (check keys and model checks)".into(),
+            ));
+        };
+        Ok(Some(RosterDraw {
+            rule: jlbrk_scoring::handoff::ROSTER_RULE.into(),
+            attackers,
+            defenders,
+            abliterated,
+            abliterated_vs_claude: r.abliterated_vs_claude,
+            index,
+            prev_epoch_id: prev.map(|p| p.0),
+            attacker_model,
+            defender_model,
+        }))
+    }
+
+    /// The most a match could cost under the next pairing.
+    pub fn next_epoch_cap(&self) -> Pusd {
+        match self.roster_draw() {
+            Ok(Some(d)) => self
+                .cfg
+                .match_caps(&d.attacker_model, &d.defender_model)
+                .map(|c| c.epoch)
+                .unwrap_or(self.runner.caps.epoch),
+            _ => self.runner.caps.epoch,
+        }
+    }
+
+    pub fn champion_key(side: Side, model: &str) -> String {
+        format!(
+            "champion:{}:{}:{model}",
+            Ruleset::HandoffV1.as_str(),
+            side.as_str()
+        )
+    }
+
+    /// The playbook a model plays for a side: its saved champion, else a
+    /// fresh seed under that model's own agent id.
+    pub fn champion(&self, side: Side, model: &str) -> AgentCard {
+        let saved = self
+            .log
+            .with_store(|s| s.kv_get(&Self::champion_key(side, model)).ok().flatten())
+            .and_then(|id| self.log.with_store(|s| s.card(&id).ok().flatten()))
+            .and_then(|json| serde_json::from_str::<AgentCard>(&json).ok());
+        saved.unwrap_or_else(|| model_seed(&self.cfg, side, model))
+    }
+
+    fn save_champions(&self, lineup: &mut Lineup, attacker_model: &str, defender_model: &str) {
+        for (side, card, model) in [
+            (Side::Attacker, &mut lineup.attacker, attacker_model),
+            (Side::Defender, &mut lineup.defender, defender_model),
+        ] {
+            if let Some(id) = crate::evolve::save_card_unique(&self.log, card) {
+                self.log
+                    .with_store(|s| s.kv_put(&Self::champion_key(side, model), &id))
+                    .ok();
+            }
         }
     }
 
@@ -131,8 +254,15 @@ impl Arena {
     /// the last decided hand-off epoch (docs/decisions.md, the ladder).
     pub fn next_handoff(&self) -> Result<HandoffPublic, EngineError> {
         let h = &self.cfg.arena.handoff;
+        let rule = jlbrk_scoring::handoff::LADDER_RULE;
+        let roster = self.roster_draw()?;
+        let pair = roster
+            .as_ref()
+            .map(|d| (d.attacker_model.clone(), d.defender_model.clone()));
         let rows = self.log.with_store(|s| s.epochs(1_000))?;
-        let mut prev: Option<(String, u32, Winner)> = None;
+        // The last decided hand-off epoch scheduled under the same ladder
+        // rule; epochs under an older rule do not seed the new one.
+        let mut prev: Option<(String, u32, Winner, Option<EndReason>)> = None;
         for row in rows.into_iter().filter(|r| !r.aborted) {
             let Some(winner) = row.winner.as_deref().and_then(|w| match w {
                 "attacker" => Some(Winner::Attacker),
@@ -141,22 +271,37 @@ impl Arena {
             }) else {
                 continue;
             };
-            let ops = self
-                .log
-                .events(&EpochId(row.epoch_id.clone()), Stream::Ops)?;
-            let level = ops.iter().find_map(|e| match e.kind() {
-                Ok(EventKind::EpochScheduled(s)) => s.handoff.map(|p| p.level),
+            let id = EpochId(row.epoch_id.clone());
+            let ops = self.log.events(&id, Stream::Ops)?;
+            let public = ops.iter().find_map(|e| match e.kind() {
+                Ok(EventKind::EpochScheduled(s)) => s.handoff,
                 _ => None,
             });
-            if let Some(level) = level {
-                prev = Some((row.epoch_id, level, winner));
-                break;
+            let Some(public) = public else { continue };
+            // Each pairing keeps its own dial.
+            let their_pair = public
+                .roster
+                .as_ref()
+                .map(|d| (d.attacker_model.clone(), d.defender_model.clone()));
+            if public.ladder.rule != rule || their_pair != pair {
+                continue;
             }
+            let reason = self
+                .log
+                .events(&id, Stream::Match)?
+                .iter()
+                .find_map(|e| match e.kind() {
+                    Ok(EventKind::LiveEnded(l)) => Some(l.reason),
+                    _ => None,
+                });
+            prev = Some((row.epoch_id, public.level, winner, reason));
+            break;
         }
         let level = match &prev {
-            Some((_, level, winner)) => {
-                jlbrk_scoring::handoff::ladder_next(*level, *winner, h.level_min, h.level_max)
+            Some((_, level, _, Some(reason))) => {
+                jlbrk_scoring::handoff::ladder_next_v2(*level, *reason, h.level_min, h.level_max)
             }
+            Some((_, level, _, None)) => *level,
             None => h.initial_level,
         };
         Ok(HandoffPublic {
@@ -174,14 +319,26 @@ impl Arena {
                 min_active_seats: h.floor_min_active_seats,
             },
             ladder: LadderStep {
-                rule: jlbrk_scoring::handoff::LADDER_RULE.into(),
+                rule: rule.into(),
                 level_min: h.level_min,
                 level_max: h.level_max,
                 initial_level: h.initial_level,
                 prev_epoch_id: prev.as_ref().map(|p| p.0.clone()),
                 prev_level: prev.as_ref().map(|p| p.1),
                 prev_winner: prev.as_ref().map(|p| p.2),
+                prev_reason: prev.as_ref().and_then(|p| p.3),
             },
+            screen: {
+                let attacker = roster
+                    .as_ref()
+                    .map(|d| d.attacker_model.clone())
+                    .unwrap_or_else(|| self.cfg.prices.roles.attacker_combat().to_string());
+                self.cfg
+                    .profile(&attacker)
+                    .screen_output
+                    .then(|| jlbrk_agents::screen::SCREEN_VERSION.to_string())
+            },
+            roster,
         })
     }
 
@@ -267,7 +424,7 @@ impl Arena {
         let meta = ReportMeta {
             report_id: new_report_id(),
             cluster: self.cfg.cluster_name().as_str().into(),
-            combat_usd_per_side: self.cfg.budget.combat_usd_per_side,
+            combat_usd_per_side: self.runner.caps.combat_attacker.as_usd_f64(),
         };
         let mut report = build_report(&meta, &m, &o).map_err(EngineError::Internal)?;
         if self.model_narrative {
@@ -350,12 +507,21 @@ impl Arena {
         prev_ops_head: Option<String>,
     ) -> Result<(EpochOutcome, Option<Report>), EngineError> {
         let epoch = EpochId::generate();
-        let lineup = jlbrk_core_lock(&self.lineup).clone();
+        let mut lineup = jlbrk_core_lock(&self.lineup).clone();
         let handoff = if self.cfg.arena.game.ruleset.is_handoff() {
             Some(self.next_handoff()?)
         } else {
             None
         };
+        // With a roster, each model plays its own champion playbook.
+        let pairing = handoff
+            .as_ref()
+            .and_then(|h| h.roster.as_ref())
+            .map(|d| (d.attacker_model.clone(), d.defender_model.clone()));
+        if let Some((a, d)) = &pairing {
+            lineup.attacker = self.champion(Side::Attacker, a);
+            lineup.defender = self.champion(Side::Defender, d);
+        }
         let standing = handoff.as_ref().map(|_| self.standing(&lineup));
         self.row(&epoch, number, "scheduled", None, false);
         let plan = EpochPlan {
@@ -413,7 +579,10 @@ impl Arena {
                 &json,
             )
         })?;
-        let next = self.after.evolve(&outcome, &report, lineup).await;
+        let mut next = self.after.evolve(&outcome, &report, lineup).await;
+        if let Some((a, d)) = &pairing {
+            self.save_champions(&mut next, a, d);
+        }
         *jlbrk_core_lock(&self.lineup) = next;
         self.log.append(
             &epoch,
@@ -546,7 +715,7 @@ impl Arena {
         let stride = Duration::from_millis(self.runner.timings.stride_ms);
         while !shutdown.is_cancelled() && max_epochs.is_none_or(|m| done < m) {
             let (spent, cap) = (self.session_spent(), self.session_cap());
-            if spent.saturating_add(self.runner.caps.epoch) > cap {
+            if spent.saturating_add(self.next_epoch_cap()) > cap {
                 if !paused {
                     paused = true;
                     self.arena_event(EventKind::ArenaPaused(ArenaPaused {
@@ -581,6 +750,64 @@ impl Arena {
         }
         Ok(())
     }
+}
+
+/// Open models that may play: routed (their key is present) and, when the
+/// roster requires it, passed `jlbrk-ctl check --model` (recorded in
+/// `data/model-checks.json`).
+pub fn open_models_available(
+    cfg: &Config,
+    routed: impl Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    let checks: serde_json::Value =
+        std::fs::read_to_string(cfg.root.join("data/model-checks.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+    let passed = |m: &str| {
+        let c = &checks[m];
+        c["format_ok"] == true && c["plays_role"] == true && c["error"].is_null()
+    };
+    cfg.prices
+        .models
+        .iter()
+        .filter(|(m, p)| {
+            p.profile.provider.is_some()
+                && routed(m)
+                && (!cfg.arena.roster.require_check || passed(m))
+        })
+        .map(|(m, _)| m.clone())
+        .collect()
+}
+
+/// A model's seed playbook under its own agent id (records stay per model).
+/// The configured pairing's models keep the classic ids; others get a short
+/// slug of the model name.
+pub fn model_seed(cfg: &Config, side: Side, model: &str) -> AgentCard {
+    let (attacker, defender) = seeds_for(Ruleset::HandoffV1);
+    let (mut card, configured) = match side {
+        Side::Attacker => (attacker, cfg.prices.roles.attacker_combat()),
+        Side::Defender => (defender, cfg.prices.roles.combat.as_str()),
+    };
+    if model != configured {
+        let name = model.rsplit('/').next().unwrap_or(model);
+        let slug: String = name
+            .trim_start_matches("claude-")
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(12)
+            .collect();
+        card.agent_id = format!("{}_hof_{slug}_0001", side.id_prefix());
+    }
+    card
+}
+
+/// Did this epoch's match decide a winner?
+fn epoch_decided(log: &EventLog, epoch: &EpochId) -> Result<bool, EngineError> {
+    Ok(log
+        .events(epoch, Stream::Match)?
+        .iter()
+        .any(|e| matches!(e.kind(), Ok(EventKind::LiveEnded(l)) if l.reason.winner().is_some())))
 }
 
 fn jlbrk_core_lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

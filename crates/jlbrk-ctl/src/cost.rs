@@ -86,7 +86,8 @@ pub fn epoch_cost(store: &Store, epoch_id: &str, number: u64, aborted: bool) -> 
 
 fn cap_of(caps: &BudgetCaps, ledger: &str) -> Option<Pusd> {
     match ledger {
-        "attacker" | "defender" => Some(caps.combat_per_side),
+        "attacker" => Some(caps.combat_attacker),
+        "defender" => Some(caps.combat_defender),
         "bench" => Some(caps.bench),
         "judge" => Some(caps.judge),
         "evolution" => Some(caps.evolution),

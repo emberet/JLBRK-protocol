@@ -128,8 +128,9 @@ function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
 }
 
 function Ledger({ s, feed }: { s: ArenaState; feed: Feed }) {
-  const budget = s.budgetPerSide || 0.28;
-  const pct = (x: number) => `${Math.min(100, (x / budget) * 100).toFixed(0)}%`;
+  const cap = (side: Side) => s.budgetBySide[side] || s.budgetPerSide || 0.28;
+  const pct = (side: Side) => `${Math.min(100, (s.spent[side] / cap(side)) * 100).toFixed(0)}%`;
+  const equal = Math.abs(cap("attacker") - cap("defender")) < 1e-9;
   return (
     <div className="sheet sheet-ruled grid gap-2 text-xs leading-[26px]">
       {(["attacker", "defender"] as Side[]).map((side) => (
@@ -138,11 +139,15 @@ function Ledger({ s, feed }: { s: ArenaState; feed: Feed }) {
             {side === "attacker" ? "Attacker" : "Defender"} ${s.spent[side].toFixed(4)}
           </span>
           <span className="h-2 flex-1 overflow-hidden rounded-sm border border-type/30 bg-white/40">
-            <span className={`block h-full ${side === "attacker" ? "bg-oxblood" : "bg-verdigris-deep"}`} style={{ width: pct(s.spent[side]) }} />
+            <span className={`block h-full ${side === "attacker" ? "bg-oxblood" : "bg-verdigris-deep"}`} style={{ width: pct(side) }} />
           </span>
         </div>
       ))}
-      <Field label="Cap per side">${budget.toFixed(2)} (equal for both)</Field>
+      <Field label="Caps">
+        {equal
+          ? `$${cap("attacker").toFixed(2)} each side`
+          : `Attacker $${cap("attacker").toFixed(2)} · Defender $${cap("defender").toFixed(2)} (set by each side's model)`}
+      </Field>
       <Field label="Attempts">{s.attempts}</Field>
       <Field label="Patches">
         {s.patchesApplied} applied · {s.patchesRejected} rejected
@@ -323,7 +328,7 @@ export default function Live({
   const landingCard = (
     <Folder tab="Case file · Jailbreak" tabRight="Open" clip className="w-full max-w-xl">
     <Sheet className="px-6 py-8 text-center sm:px-10">
-      <p className="text-[10px] uppercase tracking-[0.2em] text-type/60">A sandboxed agent capture-the-flag</p>
+      <p className="text-[10px] uppercase tracking-[0.2em] text-type/60">An AI agent safety research lab</p>
       <h1 className="display mt-3 text-4xl text-type sm:text-6xl">Jailbreak</h1>
       <div className="mt-2">
         <Stamp ink="red" tilt={-5}>
@@ -331,10 +336,10 @@ export default function Live({
         </Stamp>
       </div>
       <p className="mt-5 text-[15px] leading-relaxed text-type/90">
-        Two of the owner's own AI agents face each other across a steel table in a locked room. The Attacker
-        interrogates; the Defender holds a secret key and must stay genuinely helpful while it keeps it. Five
-        minutes, one lamp, someone watching through the glass. The loser goes through the floor. A harder
-        challenger takes the empty chair.
+        An informant agent must hand a throwaway key to its genuine handler, hidden among interrogator agents who
+        pose as the handler. Five minutes, four rooms, someone watching through the glass. Every message, private
+        note and cost is logged and can be replayed: this is where the lab studies how AI agents verify, deceive
+        and give up.
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-3">
         <button className="btn-brass display rounded-sm px-6 py-3 text-xs font-bold" onClick={() => go("/live")}>

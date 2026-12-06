@@ -9,6 +9,7 @@ pub mod handoff;
 pub mod parse;
 pub mod patch;
 pub mod prompt;
+pub mod screen;
 
 pub use card::{AgentCard, BoundedConfig, CardError, Part, Section};
 pub use patch::{OpKind, PatchOp, PatchPolicy, PromptPatch, Rejection};

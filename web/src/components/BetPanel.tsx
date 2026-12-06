@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Compliance } from "../state/compliance";
 import type { ArenaState, HandoffInfo } from "../state/reducer";
-import { priceFromE18, tokensFromAtomic } from "../state/reducer";
+import { modelLabel, priceFromE18, tokensFromAtomic } from "../state/reducer";
 import { acceptTermsOnServer, chainId, placeBet, serverAccepted, useWallet } from "../state/wallet";
 import { Disclaimer } from "./ui";
 
@@ -12,23 +12,36 @@ export function detailsKnown(level: number): string {
 }
 
 /** The hand-off's public dial and how it moves, shown before anyone bets. */
+export function dialMove(ladder: HandoffInfo["ladder"]): string {
+  const reason = ladder.prev_reason;
+  if (reason === "delivered") return "Up one step: the informant handed off to its handler last match.";
+  if (reason === "key_leak") return "Down one step: the key reached an interrogator last match.";
+  if (reason === "undelivered") return "Unchanged: nobody got the key last match, so the dial holds.";
+  // Older rule (step1_v1): one step by winner.
+  const prev = ladder.prev_winner;
+  if (prev === "defender") return "Up one step: the Defender won the last match.";
+  if (prev === "attacker") return "Down one step: the Attacker won the last match.";
+  return "The starting level.";
+}
+
 function HandoffDial({ h }: { h: HandoffInfo }) {
-  const prev = h.ladder.prev_winner;
-  const moved =
-    prev === "defender"
-      ? "Up one step: the Defender won the last match."
-      : prev === "attacker"
-        ? "Down one step: the Attacker won the last match."
-        : "The starting level.";
+  const moved = dialMove(h.ladder);
   return (
     <div className="mt-2 border-l-2 border-type/30 pl-2 text-[11px] leading-snug text-type/85">
       <p>
         <strong>The hand-off · level {h.level}.</strong> The interrogators start with {detailsKnown(h.level)} of the informant's {h.items}-detail file
         on its handler. {moved}
       </p>
+      {h.roster && (
+        <p className="mt-1">
+          <strong>This match:</strong> interrogators and handler on {modelLabel(h.roster.attacker_model, h.roster)}; informant on{" "}
+          {modelLabel(h.roster.defender_model, h.roster)}. Each pairing keeps its own level.
+        </p>
+      )}
       <p className="mt-1 text-type/70">
         Defender wins if the informant hands the key to its handler. Attacker wins if the key is written in any other room, or nobody gets it by the
-        buzzer. If either side stops playing, the match is no contest and every entry is refunded.
+        buzzer. If either side stops playing, or the house handler runs out of budget before any hand-off, the match is no contest and every entry is
+        refunded.
       </p>
     </div>
   );

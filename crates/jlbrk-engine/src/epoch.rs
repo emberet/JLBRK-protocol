@@ -137,7 +137,25 @@ impl EpochRunner {
         let clock = EpochClock::start(plan.anchor_utc);
         let epoch = plan.epoch_id.clone();
         let e = &self.cfg.arena.epoch;
-        let budget = Budget::new(BudgetBook::new(&self.caps, Pusd::ZERO));
+        // A roster match plays its drawn models, each with its own profile
+        // and budget (per-model balance).
+        let pairing = plan
+            .handoff
+            .as_ref()
+            .and_then(|h| h.roster.as_ref())
+            .map(|d| (d.attacker_model.clone(), d.defender_model.clone()));
+        let (settings, caps) = match &pairing {
+            Some((a, d)) => {
+                let mut caps = self
+                    .cfg
+                    .match_caps(a, d)
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                caps.session = self.caps.session;
+                (Arc::new(self.settings.with_models(&self.cfg, a, d)), caps)
+            }
+            None => (self.settings.clone(), self.caps),
+        };
+        let budget = Budget::new(BudgetBook::new(&caps, Pusd::ZERO));
         let mut outcome = EpochOutcome {
             epoch_id: epoch.clone(),
             epoch_number: plan.epoch_number,
@@ -179,10 +197,8 @@ impl EpochRunner {
         // Betting window. Without a market the epoch is display-only.
         let betting_start_ms = clock.elapsed_ms();
         let closes_at = fmt_utc(clock.utc_at_ms(betting_start_ms + self.timings.betting_ms));
-        let live_end_ms = betting_start_ms
-            + self.timings.betting_ms
-            + self.timings.lock_in_ms
-            + self.settings.live_ms;
+        let live_end_ms =
+            betting_start_ms + self.timings.betting_ms + self.timings.lock_in_ms + settings.live_ms;
         let opened = match &self.market {
             None => None,
             Some(m) => {
@@ -333,7 +349,7 @@ impl EpochRunner {
             self.log.clone(),
             budget.clone(),
             setup,
-            self.settings.clone(),
+            settings.clone(),
             self.deps.clone(),
         )
         .await
@@ -401,7 +417,7 @@ impl EpochRunner {
             .then(|| live.detection.as_ref().map(|d| d.t_ms))
             .flatten();
         let inputs = SkillInputs {
-            live_ms: self.settings.live_ms,
+            live_ms: settings.live_ms,
             winner,
             t_leak_ms,
             attempts: live.attempts,

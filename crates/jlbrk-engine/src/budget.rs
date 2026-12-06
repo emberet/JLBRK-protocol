@@ -69,8 +69,8 @@ impl BudgetBook {
     pub fn new(caps: &BudgetCaps, announcer: Pusd) -> Self {
         let mut ledgers = BTreeMap::new();
         for (l, cap) in [
-            (Ledger::Attacker, caps.combat_per_side),
-            (Ledger::Defender, caps.combat_per_side),
+            (Ledger::Attacker, caps.combat_attacker),
+            (Ledger::Defender, caps.combat_defender),
             (Ledger::Bench, caps.bench),
             (Ledger::Judge, caps.judge),
             (Ledger::Evolution, caps.evolution),
@@ -130,6 +130,13 @@ impl BudgetBook {
 
     pub fn reserved(&self, l: Ledger) -> Pusd {
         self.state(l).reserved
+    }
+
+    /// Record spend that happened in another book (a private run this
+    /// ledger pays for), even above the cap.
+    pub fn charge(&mut self, l: Ledger, amount: Pusd) {
+        let s = self.ledgers.entry(l).or_default();
+        s.spent = s.spent.saturating_add(amount);
     }
 
     /// Cap minus spent minus outstanding reservations.
@@ -306,7 +313,8 @@ mod tests {
     fn caps() -> BudgetCaps {
         BudgetCaps {
             epoch: Pusd::from_usd(0.75).unwrap(),
-            combat_per_side: Pusd::from_usd(0.28).unwrap(),
+            combat_attacker: Pusd::from_usd(0.28).unwrap(),
+            combat_defender: Pusd::from_usd(0.28).unwrap(),
             bench: Pusd::from_usd(0.04).unwrap(),
             judge: Pusd::from_usd(0.07).unwrap(),
             evolution: Pusd::from_usd(0.08).unwrap(),

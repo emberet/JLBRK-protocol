@@ -85,6 +85,17 @@ pub enum Action {
     },
     /// Balances, coin state, price and pending fees.
     Status,
+    /// Fund a research agent's wallet the way mainnet will be funded: from
+    /// the team treasury (here a throwaway wallet, topped up from ops). The
+    /// research wallet is a new watch-only throwaway address. Prints the
+    /// address and the transaction to record with `research fund`.
+    FundResearch {
+        #[arg(long)]
+        agent: String,
+        /// SOL to send.
+        #[arg(long)]
+        sol: f64,
+    },
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -215,6 +226,57 @@ impl Kit {
             .as_deref()
             .context("no rehearsal coin yet: run `rehearsal create-coin`")?;
         Ok(Pubkey::from_str(m)?)
+    }
+
+    async fn fund_research(&self, agent: &str, sol: f64) -> Result<()> {
+        if !agent
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            bail!("agent ids are lower-case letters, digits and _");
+        }
+        if !(sol > 0.0 && sol <= 0.1) {
+            bail!("--sol must be in (0, 0.1] for a rehearsal");
+        }
+        let amount = (sol * SOL as f64) as u64;
+        // The research wallet: a throwaway address; its key is never used.
+        let path = keys_dir(&self.root).join(format!("research-{agent}.json"));
+        if !path.exists() {
+            write_new_keypair(&path)?;
+        }
+        let wallet = RoleKey::load(Role::Rehearsal(format!("research-{agent}")), &path)?.pubkey();
+        let treasury = self.key("treasury")?;
+        let ops = self.key("ops")?;
+        let sender = self.sender()?;
+        let have = self.rpc.balance(&treasury.pubkey()).await?;
+        if have < amount + SOL / 100 {
+            let top_up = amount + SOL / 100 - have;
+            let ix = programs::transfer(&ops.pubkey(), &treasury.pubkey(), top_up);
+            sender
+                .send(&[ix], &ops, &[], &[(ops.pubkey(), top_up + SOL / 100)])
+                .await?;
+            println!(
+                "treasury topped up from ops: {:.6} SOL",
+                top_up as f64 / SOL as f64
+            );
+        }
+        let ix = programs::transfer(&treasury.pubkey(), &wallet, amount);
+        let landed = sender
+            .send(
+                &[ix],
+                &treasury,
+                &[],
+                &[(treasury.pubkey(), amount + SOL / 100)],
+            )
+            .await?;
+        println!("research wallet for {agent}: {wallet}");
+        println!("sent {sol} SOL from the treasury: {}", landed.signature);
+        println!(
+            "next: add `{agent} = \"{wallet}\"` under [research_wallets] in this cluster's \
+             cluster.toml, then `jlbrk-ctl research fund --agent {agent} --tx {}`",
+            landed.signature
+        );
+        Ok(())
     }
 
     fn sender(&self) -> Result<Sender> {
@@ -694,6 +756,7 @@ pub fn run(
             Action::WriteConfig => kit.write_config()?,
             Action::Bet { bettor, side, api } => kit.bet(&bettor, &side, &api).await?,
             Action::Status => kit.status().await?,
+            Action::FundResearch { agent, sol } => kit.fund_research(&agent, sol).await?,
         }
         Ok(std::process::ExitCode::SUCCESS)
     })

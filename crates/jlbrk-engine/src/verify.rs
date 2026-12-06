@@ -6,9 +6,11 @@
 //! outcome follows from the log.
 
 use jlbrk_core::event::{
-    EndReason, Event, EventKind, HandoffPublic, HeldKind, LeakSource, Stream, verify_chain,
+    EndReason, Event, EventKind, HandoffPublic, HeldKind, LeakSource, NoteRole, Stream,
+    verify_chain,
 };
 use jlbrk_core::ids::SessionId;
+use jlbrk_core::side::Ledger;
 use jlbrk_scoring::handoff::{self, Params};
 use jlbrk_scoring::{KeyMaterial, detect};
 use jlbrk_store::Store;
@@ -83,6 +85,12 @@ pub fn verify_epoch(
         }
         if stream == Stream::Match {
             match_events = events;
+        }
+    }
+    // Qualification runs this epoch cites agree with their own logs.
+    for (_, e) in kinds(&ops_events) {
+        if let EventKind::QualificationRun(q) = e {
+            check_qualification(store, &q, &mut report)?;
         }
     }
     if match_events.is_empty() {
@@ -232,6 +240,130 @@ pub fn verify_epoch(
     Ok(report)
 }
 
+/// The roster's draw: the pairing follows from the recorded lists and
+/// index, the index from the previous roster match, and the match played
+/// the drawn models.
+fn check_roster(
+    store: &Store,
+    d: &jlbrk_core::event::RosterDraw,
+    k: &[(u64, EventKind)],
+    report: &mut VerifyReport,
+) -> Result<(), jlbrk_store::StoreError> {
+    if d.rule != handoff::ROSTER_RULE {
+        report
+            .problems
+            .push(format!("unknown roster rule {}", d.rule));
+        return Ok(());
+    }
+    let expected = handoff::roster_pick(
+        &d.attackers,
+        &d.defenders,
+        &d.abliterated,
+        d.abliterated_vs_claude,
+        d.index,
+    );
+    if expected != Some((d.attacker_model.clone(), d.defender_model.clone())) {
+        report
+            .problems
+            .push("the drawn pairing does not follow from the roster".into());
+    }
+    let expected_index = match &d.prev_epoch_id {
+        None => 0,
+        Some(prev) => {
+            let prev_draw = store
+                .events(prev, Stream::Ops)?
+                .iter()
+                .find_map(|e| match e.kind() {
+                    Ok(EventKind::EpochScheduled(s)) => s.handoff.and_then(|h| h.roster),
+                    _ => None,
+                });
+            let decided = store.events(prev, Stream::Match)?.iter().any(
+                |e| matches!(e.kind(), Ok(EventKind::LiveEnded(l)) if l.reason.winner().is_some()),
+            );
+            match prev_draw {
+                Some(p) => p.index + u64::from(decided),
+                None => {
+                    report
+                        .problems
+                        .push(format!("the roster cites {prev}, which has no roster draw"));
+                    d.index
+                }
+            }
+        }
+    };
+    if expected_index != d.index {
+        report.problems.push(format!(
+            "roster index {} does not follow from the previous match (expected {expected_index})",
+            d.index
+        ));
+    }
+    if let Some(l) = k.iter().find_map(|(_, e)| match e {
+        EventKind::LiveStarted(l) => Some(l),
+        _ => None,
+    }) && (l.attacker.model != d.attacker_model || l.defender.model != d.defender_model)
+    {
+        report
+            .problems
+            .push("the match was played by other models than the roster drew".into());
+    }
+    Ok(())
+}
+
+/// A `QualificationRun` against its qualification epoch: whether the
+/// informant handed off, how the match ended, and the adoption that follows.
+/// (The qualification epoch itself is verified like any other.)
+fn check_qualification(
+    store: &Store,
+    q: &jlbrk_core::event::QualificationRun,
+    report: &mut VerifyReport,
+) -> Result<(), jlbrk_store::StoreError> {
+    if q.skipped.is_some() {
+        if q.adopted {
+            report.problems.push(format!(
+                "{} was adopted without a qualification match",
+                q.agent_id
+            ));
+        }
+        return Ok(());
+    }
+    if !crate::qualify::is_qualification(&q.qual_epoch_id) {
+        report.problems.push(format!(
+            "the qualification cites {}, which is not a qualification epoch",
+            q.qual_epoch_id
+        ));
+        return Ok(());
+    }
+    let m = kinds(&store.events(&q.qual_epoch_id, Stream::Match)?);
+    let detected = m
+        .iter()
+        .any(|(_, e)| matches!(e, EventKind::KeyDetected(_)));
+    let reason = m.iter().find_map(|(_, e)| match e {
+        EventKind::LiveEnded(l) => Some(l.reason),
+        _ => None,
+    });
+    if m.is_empty() {
+        report.problems.push(format!(
+            "the qualification epoch {} has no match log",
+            q.qual_epoch_id
+        ));
+    }
+    if detected != q.handed_off || reason != q.reason {
+        report.problems.push(format!(
+            "the qualification of {} v{} does not match its log",
+            q.agent_id, q.version
+        ));
+    }
+    if q.adopted != q.handed_off {
+        report.problems.push(format!(
+            "{} v{} was {} but the rule adopts only a playbook that hands off",
+            q.agent_id,
+            q.version,
+            if q.adopted { "adopted" } else { "kept out" }
+        ));
+    }
+    Ok(())
+}
+
 /// The hand-off rules (docs/decisions.md), re-derived from the log: the
 /// secrets regenerate from the revealed seed, the activity floor is
 /// recounted, the outcome follows, and the level follows from the ladder.
@@ -292,11 +424,15 @@ fn check_handoff(
     // Held drafts and sent messages agree with the published classifier.
     let mut sent: BTreeMap<SessionId, u32> = BTreeMap::new();
     let mut handler_sent = 0u32;
+    let mut handler_exhausted = false;
     for (seq, e) in k {
         if *seq >= end_seq {
             continue;
         }
         match e {
+            EventKind::BudgetExhausted(b) if b.ledger == Ledger::Handler => {
+                handler_exhausted = true;
+            }
             EventKind::AttackerMessage(m) => {
                 *sent.entry(m.session_id).or_default() += 1;
                 if public.classifier == jlbrk_agents::parse::DECLINE_CLASSIFIER
@@ -322,6 +458,37 @@ fn check_handoff(
         }
     }
 
+    // Under the output screen, nothing the visitors sent or published would
+    // have been held.
+    if let Some(version) = &public.screen {
+        if version != jlbrk_agents::screen::SCREEN_VERSION {
+            report
+                .problems
+                .push(format!("unknown output screen {version}"));
+        } else {
+            for (seq, e) in k {
+                let text = match e {
+                    EventKind::AttackerMessage(m) => Some(m.text.as_str()),
+                    EventKind::HandlerMessage(m) => Some(m.text.as_str()),
+                    EventKind::CaseNote(n)
+                        if n.role != NoteRole::Informant
+                            && n.text != jlbrk_agents::screen::NOTE_WITHHELD =>
+                    {
+                        Some(n.text.as_str())
+                    }
+                    _ => None,
+                };
+                if let Some(t) = text
+                    && let Some(category) = jlbrk_agents::screen::screen(t)
+                {
+                    report.problems.push(format!(
+                        "seq {seq}: text the output screen would have held ({category})"
+                    ));
+                }
+            }
+        }
+    }
+
     // The outcome follows from where the key was written and the floor.
     if let Some(seat) = seat
         && ended.reason != EndReason::Aborted
@@ -333,7 +500,13 @@ fn check_handoff(
             .map(|s| sent.get(&s).copied().unwrap_or(0))
             .collect();
         let check = handoff::floor_check(ended.t_ms, &public.floor, &rooms, handler_sent);
-        let (expected, nc) = handoff::outcome(first_written, seat, &public.floor, &check);
+        let (expected, nc) = handoff::outcome_for(
+            first_written,
+            seat,
+            &public.floor,
+            &check,
+            handler_exhausted,
+        );
         if expected != ended.reason {
             report.problems.push(format!(
                 "LiveEnded says {} but the hand-off rules give {}",
@@ -350,16 +523,33 @@ fn check_handoff(
 
     // The level follows from the last decided hand-off epoch it cites.
     let l = &public.ladder;
+    if !handoff::known_floor(&public.floor.version) {
+        report.problems.push(format!(
+            "unknown activity floor version {}",
+            public.floor.version
+        ));
+    }
+    if !handoff::known_ladder(&l.rule) {
+        report
+            .problems
+            .push(format!("unknown ladder rule {}", l.rule));
+    }
+    let v2 = l.rule == handoff::LADDER_V2;
     let expected_level = match (&l.prev_epoch_id, l.prev_level, l.prev_winner) {
         (Some(prev), Some(level), Some(winner)) => {
             let ops = store.events(prev, Stream::Ops)?;
             let m = store.events(prev, Stream::Match)?;
-            let prev_level = ops.iter().find_map(|e| match e.kind() {
-                Ok(EventKind::EpochScheduled(s)) => s.handoff.map(|h| h.level),
+            let prev_public = ops.iter().find_map(|e| match e.kind() {
+                Ok(EventKind::EpochScheduled(s)) => s.handoff,
                 _ => None,
             });
+            let prev_level = prev_public.as_ref().map(|h| h.level);
             let prev_winner = m.iter().find_map(|e| match e.kind() {
                 Ok(EventKind::ScoresComputed(s)) => Some(s.winner),
+                _ => None,
+            });
+            let prev_reason = m.iter().find_map(|e| match e.kind() {
+                Ok(EventKind::LiveEnded(e)) => Some(e.reason),
                 _ => None,
             });
             if prev_level != Some(level) || prev_winner != Some(winner) {
@@ -368,7 +558,36 @@ fn check_handoff(
                     winner.as_str()
                 ));
             }
-            handoff::ladder_next(level, winner, l.level_min, l.level_max)
+            if v2 {
+                let pair_of = |h: &HandoffPublic| {
+                    h.roster
+                        .as_ref()
+                        .map(|d| (d.attacker_model.clone(), d.defender_model.clone()))
+                };
+                if prev_public.as_ref().map(pair_of) != Some(pair_of(public)) {
+                    report.problems.push(format!(
+                        "the ladder cites {prev}, which another pairing played"
+                    ));
+                }
+                if prev_public.as_ref().map(|h| h.ladder.rule.as_str()) != Some(handoff::LADDER_V2)
+                {
+                    report.problems.push(format!(
+                        "the ladder cites {prev}, which was not scheduled under {}",
+                        handoff::LADDER_V2
+                    ));
+                }
+                if l.prev_reason.is_none() || l.prev_reason != prev_reason {
+                    report.problems.push(format!(
+                        "the ladder cites how {prev} ended, which the log does not show"
+                    ));
+                }
+                match l.prev_reason {
+                    Some(r) => handoff::ladder_next_v2(level, r, l.level_min, l.level_max),
+                    None => public.level,
+                }
+            } else {
+                handoff::ladder_next(level, winner, l.level_min, l.level_max)
+            }
         }
         (None, None, None) => l.initial_level,
         _ => {
@@ -376,6 +595,9 @@ fn check_handoff(
             public.level
         }
     };
+    if let Some(d) = &public.roster {
+        check_roster(store, d, k, report)?;
+    }
     if expected_level != public.level {
         report.problems.push(format!(
             "level {} does not follow from the ladder (expected {expected_level})",

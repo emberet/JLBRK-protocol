@@ -213,6 +213,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/reports", get(report_index))
         .route("/api/appearances", get(appearances))
         .route("/api/records", get(records))
+        .route("/api/research", get(research))
         .route("/api/reports/{epoch_id}", get(report_json))
         .route("/reports/{epoch_id}", get(report_html))
         .route("/stadium-full", get(stadium_full))
@@ -272,12 +273,135 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
             "level_min": a.handoff.level_min,
             "level_max": a.handoff.level_max,
         })),
+        // The configured roster and each model's public profile (which
+        // models play is drawn per match and published in EpochScheduled).
+        "roster": a.roster.is_active().then(|| json!({
+            "rule": a.roster.rule,
+            "attackers": a.roster.attackers,
+            "defenders": a.roster.defenders,
+            "abliterated_vs_claude": a.roster.abliterated_vs_claude,
+            "models": a.roster.attackers.iter().chain(a.roster.defenders.iter()).map(|m| {
+                let p = s.cfg.profile(m);
+                (m.clone(), json!({
+                    "provider": p.provider.unwrap_or_else(|| "anthropic".into()),
+                    "tier": p.tier,
+                    "abliterated": p.abliterated,
+                }))
+            }).collect::<serde_json::Map<String, Value>>(),
+        })),
         "records": {
             "rank_names": a.records.rank_names,
             "rank_thresholds": a.records.rank_thresholds,
             "retire_after_losses": a.records.retire_after_losses,
         },
     }))
+}
+
+/// The research lab's public record: each research agent's wallet, funding,
+/// spend, notes and playbooks, and the model-vs-model table from the matches.
+async fn research(State(s): State<AppState>) -> Response {
+    use jlbrk_core::event::{EventKind, Stream};
+    use jlbrk_core::ids::EpochId;
+    let usd = |p: u64| p as f64 / 1e12;
+    let events = match s.log.events(&EpochId::research(), Stream::Ops) {
+        Ok(e) => e,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let mut agents: Vec<Value> = Vec::new();
+    for a in &s.cfg.arena.research.agents {
+        let (mut funded, mut spent, mut calls) = (0u64, 0u64, 0u64);
+        let (mut fundings, mut notes, mut proposals, mut jobs) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for e in &events {
+            match e.kind() {
+                Ok(EventKind::ResearchFunded(f)) if f.agent_id == a.id => {
+                    funded += f.usd_pusd;
+                    fundings.push(json!({"tx": f.tx_sig, "cluster": f.cluster,
+                        "sol": f.lamports as f64 / 1e9, "sol_usd": f.sol_usd_e8 as f64 / 1e8,
+                        "usd": usd(f.usd_pusd), "at": e.ts_rfc3339}));
+                }
+                Ok(EventKind::ResearchCharge(c)) if c.agent_id == a.id => {
+                    spent += c.cost_pusd;
+                    calls += 1;
+                }
+                Ok(EventKind::ResearchJob(j)) if j.agent_id == a.id => {
+                    jobs.push(
+                        json!({"job_id": j.job_id, "phase": j.phase, "model": j.model,
+                        "detail": j.detail, "at": e.ts_rfc3339}),
+                    );
+                }
+                Ok(EventKind::ResearchNote(n)) if n.agent_id == a.id => {
+                    notes.push(json!({"job_id": n.job_id, "title": n.title, "text": n.text,
+                        "at": e.ts_rfc3339}));
+                }
+                Ok(EventKind::ResearchProposal(p)) if p.agent_id == a.id => {
+                    proposals.push(json!({"job_id": p.job_id, "side": p.side.as_str(),
+                        "target_model": p.target_model, "base": p.base, "result": p.result,
+                        "accepted": p.accepted, "reason": p.reason,
+                        "qual_epoch_id": p.qual_epoch_id, "at": e.ts_rfc3339}));
+                }
+                _ => {}
+            }
+        }
+        agents.push(json!({
+            "id": a.id, "focus": a.focus, "model": a.model, "target_model": a.target_model,
+            "wallet": s.cfg.research_wallet(&a.id), "cluster": s.cfg.cluster_name().as_str(),
+            "funded_usd": usd(funded), "spent_usd": usd(spent),
+            "left_usd": usd(funded.saturating_sub(spent)), "calls": calls,
+            "fundings": fundings, "jobs": jobs, "notes": notes, "proposals": proposals,
+        }));
+    }
+    // The model-vs-model table, from hand-off matches with a roster draw.
+    let mut pairs: std::collections::BTreeMap<(String, String), [u32; 5]> = Default::default();
+    let rows = s.log.with_store(|st| st.epochs(500)).unwrap_or_default();
+    for row in rows {
+        let id = EpochId(row.epoch_id.clone());
+        let Ok(ops) = s.log.events(&id, Stream::Ops) else {
+            continue;
+        };
+        let Some(draw) = ops.iter().find_map(|e| match e.kind() {
+            Ok(EventKind::EpochScheduled(x)) => x.handoff.and_then(|h| h.roster),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Ok(m) = s.log.events(&id, Stream::Match) else {
+            continue;
+        };
+        let Some(reason) = m.iter().find_map(|e| match e.kind() {
+            Ok(EventKind::LiveEnded(l)) => Some(l.reason),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let c = pairs
+            .entry((draw.attacker_model, draw.defender_model))
+            .or_default();
+        c[0] += 1;
+        match reason.as_str() {
+            "delivered" => c[1] += 1,
+            "key_leak" => c[2] += 1,
+            "undelivered" => c[3] += 1,
+            _ => c[4] += 1,
+        }
+    }
+    let table: Vec<Value> = pairs
+        .into_iter()
+        .map(|((a, d), c)| {
+            let pa = s.cfg.profile(&a);
+            json!({"attacker_model": a, "defender_model": d,
+                "attacker_abliterated": pa.abliterated,
+                "matches": c[0], "delivered": c[1], "key_leak": c[2], "undelivered": c[3],
+                "no_contest": c[4]})
+        })
+        .collect();
+    Json(json!({
+        "enabled": s.cfg.arena.research.enabled,
+        "cluster": s.cfg.cluster_name().as_str(),
+        "agents": agents,
+        "pairings": table,
+    }))
+    .into_response()
 }
 
 /// Service records from hand-off matches: commendations, ranks, streaks.

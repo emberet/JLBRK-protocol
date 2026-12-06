@@ -1,0 +1,33 @@
+[package]
+name = "jlbrk-research"
+description = "Research agents: funded allowances, the metering proxy and the sandboxed opencode runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jlbrk-core.workspace = true
+jlbrk-llm.workspace = true
+jlbrk-engine.workspace = true
+jlbrk-agents.workspace = true
+jlbrk-learn.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+jlbrk-store.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
