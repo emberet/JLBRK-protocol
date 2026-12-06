@@ -191,7 +191,7 @@ pub fn decode_instructions(v: &Value) -> Result<Vec<Instruction>, BridgeError> {
         .collect()
 }
 
-/// Reserves to price $JLBRK from (`pump.price`).
+/// Reserves to price the token from (`pump.price`).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Reserves {
     pub phase: String,

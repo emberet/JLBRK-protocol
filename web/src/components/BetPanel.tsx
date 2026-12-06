@@ -1,3 +1,4 @@
+import { Ticker } from "./ticker";
 import { useEffect, useState } from "react";
 import type { Compliance } from "../state/compliance";
 import type { ArenaState, HandoffInfo } from "../state/reducer";
@@ -118,7 +119,7 @@ export function BetPanel({
           Defender · {s.unitsDefender} {s.unitsDefender === 1 ? "entry" : "entries"}
         </span>
         <span className="font-type ml-auto text-type/70">P_TWAP {priceFromE18(s.pTwapE18)}</span>
-        <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} $JLBRK</span>
+        <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} <Ticker /></span>
       </div>
 
       {s.handoff && <HandoffDial h={s.handoff} />}
@@ -165,7 +166,7 @@ export function BetPanel({
       )}
 
       <p className="mt-3 text-[11px] leading-snug text-type/75">
-        One entry per wallet per match: <strong>$1 of $JLBRK</strong> at this match's TWAP. It is burned when the match completes and refunded in full
+        One entry per wallet per match: <strong>$1 of <Ticker /></strong> at this match's TWAP. It is burned when the match completes and refunded in full
         if the match is aborted. Winners share the prize in SOL equally per entry.
       </p>
       <div className="mt-2 flex items-center gap-2">

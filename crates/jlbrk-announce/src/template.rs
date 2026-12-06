@@ -23,6 +23,7 @@ pub const PLACEHOLDERS: &[&str] = &[
     "report_url",
     "reason",
     "site_url",
+    "ticker",
 ];
 
 /// The rehearsal marker every non-mainnet post starts with (spec §5.7).

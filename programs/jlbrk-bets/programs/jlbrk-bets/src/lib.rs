@@ -175,7 +175,7 @@ pub mod jlbrk_bets {
         Ok(())
     }
 
-    /// Escrow `units × escrow_per_unit` $JLBRK and register the bet, in one
+    /// Escrow `units × escrow_per_unit` tokens and register the bet, in one
     /// instruction. Needs the bettor's and the compliance co-signer's
     /// signatures; the co-signer pays the Bet rent.
     pub fn place_bet(ctx: Context<PlaceBet>, side: Side, units: u64) -> Result<()> {

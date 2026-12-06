@@ -1,3 +1,5 @@
+import { withTicker } from "./ticker";
+import { REDACTED_TICKER } from "../state/ticker";
 import type { ReactNode } from "react";
 import { REDACTION } from "../state/reducer";
 
@@ -65,12 +67,12 @@ export function Banner({ show }: { show: boolean }) {
 }
 
 export const DISCLAIMER =
-  "Jailbreak is an AI agent safety research lab; its live arena, and any buy-in on it, is entertainment operated in a sandbox, not an investment in the research. You must be 18 or older. A $1 buy-in is priced from a published TWAP and escrowed in $JLBRK. If the epoch finishes, those tokens are burned. If the epoch is aborted, they are refunded. Prizes are paid in SOL from creator fees for that epoch and can be zero when trading is quiet. This is not financial advice. $JLBRK is a high-risk token. Read the Terms & Conditions.";
+  `Jailbreak is an AI agent safety research lab; its live arena, and any buy-in on it, is entertainment operated in a sandbox, not an investment in the research. You must be 18 or older. A $1 buy-in is priced from a published TWAP and escrowed in ${REDACTED_TICKER}. If the epoch finishes, those tokens are burned. If the epoch is aborted, they are refunded. Prizes are paid in SOL from creator fees for that epoch and can be zero when trading is quiet. This is not financial advice. ${REDACTED_TICKER} is a high-risk token. Read the Terms & Conditions.`;
 
 export function Disclaimer({ compact = false, onPaper = false }: { compact?: boolean; onPaper?: boolean }) {
   return (
     <p className={`${onPaper ? "text-type/80" : "text-ash"} ${compact ? "text-[11px] leading-snug" : "text-sm leading-relaxed"}`}>
-      {DISCLAIMER}{" "}
+      {withTicker(DISCLAIMER)}{" "}
       <a className={`${onPaper ? "text-oxblood" : "text-brass"} underline`} href="/legal/terms">
         Terms
       </a>

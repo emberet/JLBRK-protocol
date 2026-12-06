@@ -4,7 +4,7 @@
     "name": "jlbrk_bets",
     "version": "0.5.0",
     "spec": "0.1.0",
-    "description": "Bet registry, $JLBRK escrow, burn and refund, and exactly-once SOL settlement (spec §9.5)"
+    "description": "Bet registry, token escrow, burn and refund, and exactly-once SOL settlement (spec §9.5)"
   },
   "instructions": [
     {
@@ -399,7 +399,7 @@
     {
       "name": "place_bet",
       "docs": [
-        "Escrow `units × escrow_per_unit` $JLBRK and register the bet, in one",
+        "Escrow `units × escrow_per_unit` tokens and register the bet, in one",
         "instruction. Needs the bettor's and the compliance co-signer's",
         "signatures; the co-signer pays the Bet rent."
       ],

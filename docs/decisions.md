@@ -17,7 +17,7 @@ and why. Each item says what the code does.
    first; the API checks the acceptance record, the betting window and the exact
    instruction shape, then co-signs and submits. The program rejects a bet without
    the compliance signature. Ops fronts the Bet-account rent and reclaims it at
-   close, so a bettor needs only $JLBRK and the network fee.
+   close, so a bettor needs only the token and the network fee.
 3. **Stuck escrow: refund after timeout (spec §9.5).** Each Epoch account stores
    `settle_deadline` = scheduled live end + `settle_timeout_secs` (default 3600).
    Past it, with the epoch neither resolved nor aborted, anyone can crank
@@ -646,7 +646,7 @@ files.
 ## One fixed $1 entry per wager (2026-12-06)
 
 Ember asked to remove wager units: everyone gets a fixed entry, $1 of tokens
-burned per wager. Every wager is now exactly one unit ($1 of $JLBRK at the
+burned per wager. Every wager is now exactly one unit ($1 of the token at the
 epoch's TWAP), escrowed, burned when the match completes and refunded in full
 if it is aborted. The prize half of the fees is shared equally per entry.
 "Fixed entry" is read as one entry per wallet per match (either side): the API

@@ -1118,3 +1118,17 @@ body:has(.phone-tabs) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* The withheld ticker: "$" and a solid bar in the text's own colour. */
+.redacted-ticker {
+  white-space: nowrap;
+}
+.redacted-bar {
+  display: inline-block;
+  width: 3.4em;
+  height: 0.82em;
+  margin-left: 0.08em;
+  vertical-align: -0.06em;
+  background: currentColor;
+  border-radius: 1px;
+}

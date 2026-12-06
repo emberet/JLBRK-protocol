@@ -1,4 +1,4 @@
-//! The pre-open TWAP (spec §9.4): sample $JLBRK's USD price every
+//! The pre-open TWAP (spec §9.4): sample the token's USD price every
 //! `twap_interval_secs`, and at betting open average the window that ends
 //! there. The whole series, its sources and slots go into `TwapComputed`.
 

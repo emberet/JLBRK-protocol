@@ -9,7 +9,8 @@ export interface PublicConfig {
   age_gate_min_years: number;
   min_buy_in_usd: number;
   official_probes_visible: boolean;
-  token: { symbol: string; mint: string; buy_url: string };
+  /** The ticker is never sent (the site shows a redaction bar). */
+  token: { mint: string; buy_url: string };
   /** The public source repository, if set. */
   source_url?: string;
   epoch: { live_secs: number; betting_window_secs: number; stride_secs: number };

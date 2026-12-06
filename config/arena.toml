@@ -209,7 +209,7 @@ source_url = "https://github.com/emberet/JLBRK-protocol"
 
 [compliance]
 age_gate_min_years = 18
-tos_version = "2026-12-06-4"
+tos_version = "2026-12-06-5"
 disclaimer_path = "web/public/legal/disclaimer.md"
 
 [announce]

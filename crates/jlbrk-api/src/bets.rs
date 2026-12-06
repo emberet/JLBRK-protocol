@@ -41,7 +41,7 @@ fn kv_key(version: &str, w: &Pubkey) -> String {
 pub fn acceptance_message(s: &AppState, w: &Pubkey, issued: &str) -> String {
     let a = &s.cfg.arena.compliance;
     format!(
-        "Jailbreak ($JLBRK) terms acceptance\n\
+        "Jailbreak terms acceptance\n\
          Wallet: {w}\n\
          Terms version: {}\n\
          I confirm I am {} years of age or older and I accept the Terms & Conditions.\n\

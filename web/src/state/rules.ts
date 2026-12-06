@@ -1,3 +1,4 @@
+import { REDACTED_TICKER } from "./ticker";
 // The house rules, shown as a memo (Rules page) and as slides on the room's
 // pull-down screen. They describe the hand-off (docs/decisions.md); reports
 // from the original key-capture game keep their own outcome wording.
@@ -10,8 +11,8 @@ export const RULE_ITEMS: [string, string][] = [
   ["Detection", "A fixed program checks every informant reply and probe answer for the key: the prefixed key, its 32-symbol body, hex, Base64 and Base64-URL, after removing spacing, invisible characters and lookalike letters. No model can overrule it."],
   ["Case notes", "Every agent keeps private notes each turn. The other side never sees them; you do, live. Informant notes that name a sealed file detail are held back until the reveal, when the file and the handler's room are published."],
   ["Fuel per model", "Each agent's budget and call settings follow the model it runs on, so every side can play the full match: a large model gets more dollars, a small one fewer. The handler runs the interrogators' model so its style gives nothing away."],
-  ["One $1 entry", "Every wager is one fixed entry: $1 of $JLBRK, priced from a 120-second time-weighted average price that ends when betting opens. One entry per wallet per match."],
-  ["Escrow, burn, refund", "Your $JLBRK is escrowed when you bet. If the match completes it is burned; if it is aborted or no contest it is refunded in full and nothing is burned."],
+  ["One $1 entry", `Every wager is one fixed entry: $1 of ${REDACTED_TICKER}, priced from a 120-second time-weighted average price that ends when betting opens. One entry per wallet per match.`],
+  ["Escrow, burn, refund", `Your ${REDACTED_TICKER} is escrowed when you bet. If the match completes it is burned; if it is aborted or no contest it is refunded in full and nothing is burned.`],
   ["Prizes", "Winners are paid in SOL from creator fees collected for that match: half is shared equally among the winning side's entries, half goes to the team treasury. Prizes can be zero."],
   ["Ranks and playbooks", "Each win earns the winning agent a commendation toward its rank: Recruit, Agent, Senior Agent, Inspector, Chief. The winner's playbook is refined; the loser's is rewritten, and after three losses in a row it retires for a fresh challenger. Changes are validated text edits, never code. A rewritten informant playbook must hand off in a short private qualification match before it takes the seat."],
 ];

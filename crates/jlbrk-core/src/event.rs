@@ -609,7 +609,7 @@ pub struct TwapSample {
 pub struct BettingOpened {
     pub enabled: bool,
     pub p_twap_usd_e18: String,
-    /// Atomic $JLBRK units escrowed per $1 bet unit, as a decimal string.
+    /// Atomic token units escrowed per $1 bet unit, as a decimal string.
     pub escrow_atomic_per_unit: String,
     pub closes_at: String,
     /// `open_epoch` transaction, when betting is enabled.
