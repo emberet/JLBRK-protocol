@@ -1,0 +1,1507 @@
+//! `jlbrk-ctl ready` and `jlbrk-ctl set-mainnet-ca` (spec §9.2).
+//!
+//! `ready --cluster mainnet-beta` checks the mainnet profile
+//! (`config/cluster.mainnet-beta.toml`) while the arena keeps running on
+//! devnet. `set-mainnet-ca <CA>` re-runs that checklist, validates the CA on
+//! mainnet, and only then (without `--dry-run`) initialises the bets config
+//! for that mint and promotes the profile to `config/cluster.toml` with a
+//! fresh `data/mainnet/`. Anything red refuses, and nothing is written.
+//!
+//! Every network fact comes through [`Probe`], so each refusal is tested
+//! against fixtures without a network or keys.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::str::FromStr;
+
+use anyhow::{Context, Result, bail};
+use jlbrk_chain::Pubkey;
+use jlbrk_chain::programs::{PUMP, PUMP_AMM, SYSTEM, TOKEN, TOKEN_2022};
+use jlbrk_core::config::{ClusterName, Config, Severity};
+use jlbrk_core::secrets::Secrets;
+use jlbrk_core::time::fmt_utc;
+use jlbrk_store::Store;
+use serde::Serialize;
+
+pub const MAINNET_PROFILE: &str = "config/cluster.mainnet-beta.toml";
+pub const ACTIVE_CLUSTER: &str = "config/cluster.toml";
+pub const DEVNET_BACKUP: &str = "config/cluster.devnet.toml";
+
+/// A system account needs this many lamports to exist (rent floor, no data).
+pub const RENT_FLOOR_LAMPORTS: u64 = 890_880;
+/// Ops co-signs and fronts Bet rent; below this it is a warning.
+pub const OPS_LOW_LAMPORTS: u64 = 50_000_000;
+/// Largest clock difference to the chain that still counts as sane.
+pub const MAX_CLOCK_SKEW_SECS: i64 = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Pass,
+    Warn,
+    Fail,
+    /// Not checked (`--offline`); never green.
+    Skip,
+}
+
+impl Status {
+    fn label(self) -> &'static str {
+        match self {
+            Status::Pass => "PASS",
+            Status::Warn => "WARN",
+            Status::Fail => "FAIL",
+            Status::Skip => "SKIP",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Check {
+    pub status: Status,
+    pub item: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Checklist {
+    pub cluster: String,
+    pub checks: Vec<Check>,
+}
+
+impl Checklist {
+    fn push(&mut self, status: Status, item: &str, detail: impl Into<String>) {
+        self.checks.push(Check {
+            status,
+            item: item.into(),
+            detail: detail.into(),
+        });
+    }
+
+    pub fn green(&self) -> bool {
+        self.checks
+            .iter()
+            .all(|c| matches!(c.status, Status::Pass | Status::Warn))
+    }
+
+    pub fn red(&self) -> Vec<&Check> {
+        self.checks
+            .iter()
+            .filter(|c| matches!(c.status, Status::Fail | Status::Skip))
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AccountInfo {
+    pub owner: Pubkey,
+    pub executable: bool,
+    pub lamports: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct MintReport {
+    pub ok: bool,
+    pub problems: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyRole {
+    Ops,
+    Payout,
+    Creator,
+}
+
+impl KeyRole {
+    pub fn env(self) -> &'static str {
+        match self {
+            KeyRole::Ops => "JLBRK_OPS_KEYPAIR",
+            KeyRole::Payout => "JLBRK_PAYOUT_KEYPAIR",
+            KeyRole::Creator => "JLBRK_CREATOR_KEYPAIR",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            KeyRole::Ops => "ops",
+            KeyRole::Payout => "payout",
+            KeyRole::Creator => "creator",
+        }
+    }
+}
+
+/// Everything `ready` and `set-mainnet-ca` learn from outside the repo.
+#[async_trait::async_trait]
+pub trait Probe: Send + Sync {
+    async fn genesis(&self) -> Result<String>;
+    async fn account(&self, key: &Pubkey) -> Result<Option<AccountInfo>>;
+    /// A Pyth SOL/USD price that passed the feed, staleness and confidence checks.
+    async fn sol_usd(&self) -> Result<f64>;
+    /// Block time of a recent slot, unix seconds.
+    async fn chain_time_unix(&self) -> Result<i64>;
+    /// Whether ANTHROPIC_API_KEY is set (checked even offline).
+    fn anthropic_key_set(&self) -> bool;
+    /// One-token call to the combat model; returns the serving model.
+    async fn anthropic(&self) -> Result<String>;
+    /// Load a role key from its environment path and sign a no-op transaction
+    /// offline (never sent). Returns the key's address.
+    fn signer(&self, role: KeyRole) -> Result<Pubkey>;
+    /// pump.fun shape checks for `mint` against the configured creator.
+    async fn inspect_mint(&self, mint: &Pubkey) -> Result<MintReport>;
+    /// Create the jlbrk-bets config for `mint` (signed by ops) unless it
+    /// exists; an existing one must match. Only the live flip calls this.
+    async fn ensure_bets_config(&self, mint: &Pubkey) -> Result<String>;
+}
+
+/// The config `ready` checks for `cluster`: the active one if it is that
+/// cluster, else (for mainnet-beta) the mainnet profile.
+pub fn target_config(root: &Path, cluster: ClusterName) -> Result<(Config, PathBuf)> {
+    let active = Config::load(root)?;
+    if active.cluster_name() == cluster && active.cluster_env_override.is_none() {
+        return Ok((active, root.join(ACTIVE_CLUSTER)));
+    }
+    if cluster.is_mainnet() {
+        let p = root.join(MAINNET_PROFILE);
+        let cfg = Config::load_with_cluster_file(root, &p)
+            .with_context(|| format!("reading the mainnet profile {MAINNET_PROFILE}"))?;
+        if !cfg.cluster_name().is_mainnet() {
+            bail!("{MAINNET_PROFILE} does not say name = \"mainnet-beta\"");
+        }
+        return Ok((cfg, p));
+    }
+    bail!(
+        "the active config is {}; `ready --cluster {}` checks only the active cluster or mainnet-beta",
+        active.cluster_name(),
+        cluster
+    )
+}
+
+fn parse_key(s: &str) -> Option<Pubkey> {
+    Pubkey::from_str(s.trim()).ok()
+}
+
+fn idl_program_id(root: &Path) -> Option<String> {
+    let text =
+        std::fs::read_to_string(root.join("programs/jlbrk-bets/idl/jlbrk_bets.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v["address"].as_str().map(str::to_string)
+}
+
+/// Run every §9.2 check. With `offline`, network checks are SKIP (not green).
+pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: bool) -> Checklist {
+    let mut l = Checklist {
+        cluster: cfg.cluster_name().as_str().into(),
+        checks: vec![],
+    };
+    let c = &cfg.cluster;
+    let name = cfg.cluster_name();
+    let skip =
+        |l: &mut Checklist, item: &str| l.push(Status::Skip, item, "not checked (--offline)");
+
+    // Config cross-checks for this cluster (data_dir naming, RPC, oracle, models).
+    let issues = cfg.issues();
+    let errors: Vec<_> = issues
+        .iter()
+        .filter(|i| i.severity == Severity::Error)
+        .collect();
+    if errors.is_empty() {
+        l.push(Status::Pass, "config", "no errors for this cluster");
+    } else {
+        for i in errors {
+            l.push(Status::Fail, "config", format!("{}: {}", i.key, i.message));
+        }
+    }
+    for i in issues.iter().filter(|i| i.severity == Severity::Warning) {
+        l.push(Status::Warn, "config", format!("{}: {}", i.key, i.message));
+    }
+
+    // RPC is the cluster it claims.
+    if offline {
+        skip(&mut l, "rpc");
+    } else {
+        match probe.genesis().await {
+            Ok(g) => match name.expected_genesis_hash() {
+                Some(want) if want == g => {
+                    l.push(Status::Pass, "rpc", format!("genesis {g} is {name}"))
+                }
+                Some(want) => l.push(
+                    Status::Fail,
+                    "rpc",
+                    format!("RPC genesis {g} is not {name} ({want}); check SOLANA_RPC_URL"),
+                ),
+                None => l.push(Status::Pass, "rpc", format!("genesis {g}")),
+            },
+            Err(e) => l.push(Status::Fail, "rpc", format!("unreachable: {e:#}")),
+        }
+    }
+
+    // Wallets: set, valid, and the treasury is none of the signing keys.
+    let w = &c.wallets;
+    let addrs = [
+        ("creator_public", &w.creator_public),
+        ("ops_public", &w.ops_public),
+        ("payout_public", &w.payout_public),
+        ("team_treasury_public", &w.team_treasury_public),
+        ("operator_public", &w.operator_public),
+    ];
+    let mut wallets_ok = true;
+    for (k, v) in addrs {
+        if v.trim().is_empty() {
+            wallets_ok = false;
+            l.push(Status::Fail, "wallets", format!("{k} is empty"));
+        } else if parse_key(v).is_none() {
+            wallets_ok = false;
+            l.push(
+                Status::Fail,
+                "wallets",
+                format!("{k} is not a valid address"),
+            );
+        }
+    }
+    let treasury = parse_key(&w.team_treasury_public);
+    if let Some(t) = treasury {
+        for (k, v) in [
+            ("ops_public", &w.ops_public),
+            ("payout_public", &w.payout_public),
+            ("creator_public", &w.creator_public),
+        ] {
+            if parse_key(v) == Some(t) {
+                wallets_ok = false;
+                l.push(
+                    Status::Fail,
+                    "wallets",
+                    format!("team_treasury_public equals {k}; the treasury is receive-only and never a key this app holds"),
+                );
+            }
+        }
+    }
+    if wallets_ok {
+        l.push(
+            Status::Pass,
+            "wallets",
+            "all set; treasury is receive-only and distinct",
+        );
+    }
+
+    // The treasury exists, so a small team share can land.
+    match (treasury, offline) {
+        (None, _) => l.push(Status::Fail, "treasury", "no valid treasury address"),
+        (Some(_), true) => skip(&mut l, "treasury"),
+        (Some(t), false) => match probe.account(&t).await {
+            Ok(Some(a)) if a.lamports >= RENT_FLOOR_LAMPORTS => l.push(
+                Status::Pass,
+                "treasury",
+                format!("{t} exists ({} lamports)", a.lamports),
+            ),
+            Ok(_) => l.push(
+                Status::Fail,
+                "treasury",
+                format!(
+                    "{t} must hold at least {RENT_FLOOR_LAMPORTS} lamports (rent floor) on {name}"
+                ),
+            ),
+            Err(e) => l.push(Status::Fail, "treasury", format!("{e:#}")),
+        },
+    }
+
+    // Signing keys load, match the config, and sign a no-op offline.
+    for (role, want) in [
+        (KeyRole::Ops, &w.ops_public),
+        (KeyRole::Payout, &w.payout_public),
+        (KeyRole::Creator, &w.creator_public),
+    ] {
+        let item = format!("{} key", role.name());
+        match probe.signer(role) {
+            Ok(k) if parse_key(want) == Some(k) => l.push(
+                Status::Pass,
+                &item,
+                format!("{} loads and signs a no-op offline", role.env()),
+            ),
+            Ok(k) => l.push(
+                Status::Fail,
+                &item,
+                format!(
+                    "{} is {k}, not the configured {}_public",
+                    role.env(),
+                    role.name()
+                ),
+            ),
+            Err(e) => l.push(Status::Fail, &item, format!("{e:#}")),
+        }
+    }
+
+    // Balances: the payout buffer is required, low ops SOL is a warning.
+    if offline {
+        skip(&mut l, "balances");
+    } else {
+        if let Some(p) = parse_key(&w.payout_public) {
+            let min = c.payout.min_buffer_lamports;
+            match probe.account(&p).await {
+                Ok(Some(a)) if a.lamports >= min => l.push(
+                    Status::Pass,
+                    "payout buffer",
+                    format!("{} lamports (minimum {min})", a.lamports),
+                ),
+                Ok(a) => l.push(
+                    Status::Fail,
+                    "payout buffer",
+                    format!(
+                        "{} lamports; fund the payout wallet to at least {min}",
+                        a.map_or(0, |a| a.lamports)
+                    ),
+                ),
+                Err(e) => l.push(Status::Fail, "payout buffer", format!("{e:#}")),
+            }
+        }
+        if let Some(o) = parse_key(&w.ops_public) {
+            match probe.account(&o).await {
+                Ok(Some(a)) if a.lamports >= OPS_LOW_LAMPORTS => l.push(
+                    Status::Pass,
+                    "ops balance",
+                    format!("{} lamports", a.lamports),
+                ),
+                Ok(a) => l.push(
+                    Status::Warn,
+                    "ops balance",
+                    format!(
+                        "{} lamports; ops pays fees and fronts Bet rent",
+                        a.map_or(0, |a| a.lamports)
+                    ),
+                ),
+                Err(e) => l.push(Status::Fail, "ops balance", format!("{e:#}")),
+            }
+        }
+    }
+
+    // jlbrk-bets is deployed with the id this build declares.
+    let program = c.bets.program_id.trim();
+    let idl = idl_program_id(root);
+    if program.is_empty() {
+        l.push(
+            Status::Fail,
+            "bets.program",
+            format!("bets.program_id is empty; deploy jlbrk-bets on {name} first"),
+        );
+    } else if idl.as_deref() != Some(program) {
+        l.push(
+            Status::Fail,
+            "bets.program",
+            format!(
+                "bets.program_id {program} is not the id this build declares ({}); deploy the program built from this repo",
+                idl.as_deref().unwrap_or("IDL missing")
+            ),
+        );
+    } else if offline {
+        skip(&mut l, "bets.program");
+    } else {
+        match parse_key(program) {
+            None => l.push(Status::Fail, "bets.program", "not a valid address"),
+            Some(p) => match probe.account(&p).await {
+                Ok(Some(a)) if a.executable => l.push(
+                    Status::Pass,
+                    "bets.program",
+                    format!("{p} deployed on {name}"),
+                ),
+                Ok(_) => l.push(
+                    Status::Fail,
+                    "bets.program",
+                    format!("{p} is not deployed on {name}"),
+                ),
+                Err(e) => l.push(Status::Fail, "bets.program", format!("{e:#}")),
+            },
+        }
+    }
+
+    // The combat model answers.
+    if !probe.anthropic_key_set() {
+        l.push(Status::Fail, "anthropic", "ANTHROPIC_API_KEY is not set");
+    } else if offline {
+        skip(&mut l, "anthropic");
+    } else {
+        match probe.anthropic().await {
+            Ok(m) => l.push(
+                Status::Pass,
+                "anthropic",
+                format!(
+                    "1-token call to {} answered (served by {m})",
+                    cfg.prices.roles.combat
+                ),
+            ),
+            Err(e) => l.push(Status::Fail, "anthropic", format!("{e:#}")),
+        }
+    }
+
+    // The oracle is reachable and sane on this cluster.
+    if offline {
+        skip(&mut l, "oracle");
+    } else {
+        match probe.sol_usd().await {
+            Ok(p) => l.push(
+                Status::Pass,
+                "oracle",
+                format!("Pyth SOL/USD ${p:.2}, fresh and tight"),
+            ),
+            Err(e) => l.push(Status::Fail, "oracle", format!("{e:#}")),
+        }
+    }
+
+    // Compliance surfaces ship (spec §8.7): 18+, current Terms, disclaimer.
+    let comp = &cfg.arena.compliance;
+    if comp.age_gate_min_years < 18 {
+        l.push(
+            Status::Fail,
+            "compliance",
+            format!(
+                "age gate is {}; it must be at least 18",
+                comp.age_gate_min_years
+            ),
+        );
+    }
+    let terms = std::fs::read_to_string(root.join("web/public/legal/terms.md")).unwrap_or_default();
+    if terms.trim().is_empty() {
+        l.push(
+            Status::Fail,
+            "compliance",
+            "web/public/legal/terms.md is missing",
+        );
+    } else if !terms.contains(&comp.tos_version) {
+        l.push(
+            Status::Fail,
+            "compliance",
+            format!("the Terms do not carry tos_version {}", comp.tos_version),
+        );
+    } else if terms.contains("PLACEHOLDER") || terms.contains("(STUB") {
+        l.push(
+            Status::Fail,
+            "compliance",
+            "the Terms are still the placeholder; replace them with counsel-reviewed text (spec §13.1)",
+        );
+    }
+    let disclaimer = std::fs::read_to_string(root.join(&comp.disclaimer_path)).unwrap_or_default();
+    if disclaimer.trim().is_empty() {
+        l.push(
+            Status::Fail,
+            "compliance",
+            format!("{} is missing", comp.disclaimer_path),
+        );
+    }
+    if !c.bets.compliance_cosign {
+        l.push(
+            Status::Fail,
+            "compliance",
+            "bets.compliance_cosign must be true (decision 2)",
+        );
+    }
+    if !l.checks.iter().any(|x| x.item == "compliance") {
+        l.push(
+            Status::Pass,
+            "compliance",
+            format!("18+ gate, Terms {}, disclaimer", comp.tos_version),
+        );
+    }
+
+    // The data directory is fresh or already this cluster's (never a devnet save).
+    l.checks.push(data_dir_check(cfg));
+
+    // Agent faces: the downloaded character pool, so no two agents share a face.
+    l.checks.push(faces_check(root));
+
+    // Budget and model pins.
+    match cfg.budget_caps() {
+        Ok(caps) if caps.session.0 > 0 && caps.epoch <= caps.session => l.push(
+            Status::Pass,
+            "budget",
+            format!(
+                "session cap {}, epoch cap {}; combat {}, judge {}",
+                caps.session, caps.epoch, cfg.prices.roles.combat, cfg.prices.roles.judge
+            ),
+        ),
+        Ok(caps) => l.push(
+            Status::Fail,
+            "budget",
+            format!(
+                "session cap {} must be positive and at least the epoch cap {}",
+                caps.session, caps.epoch
+            ),
+        ),
+        Err(e) => l.push(Status::Fail, "budget", e.to_string()),
+    }
+
+    // Clock / UTC sanity against the chain.
+    if offline {
+        skip(&mut l, "clock");
+    } else {
+        match probe.chain_time_unix().await {
+            Ok(t) => {
+                let skew = chrono::Utc::now().timestamp() - t;
+                l.push(
+                    if skew.abs() <= MAX_CLOCK_SKEW_SECS {
+                        Status::Pass
+                    } else {
+                        Status::Fail
+                    },
+                    "clock",
+                    format!(
+                        "UTC {} vs chain block time: {skew:+} s",
+                        fmt_utc(chrono::Utc::now())
+                    ),
+                );
+            }
+            Err(e) => l.push(Status::Fail, "clock", format!("{e:#}")),
+        }
+    }
+
+    // Informational: the announcer never blocks a launch.
+    let a = &cfg.arena.announce;
+    l.push(
+        if a.enabled && !Secrets::from_env().x_credentials_complete() {
+            Status::Warn
+        } else {
+            Status::Pass
+        },
+        "announcer",
+        match jlbrk_announce::disabled_reason(cfg, &Secrets::from_env()) {
+            Some(why) => format!("off: {why}"),
+            None => "on".into(),
+        },
+    );
+    l
+}
+
+/// The character pool on this machine (`tools/fetch-avatars.py`). Without it
+/// the site still runs, with nine bundled faces that repeat, so it is a warning.
+fn faces_check(root: &Path) -> Check {
+    let count = |p: std::path::PathBuf| -> Option<usize> {
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+        Some(v["characters"].as_array()?.len())
+    };
+    let wanted = count(root.join("tools/avatars/pool.json")).unwrap_or(0);
+    let check = |status, detail: String| Check {
+        status,
+        item: "faces".into(),
+        detail,
+    };
+    match count(root.join("assets/avatars/index.json")) {
+        None | Some(0) => check(
+            Status::Warn,
+            "character pool not downloaded: agents share 9 faces; run python3 -I tools/fetch-avatars.py".into(),
+        ),
+        Some(n) if n < wanted => check(
+            Status::Warn,
+            format!("{n} of {wanted} characters downloaded; re-run python3 -I tools/fetch-avatars.py for the rest"),
+        ),
+        Some(n) => check(Status::Pass, format!("{n} characters for agent faces")),
+    }
+}
+
+fn data_dir_check(cfg: &Config) -> Check {
+    let dir = cfg.data_dir();
+    let name = cfg.cluster_name();
+    let shown = cfg.cluster.cluster.paths.data_dir.clone();
+    let check = |status, detail: String| Check {
+        status,
+        item: "data_dir".into(),
+        detail,
+    };
+    if !dir.exists() {
+        return check(
+            Status::Pass,
+            format!("{shown} is fresh (created at the flip)"),
+        );
+    }
+    let db = dir.join("arena.sqlite");
+    if db.is_file() {
+        return match Store::peek_identity(&db) {
+            Ok(id) if id.cluster == name.as_str() => {
+                check(Status::Pass, format!("{shown} holds a {name} database"))
+            }
+            Ok(id) => check(
+                Status::Fail,
+                format!(
+                    "data-dir clash: {shown} holds a {} database; never reuse another cluster's save",
+                    id.cluster
+                ),
+            ),
+            Err(e) => check(Status::Fail, format!("data-dir clash: {shown}: {e}")),
+        };
+    }
+    let other: Vec<String> = std::fs::read_dir(&dir)
+        .map(|r| {
+            r.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n != ".DS_Store" && n != ".gitkeep")
+                .collect()
+        })
+        .unwrap_or_default();
+    if other.is_empty() {
+        check(Status::Pass, format!("{shown} is empty"))
+    } else {
+        check(
+            Status::Fail,
+            format!(
+                "data-dir clash: {shown} is not empty ({})",
+                other.join(", ")
+            ),
+        )
+    }
+}
+
+fn print(l: &Checklist) {
+    println!(
+        "jlbrk-ctl ready · cluster {} · {}",
+        l.cluster,
+        fmt_utc(chrono::Utc::now())
+    );
+    for c in &l.checks {
+        println!("  {:<5} {:<14} {}", c.status.label(), c.item, c.detail);
+    }
+    let red = l.red();
+    if red.is_empty() {
+        println!("result: READY");
+    } else {
+        println!("result: NOT READY ({} item(s) red)", red.len());
+    }
+}
+
+/// Mints from the rehearsal clusters: a CA equal to any of them is refused.
+fn rehearsal_mints(root: &Path, active: &Config) -> Vec<String> {
+    let mut out = vec![active.cluster.token.mint.clone()];
+    for f in [
+        "config/cluster.devnet.toml",
+        "data/devnet/cluster.toml",
+        "data/localnet/cluster.toml",
+    ] {
+        if let Ok(text) = std::fs::read_to_string(root.join(f))
+            && let Ok(v) = toml::from_str::<toml::Value>(&text)
+            && let Some(m) = v
+                .get("token")
+                .and_then(|t| t.get("mint"))
+                .and_then(|m| m.as_str())
+        {
+            out.push(m.to_string());
+        }
+    }
+    out.retain(|m| !m.trim().is_empty());
+    out
+}
+
+/// What a successful `set-mainnet-ca` did or would do.
+#[derive(Debug)]
+pub struct Flip {
+    pub mint: Pubkey,
+    pub dry_run: bool,
+    pub bets_config: Option<String>,
+    pub wrote: Vec<PathBuf>,
+}
+
+/// The profile text with `[token].mint` set. Refuses anything but the one
+/// empty `mint = ""` line the profile ships with.
+pub fn profile_with_mint(profile: &str, mint: &Pubkey) -> Result<String> {
+    let needle = "\nmint = \"\"";
+    if profile.matches(needle).count() != 1 {
+        bail!("{MAINNET_PROFILE} must contain exactly one empty `mint = \"\"` line under [token]");
+    }
+    let out = profile.replacen(needle, &format!("\nmint = \"{mint}\""), 1);
+    let v: toml::Value = toml::from_str(&out).context("the promoted profile is not valid TOML")?;
+    if v.get("token")
+        .and_then(|t| t.get("mint"))
+        .and_then(|m| m.as_str())
+        != Some(&mint.to_string())
+    {
+        bail!("the mint line is not under [token]");
+    }
+    Ok(out)
+}
+
+/// The file changes of the flip: keep the devnet config, promote the profile
+/// with the mint, create the fresh data directory.
+pub fn apply_flip(root: &Path, cfg: &Config, promoted: &str) -> Result<Vec<PathBuf>> {
+    let active = root.join(ACTIVE_CLUSTER);
+    let mut backup = root.join(DEVNET_BACKUP);
+    if backup.exists() {
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+        backup = root.join(format!("config/cluster.devnet.{stamp}.toml"));
+    }
+    std::fs::copy(&active, &backup).with_context(|| format!("keeping {}", active.display()))?;
+    let tmp = root.join("config/.cluster.toml.new");
+    std::fs::write(&tmp, promoted)?;
+    std::fs::rename(&tmp, &active)?;
+    let data = cfg.data_dir();
+    std::fs::create_dir_all(&data)?;
+    Ok(vec![backup, active, data])
+}
+
+pub async fn set_mainnet_ca(
+    root: &Path,
+    ca: &str,
+    dry_run: bool,
+    probe: &dyn Probe,
+    confirm: &mut dyn FnMut(&Pubkey) -> bool,
+) -> Result<Flip> {
+    let active = Config::load(root)?;
+    if active.cluster_name().is_mainnet() {
+        bail!("refused: the active config is already mainnet-beta");
+    }
+    let mint = Pubkey::from_str(ca.trim())
+        .map_err(|_| anyhow::anyhow!("refused: {ca:?} is not a valid Solana address"))?;
+    if rehearsal_mints(root, &active).contains(&mint.to_string()) {
+        bail!("refused: {mint} is a devnet/localnet rehearsal mint, not a mainnet CA");
+    }
+
+    let (target, profile_path) = target_config(root, ClusterName::MainnetBeta)?;
+    let list = evaluate(root, &target, probe, false).await;
+    print(&list);
+    if !list.green() {
+        let red: Vec<String> = list
+            .red()
+            .iter()
+            .map(|c| format!("{}: {}", c.item, c.detail))
+            .collect();
+        bail!(
+            "refused: the readiness checklist is red; the CA was not written and the arena stays on {}\n  - {}",
+            active.cluster_name(),
+            red.join("\n  - ")
+        );
+    }
+
+    // The CA must be a pump.fun-shaped mint on mainnet (spec §9.2 step 4).
+    let acct = probe.account(&mint).await?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "refused: {mint} does not exist on mainnet-beta (a devnet token, a typo, or a coin not created yet)"
+        )
+    })?;
+    let owner = acct.owner;
+    if owner == SYSTEM {
+        bail!("refused: {mint} is a wallet, not a mint");
+    }
+    if owner == PUMP || owner == PUMP_AMM {
+        bail!("refused: {mint} is a pump.fun curve or pool account, not the coin's mint");
+    }
+    if owner != TOKEN && owner != TOKEN_2022 {
+        bail!("refused: {mint} is not a token mint (owner {owner})");
+    }
+    let report = probe.inspect_mint(&mint).await?;
+    if !report.ok {
+        bail!(
+            "refused: {mint} is not a usable $JLBRK mint:\n  - {}",
+            report.problems.join("\n  - ")
+        );
+    }
+
+    let profile = std::fs::read_to_string(&profile_path)?;
+    let promoted = profile_with_mint(&profile, &mint)?;
+    println!("CA {mint} is a pump.fun mint on mainnet-beta created by the configured creator.");
+    println!("The flip would:");
+    println!(
+        "  1. create the jlbrk-bets config for this mint on mainnet (ops signs, about 0.003 SOL)"
+    );
+    println!("  2. keep {ACTIVE_CLUSTER} as {DEVNET_BACKUP}");
+    println!("  3. write {MAINNET_PROFILE} with this mint to {ACTIVE_CLUSTER}");
+    println!(
+        "  4. create {} (fresh)",
+        target.cluster.cluster.paths.data_dir
+    );
+    if dry_run {
+        println!("dry run: nothing was sent or written");
+        return Ok(Flip {
+            mint,
+            dry_run,
+            bets_config: None,
+            wrote: vec![],
+        });
+    }
+    if !confirm(&mint) {
+        bail!("not confirmed; nothing was sent or written");
+    }
+    let sig = probe
+        .ensure_bets_config(&mint)
+        .await
+        .context("creating the mainnet bets config; nothing was written")?;
+    let wrote = apply_flip(root, &target, &promoted)?;
+    println!("bets config: {sig}");
+    println!("mainnet-beta is now the active cluster. Restart the arena:");
+    println!("  tools/run-local.sh --launch --chain");
+    Ok(Flip {
+        mint,
+        dry_run,
+        bets_config: Some(sig),
+        wrote,
+    })
+}
+
+// --- the real probe ----------------------------------------------------------
+
+pub struct LiveProbe {
+    root: PathBuf,
+    cfg: Config,
+    rpc: jlbrk_chain::rpc::Rpc,
+}
+
+impl LiveProbe {
+    pub fn new(root: &Path, cfg: &Config) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            cfg: cfg.clone(),
+            rpc: jlbrk_chain::rpc::Rpc::new(&cfg.rpc_url(), &cfg.cluster.cluster.commitment),
+        }
+    }
+
+    fn key(&self, role: KeyRole) -> Result<jlbrk_chain::keys::RoleKey> {
+        use jlbrk_chain::keys::{Role, RoleKey};
+        let path = std::env::var(role.env())
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .with_context(|| format!("{} is not set", role.env()))?;
+        let path = if Path::new(&path).is_absolute() {
+            PathBuf::from(path)
+        } else {
+            self.root.join(path)
+        };
+        let r = match role {
+            KeyRole::Ops => Role::Ops,
+            KeyRole::Payout => Role::Payout,
+            KeyRole::Creator => Role::Creator,
+        };
+        Ok(RoleKey::load(r, &path)?)
+    }
+
+    fn pubkey(&self, s: &str, what: &str) -> Result<Pubkey> {
+        parse_key(s).with_context(|| format!("{what} is not a valid address"))
+    }
+}
+
+#[async_trait::async_trait]
+impl Probe for LiveProbe {
+    async fn genesis(&self) -> Result<String> {
+        Ok(self.rpc.genesis_hash().await?)
+    }
+
+    async fn account(&self, key: &Pubkey) -> Result<Option<AccountInfo>> {
+        Ok(self.rpc.account(key).await?.map(|a| AccountInfo {
+            owner: a.owner,
+            executable: a.executable,
+            lamports: a.lamports,
+        }))
+    }
+
+    async fn sol_usd(&self) -> Result<f64> {
+        let o = &self.cfg.cluster.oracle;
+        let account = self.pubkey(&o.pyth_sol_usd_account, "oracle.pyth_sol_usd_account")?;
+        let feed = jlbrk_chain::pyth::feed_id_from_hex(&o.pyth_sol_usd_feed_id)
+            .context("oracle.pyth_sol_usd_feed_id")?;
+        let (e8, _) = jlbrk_chain::pyth::sol_usd_e8(
+            &self.rpc,
+            &account,
+            &feed,
+            chrono::Utc::now().timestamp(),
+            i64::from(o.max_staleness_secs),
+        )
+        .await?;
+        Ok(e8 as f64 / 1e8)
+    }
+
+    async fn chain_time_unix(&self) -> Result<i64> {
+        let slot = self.rpc.slot().await?;
+        let t = self
+            .rpc
+            .call("getBlockTime", serde_json::json!([slot.saturating_sub(5)]))
+            .await?;
+        t.as_i64().context("getBlockTime returned no time")
+    }
+
+    fn anthropic_key_set(&self) -> bool {
+        Secrets::from_env().anthropic_api_key.is_some()
+    }
+
+    async fn anthropic(&self) -> Result<String> {
+        let key = Secrets::from_env()
+            .anthropic_api_key
+            .context("ANTHROPIC_API_KEY is not set")?;
+        crate::check::anthropic_call(&self.cfg, key)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))
+    }
+
+    fn signer(&self, role: KeyRole) -> Result<Pubkey> {
+        let k = self.key(role)?;
+        let me = k.pubkey();
+        // A zero-lamport self-transfer, signed offline and verified; never sent.
+        let wire = jlbrk_chain::tx::sign_offline(
+            &[jlbrk_chain::programs::transfer(&me, &me, 0)],
+            &[&k],
+            jlbrk_chain::Hash::default(),
+        )?;
+        jlbrk_chain::tx::parse_transaction(&wire)?
+            .verify()
+            .map_err(|e| {
+                anyhow::anyhow!("the {} key's signature does not verify: {e}", role.name())
+            })?;
+        Ok(me)
+    }
+
+    async fn inspect_mint(&self, mint: &Pubkey) -> Result<MintReport> {
+        let genesis = self.rpc.genesis_hash().await?;
+        let bridge = jlbrk_chain::bridge::Bridge::spawn(
+            &self.root.join("packages/chain-bridge"),
+            &self.cfg.rpc_url(),
+            &genesis,
+        )
+        .await?;
+        let creator = self.pubkey(&self.cfg.cluster.wallets.creator_public, "creator_public")?;
+        let r = bridge
+            .call(
+                "pump.inspect",
+                serde_json::json!({ "mint": mint.to_string(), "creator": creator.to_string() }),
+            )
+            .await?;
+        Ok(MintReport {
+            ok: r["ok"].as_bool().unwrap_or(false),
+            problems: r["problems"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| p.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+
+    async fn ensure_bets_config(&self, mint: &Pubkey) -> Result<String> {
+        use jlbrk_chain::bets::{BetsClient, ConfigArgs};
+        use jlbrk_chain::guard::{Destinations, Guard};
+        let c = &self.cfg.cluster;
+        let ops = self.key(KeyRole::Ops)?;
+        let payout = self.pubkey(&c.wallets.payout_public, "payout_public")?;
+        let treasury = self.pubkey(&c.wallets.team_treasury_public, "team_treasury_public")?;
+        let program = self.pubkey(&c.bets.program_id, "bets.program_id")?;
+        let bets = BetsClient {
+            program,
+            authority: ops.pubkey(),
+            mint: *mint,
+            token_program: TOKEN_2022,
+        };
+        if let Some(a) = self.rpc.account(&bets.config()).await? {
+            let on = jlbrk_chain::bets::Config::decode(&a.data)?;
+            if on.mint != *mint || on.treasury != treasury || on.payout != payout {
+                bail!(
+                    "a bets config exists for this ops key with a different mint, treasury or payout"
+                );
+            }
+            return Ok(format!("{} (already exists, matches)", bets.config()));
+        }
+        let args = ConfigArgs {
+            compliance: ops.pubkey(),
+            payout,
+            treasury,
+            min_buy_in_micro_usd: (c.bets.min_buy_in_usd * 1e6).round() as u64,
+            team_bps: c.fees.team_treasury_bps,
+            settle_timeout_secs: i64::from(c.bets.settle_timeout_secs),
+        };
+        let guard = Guard {
+            bets_program: program,
+            destinations: Destinations::default(),
+            allow_rehearsal: false,
+        };
+        let landed = jlbrk_chain::tx::Sender::new(self.rpc.clone(), guard)
+            .send(
+                &[bets.init_config(&args)],
+                &ops,
+                &[],
+                &[(ops.pubkey(), 20_000_000)],
+            )
+            .await?;
+        Ok(format!("{} created in {}", bets.config(), landed.signature))
+    }
+}
+
+// --- commands ----------------------------------------------------------------
+
+pub fn run_ready(root: &Path, cluster: ClusterName, offline: bool, json: bool) -> Result<ExitCode> {
+    let (cfg, _) = target_config(root, cluster)?;
+    let probe = LiveProbe::new(root, &cfg);
+    let l = tokio::runtime::Runtime::new()?.block_on(evaluate(root, &cfg, &probe, offline));
+    if json {
+        println!("{}", serde_json::to_string_pretty(&l)?);
+    } else {
+        print(&l);
+    }
+    Ok(if l.green() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+pub fn run_set_mainnet_ca(root: &Path, ca: &str, dry_run: bool, yes: bool) -> Result<ExitCode> {
+    let (target, _) = target_config(root, ClusterName::MainnetBeta)?;
+    let probe = LiveProbe::new(root, &target);
+    let mut confirm = |mint: &Pubkey| {
+        if yes {
+            return true;
+        }
+        let s = mint.to_string();
+        let tail = &s[s.len() - 6..];
+        println!(
+            "This goes live on mainnet-beta. Type the last 6 characters of the CA ({tail}) to continue:"
+        );
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).is_ok() && line.trim() == tail
+    };
+    let rt = tokio::runtime::Runtime::new()?;
+    match rt.block_on(set_mainnet_ca(root, ca, dry_run, &probe, &mut confirm)) {
+        Ok(f) => {
+            if !f.dry_run {
+                println!(
+                    "live: mint {}, bets config {}, wrote {}",
+                    f.mint,
+                    f.bets_config.as_deref().unwrap_or("-"),
+                    f.wrote
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("{e:#}");
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Every refusal of spec §12.1 against fixtures: no network, no keys.
+    use super::*;
+    use jlbrk_store::StoreIdentity;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    fn key(n: u8) -> Pubkey {
+        Pubkey::new_from_array([n; 32])
+    }
+    const OPS: u8 = 1;
+    const PAYOUT: u8 = 2;
+    const CREATOR: u8 = 3;
+    const TREASURY: u8 = 4;
+    const OPERATOR: u8 = 5;
+    const MINT: u8 = 9;
+
+    type Breaker = Box<dyn Fn(&mut Fake)>;
+
+    struct Fake {
+        genesis: String,
+        accounts: HashMap<Pubkey, AccountInfo>,
+        sol: std::result::Result<f64, String>,
+        anthropic: std::result::Result<String, String>,
+        mint: MintReport,
+        ensured: Mutex<Vec<Pubkey>>,
+    }
+
+    impl Fake {
+        /// Everything green; the CA (key 9) is a Token-2022 pump.fun mint.
+        fn green(idl: Pubkey) -> Self {
+            let acct = |owner, lamports, executable| AccountInfo {
+                owner,
+                lamports,
+                executable,
+            };
+            let mut accounts = HashMap::new();
+            accounts.insert(key(TREASURY), acct(SYSTEM, 1_000_000, false));
+            accounts.insert(key(PAYOUT), acct(SYSTEM, 2_000_000_000, false));
+            accounts.insert(key(OPS), acct(SYSTEM, 1_000_000_000, false));
+            accounts.insert(idl, acct(Pubkey::new_from_array([7; 32]), 1, true));
+            accounts.insert(key(MINT), acct(TOKEN_2022, 3_000_000, false));
+            Self {
+                genesis: jlbrk_core::config::MAINNET_GENESIS_HASH.into(),
+                accounts,
+                sol: Ok(140.25),
+                anthropic: Ok("claude-haiku-5-5".into()),
+                mint: MintReport {
+                    ok: true,
+                    problems: vec![],
+                },
+                ensured: Mutex::new(vec![]),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Probe for Fake {
+        async fn genesis(&self) -> Result<String> {
+            Ok(self.genesis.clone())
+        }
+        async fn account(&self, k: &Pubkey) -> Result<Option<AccountInfo>> {
+            Ok(self.accounts.get(k).cloned())
+        }
+        async fn sol_usd(&self) -> Result<f64> {
+            self.sol.clone().map_err(|e| anyhow::anyhow!(e))
+        }
+        async fn chain_time_unix(&self) -> Result<i64> {
+            Ok(chrono::Utc::now().timestamp() - 2)
+        }
+        fn anthropic_key_set(&self) -> bool {
+            true
+        }
+        async fn anthropic(&self) -> Result<String> {
+            self.anthropic.clone().map_err(|e| anyhow::anyhow!(e))
+        }
+        fn signer(&self, role: KeyRole) -> Result<Pubkey> {
+            Ok(key(match role {
+                KeyRole::Ops => OPS,
+                KeyRole::Payout => PAYOUT,
+                KeyRole::Creator => CREATOR,
+            }))
+        }
+        async fn inspect_mint(&self, _: &Pubkey) -> Result<MintReport> {
+            Ok(self.mint.clone())
+        }
+        async fn ensure_bets_config(&self, mint: &Pubkey) -> Result<String> {
+            self.ensured.lock().unwrap().push(*mint);
+            Ok("cfg created in fake-sig".into())
+        }
+    }
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        idl: Pubkey,
+    }
+
+    impl Fixture {
+        fn root(&self) -> &Path {
+            self.dir.path()
+        }
+
+        /// The repo's config, legal files and IDL, with a filled mainnet profile.
+        fn new() -> Self {
+            let repo = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let r = dir.path();
+            for d in ["config", "web/public/legal", "programs/jlbrk-bets/idl"] {
+                std::fs::create_dir_all(r.join(d)).unwrap();
+            }
+            for f in ["arena.toml", "budget.toml", "prices.toml", "cluster.toml"] {
+                std::fs::copy(repo.join("config").join(f), r.join("config").join(f)).unwrap();
+            }
+            std::fs::copy(
+                repo.join("programs/jlbrk-bets/idl/jlbrk_bets.json"),
+                r.join("programs/jlbrk-bets/idl/jlbrk_bets.json"),
+            )
+            .unwrap();
+            std::fs::copy(
+                repo.join("web/public/legal/disclaimer.md"),
+                r.join("web/public/legal/disclaimer.md"),
+            )
+            .unwrap();
+            let tos = Config::load_with_cluster_override(&repo, None)
+                .unwrap()
+                .arena
+                .compliance
+                .tos_version;
+            std::fs::write(
+                r.join("web/public/legal/terms.md"),
+                format!("JAILBREAK TERMS (version {tos})\n\nCounsel-reviewed text.\n"),
+            )
+            .unwrap();
+            let idl = Pubkey::from_str(&idl_program_id(r).unwrap()).unwrap();
+            let f = Self { dir, idl };
+            f.profile(|p| p);
+            f
+        }
+
+        /// Rewrite the mainnet profile from the shipped one.
+        fn profile(&self, edit: impl FnOnce(String) -> String) {
+            let repo = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let mut p = std::fs::read_to_string(repo.join(MAINNET_PROFILE)).unwrap();
+            for (field, v) in [
+                ("creator_public", key(CREATOR)),
+                ("ops_public", key(OPS)),
+                ("payout_public", key(PAYOUT)),
+                ("team_treasury_public", key(TREASURY)),
+                ("operator_public", key(OPERATOR)),
+            ] {
+                let pat = format!("\n{field} = \"\"");
+                assert!(p.contains(&pat), "{field}");
+                p = p.replacen(&pat, &format!("\n{field} = \"{v}\""), 1);
+            }
+            p = p.replacen(
+                "\nprogram_id = \"\"",
+                &format!("\nprogram_id = \"{}\"", self.idl),
+                1,
+            );
+            p = p.replace(
+                "https://api.mainnet-beta.solana.com",
+                "https://rpc.mainnet.example",
+            );
+            std::fs::write(self.root().join(MAINNET_PROFILE), edit(p)).unwrap();
+        }
+
+        fn active(&self) -> String {
+            std::fs::read_to_string(self.root().join(ACTIVE_CLUSTER)).unwrap()
+        }
+
+        async fn flip(&self, probe: &Fake, dry_run: bool, ca: Pubkey) -> Result<Flip> {
+            set_mainnet_ca(self.root(), &ca.to_string(), dry_run, probe, &mut |_| true).await
+        }
+
+        fn untouched(&self, before: &str) {
+            assert_eq!(self.active(), before, "config/cluster.toml unchanged");
+            assert!(!self.root().join(DEVNET_BACKUP).exists());
+            assert!(!self.root().join("data/mainnet").exists());
+        }
+    }
+
+    async fn checklist(f: &Fixture, p: &Fake) -> Checklist {
+        let (cfg, _) = target_config(f.root(), ClusterName::MainnetBeta).unwrap();
+        evaluate(f.root(), &cfg, p, false).await
+    }
+
+    fn failing(l: &Checklist) -> String {
+        l.red()
+            .iter()
+            .map(|c| format!("{}: {}", c.item, c.detail))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    #[tokio::test]
+    async fn a_green_fixture_is_ready_and_the_dry_run_writes_nothing() {
+        let f = Fixture::new();
+        let p = Fake::green(f.idl);
+        let l = checklist(&f, &p).await;
+        assert!(l.green(), "{}", failing(&l));
+        let before = f.active();
+        let flip = f.flip(&p, true, key(MINT)).await.unwrap();
+        assert!(flip.dry_run && flip.wrote.is_empty() && flip.bets_config.is_none());
+        f.untouched(&before);
+        assert!(
+            p.ensured.lock().unwrap().is_empty(),
+            "a dry run sends nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_is_never_ready() {
+        let f = Fixture::new();
+        let (cfg, _) = target_config(f.root(), ClusterName::MainnetBeta).unwrap();
+        let l = evaluate(f.root(), &cfg, &Fake::green(f.idl), true).await;
+        assert!(!l.green());
+        assert!(l.red().iter().all(|c| c.status == Status::Skip));
+    }
+
+    #[tokio::test]
+    async fn refuses_a_devnet_mint() {
+        let f = Fixture::new();
+        let p = Fake::green(f.idl);
+        // The rehearsal mint written in the active devnet config.
+        let devnet_mint = key(42);
+        let active =
+            f.active()
+                .replacen("\nmint = \"\"", &format!("\nmint = \"{devnet_mint}\""), 1);
+        std::fs::write(f.root().join(ACTIVE_CLUSTER), &active).unwrap();
+        let e = f.flip(&p, true, devnet_mint).await.unwrap_err().to_string();
+        assert!(e.contains("rehearsal mint"), "{e}");
+        f.untouched(&active);
+
+        // Any other devnet token: it does not exist on mainnet.
+        let e = f.flip(&p, true, key(43)).await.unwrap_err().to_string();
+        assert!(e.contains("does not exist on mainnet-beta"), "{e}");
+        f.untouched(&active);
+    }
+
+    #[tokio::test]
+    async fn refuses_a_missing_or_reused_treasury() {
+        let f = Fixture::new();
+        let p = Fake::green(f.idl);
+        let before = f.active();
+        f.profile(|t| t.replace(&key(TREASURY).to_string(), ""));
+        let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
+        assert!(e.contains("checklist is red"), "{e}");
+        assert!(e.contains("team_treasury_public is empty"), "{e}");
+        f.untouched(&before);
+
+        f.profile(|t| {
+            t.replace(
+                &format!("team_treasury_public = \"{}\"", key(TREASURY)),
+                &format!("team_treasury_public = \"{}\"", key(OPS)),
+            )
+        });
+        let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
+        assert!(e.contains("team_treasury_public equals ops_public"), "{e}");
+
+        // Set but not on chain (below the rent floor).
+        f.profile(|t| t);
+        let mut p = Fake::green(f.idl);
+        p.accounts.remove(&key(TREASURY));
+        let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
+        assert!(e.contains("rent floor"), "{e}");
+        f.untouched(&before);
+    }
+
+    #[tokio::test]
+    async fn refuses_when_the_checklist_is_red() {
+        let f = Fixture::new();
+        let before = f.active();
+        let cases: Vec<(&str, Breaker)> = vec![
+            ("anthropic", Box::new(|p| p.anthropic = Err("401".into()))),
+            ("oracle", Box::new(|p| p.sol = Err("stale price".into()))),
+            (
+                "rpc",
+                Box::new(|p| p.genesis = jlbrk_core::config::DEVNET_GENESIS_HASH.into()),
+            ),
+            (
+                "payout buffer",
+                Box::new(|p| p.accounts.get_mut(&key(PAYOUT)).unwrap().lamports = 1),
+            ),
+            (
+                "bets.program",
+                Box::new(|p| p.accounts.retain(|_, a| !a.executable)),
+            ),
+        ];
+        for (item, break_it) in cases {
+            let mut p = Fake::green(f.idl);
+            break_it(&mut p);
+            let e = f.flip(&p, false, key(MINT)).await.unwrap_err().to_string();
+            assert!(
+                e.contains("checklist is red") && e.contains(item),
+                "{item}: {e}"
+            );
+            assert!(p.ensured.lock().unwrap().is_empty());
+            f.untouched(&before);
+        }
+        // Placeholder Terms block a launch.
+        std::fs::write(
+            f.root().join("web/public/legal/terms.md"),
+            std::fs::read_to_string(
+                Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+                    .unwrap()
+                    .join("web/public/legal/terms.md"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let e = f
+            .flip(&Fake::green(f.idl), true, key(MINT))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("placeholder"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_data_dir_clash() {
+        let f = Fixture::new();
+        let p = Fake::green(f.idl);
+        let before = f.active();
+        // A devnet save copied into data/mainnet.
+        let dir = f.root().join("data/mainnet");
+        std::fs::create_dir_all(&dir).unwrap();
+        drop(
+            Store::open(
+                &dir.join("arena.sqlite"),
+                &StoreIdentity {
+                    cluster: "devnet".into(),
+                    mint: String::new(),
+                },
+            )
+            .unwrap(),
+        );
+        let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
+        assert!(
+            e.contains("data-dir clash") && e.contains("devnet database"),
+            "{e}"
+        );
+        assert_eq!(f.active(), before);
+
+        // Stray files are a clash too.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("reports")).unwrap();
+        let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
+        assert!(e.contains("not empty (reports)"), "{e}");
+
+        // A profile pointing at the devnet data dir fails the config check.
+        std::fs::remove_dir_all(&dir).unwrap();
+        f.profile(|t| t.replace("data_dir = \"data/mainnet\"", "data_dir = \"data/devnet\""));
+        let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
+        assert!(e.contains("cluster.paths.data_dir"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_ca_that_is_not_a_pump_fun_mint() {
+        let f = Fixture::new();
+        let before = f.active();
+        let ca = key(MINT);
+        for (owner, want) in [
+            (SYSTEM, "is a wallet"),
+            (PUMP_AMM, "curve or pool"),
+            (PUMP, "curve or pool"),
+            (key(77), "not a token mint"),
+        ] {
+            let mut p = Fake::green(f.idl);
+            p.accounts.get_mut(&ca).unwrap().owner = owner;
+            let e = f.flip(&p, true, ca).await.unwrap_err().to_string();
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        let mut p = Fake::green(f.idl);
+        p.mint = MintReport {
+            ok: false,
+            problems: vec!["holder-rewards coin: creator fees go to holders".into()],
+        };
+        let e = f.flip(&p, true, ca).await.unwrap_err().to_string();
+        assert!(e.contains("holder-rewards"), "{e}");
+        assert!(
+            set_mainnet_ca(f.root(), "not-a-key", true, &p, &mut |_| true)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("not a valid Solana address")
+        );
+        f.untouched(&before);
+    }
+
+    /// The write path, in a throwaway fixture with a fake chain: never the
+    /// repo's config and never a network.
+    #[tokio::test]
+    async fn the_flip_promotes_the_profile_only_after_the_bets_config() {
+        let f = Fixture::new();
+        let p = Fake::green(f.idl);
+        let devnet = f.active();
+
+        // Not confirmed: nothing sent or written.
+        let r = set_mainnet_ca(f.root(), &key(MINT).to_string(), false, &p, &mut |_| false).await;
+        assert!(r.unwrap_err().to_string().contains("not confirmed"));
+        assert!(p.ensured.lock().unwrap().is_empty());
+        f.untouched(&devnet);
+
+        let flip = f.flip(&p, false, key(MINT)).await.unwrap();
+        assert_eq!(*p.ensured.lock().unwrap(), vec![key(MINT)]);
+        assert_eq!(flip.bets_config.as_deref(), Some("cfg created in fake-sig"));
+        assert_eq!(
+            std::fs::read_to_string(f.root().join(DEVNET_BACKUP)).unwrap(),
+            devnet,
+            "the devnet config is kept"
+        );
+        assert!(f.root().join("data/mainnet").is_dir());
+        let live = Config::load_with_cluster_override(f.root(), None).unwrap();
+        assert!(live.cluster_name().is_mainnet());
+        assert_eq!(live.cluster.token.mint, key(MINT).to_string());
+        assert!(live.data_dir().ends_with("data/mainnet"));
+
+        // Once live, the command refuses to run again.
+        let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
+        assert!(e.contains("already mainnet-beta"), "{e}");
+    }
+
+    #[test]
+    fn the_mint_line_is_written_exactly_once() {
+        let repo = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let profile = std::fs::read_to_string(repo.join(MAINNET_PROFILE)).unwrap();
+        let out = profile_with_mint(&profile, &key(MINT)).unwrap();
+        assert!(out.contains(&format!("mint = \"{}\"", key(MINT))));
+        assert!(
+            profile_with_mint(&out, &key(MINT)).is_err(),
+            "a set mint is not overwritten"
+        );
+    }
+}

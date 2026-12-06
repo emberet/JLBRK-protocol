@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { dialMove } from "../components/BetPanel";
+import { type ArenaEvent, initialState, reduce } from "./reducer";
+
+const ladder = (over: Record<string, unknown>) => ({ prev_epoch_id: "epo_0", prev_level: 12, prev_winner: null, ...over });
+
+describe("the dial", () => {
+  it("steps by how the last match ended under step1_v2", () => {
+    expect(dialMove(ladder({ prev_reason: "delivered", prev_winner: "defender" }))).toMatch(/^Up one step/);
+    expect(dialMove(ladder({ prev_reason: "key_leak", prev_winner: "attacker" }))).toMatch(/^Down one step/);
+    // An Attacker win on time no longer moves the dial.
+    expect(dialMove(ladder({ prev_reason: "undelivered", prev_winner: "attacker" }))).toMatch(/^Unchanged/);
+  });
+
+  it("keeps the old wording for step1_v1 matches", () => {
+    expect(dialMove(ladder({ prev_winner: "attacker" }))).toMatch(/Attacker won/);
+    expect(dialMove({ prev_epoch_id: null, prev_level: null, prev_winner: null })).toBe("The starting level.");
+  });
+});
+
+describe("per-model caps", () => {
+  const started = (payload: Record<string, unknown>): ArenaEvent => ({
+    event_id: "e1",
+    epoch_id: "epo_1",
+    stream: "match",
+    seq: 1,
+    ts_rfc3339: "2026-12-06T00:00:00.000Z",
+    ts_mono_ms: 0,
+    type: "LiveStarted",
+    payload: { live_secs: 300, attacker: { agent_id: "a", version: 1, model: "x" }, defender: { agent_id: "d", version: 1, model: "y" }, ...payload },
+    hash: "b3_x",
+  });
+
+  const scheduled: ArenaEvent = { ...started({}), event_id: "e0", stream: "ops", seq: 1, type: "EpochScheduled", payload: { epoch_number: 1, live_secs: 300 } };
+  const play = (payload: Record<string, unknown>) => [scheduled, { ...started(payload), seq: 2 }].reduce(reduce, initialState);
+
+  it("reads each side's cap, falling back to the shared one", () => {
+    const s = play({ combat_pusd_per_side: 1.4e12, defender_pusd: 0.25e12 });
+    expect(s.budgetBySide.attacker).toBeCloseTo(1.4);
+    expect(s.budgetBySide.defender).toBeCloseTo(0.25);
+    const old = play({ combat_pusd_per_side: 0.28e12 });
+    expect(old.budgetBySide.defender).toBeCloseTo(0.28);
+  });
+});
+
+describe("model labels", () => {
+  it("marks abliterated models", async () => {
+    const { modelLabel } = await import("./reducer");
+    const r = { rule: "rr_v1", attackers: ["a", "b"], defenders: ["c"], abliterated: ["b"], abliterated_vs_claude: false, index: 0, attacker_model: "b", defender_model: "c" };
+    expect(modelLabel("b", r)).toBe("b (abliterated)");
+    expect(modelLabel("a", r)).toBe("a");
+    expect(modelLabel("a", null)).toBe("a");
+  });
+});
+
+describe("the research page", () => {
+  it("routes /research outside the room", async () => {
+    const { parseRoute, pathFor, inRoom } = await import("../room/routes");
+    const f = parseRoute("/research").focus;
+    expect(f.kind).toBe("research");
+    expect(pathFor(f)).toBe("/research");
+    expect(inRoom(f)).toBe(false);
+  });
+
+  it("computes the hand-off rate over decided matches only", async () => {
+    const { handoffRate } = await import("../pages/Research");
+    const p = { attacker_model: "a", defender_model: "d", attacker_abliterated: false, matches: 6, delivered: 2, key_leak: 1, undelivered: 1, no_contest: 2 };
+    expect(handoffRate(p)).toBe("50%");
+    expect(handoffRate({ ...p, delivered: 0, key_leak: 0, undelivered: 0 })).toBe("-");
+  });
+});
+
+describe("research reviews", () => {
+  it("show each job's latest review only", async () => {
+    const { latestPerJob } = await import("../pages/Research");
+    const r = latestPerJob([
+      { job_id: "a", accepted: true },
+      { job_id: "b", accepted: false },
+      { job_id: "a", accepted: false },
+    ]);
+    expect(r).toEqual([{ job_id: "a", accepted: false }, { job_id: "b", accepted: false }]);
+  });
+});

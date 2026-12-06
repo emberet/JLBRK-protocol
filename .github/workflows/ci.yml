@@ -34,3 +34,55 @@ jobs:
           cargo run -q -p jlbrk-ctl -- check --offline
           code=$?
           if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then exit "$code"; fi
+
+  program:
+    name: program (anchor build, LiteSVM tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: programs/jlbrk-bets
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cargo/bin/anchor
+          key: solana-4.1.2-anchor-1.2.2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: programs/jlbrk-bets
+      - name: Install Agave CLI 4.1.2 and Anchor CLI 1.2.2
+        run: |
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/solana" ]; then
+            sh -c "$(curl -sSfL https://release.anza.xyz/v4.1.2/install)"
+          fi
+          if ! anchor --version 2>/dev/null | grep -q 1.2.2; then
+            cargo install --git https://github.com/solana-foundation/anchor --tag v1.2.2 anchor-cli --locked
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - run: cargo fmt --all --check
+      - run: anchor build
+      - name: The committed IDL matches the build
+        run: diff -u idl/jlbrk_bets.json target/idl/jlbrk_bets.json
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  web:
+    name: web (types, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run lint --workspace web
+      - run: npm run lint --workspace packages/chain-bridge
+      - run: npm test --workspace web
+      - run: npm run build --workspace web

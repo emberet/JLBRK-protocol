@@ -1,0 +1,2008 @@
+{
+ "description": "The character pool for agent faces: 250 VRM avatars from Polygonal Mind's 100Avatars series (Rounds 1 and 2, and Round 3 numbers 201-250), released CC0. Sources are the permanent Arweave links listed by the Open Source Avatars registry. tools/fetch-avatars.py downloads them into assets/avatars/ (gitignored) and checks each file.",
+ "author": "Polygonal Mind",
+ "license": "CC0",
+ "registry": "https://github.com/ToxSam/open-source-avatars (data/avatars/100avatars-r1.json, -r2.json, -r3.json)",
+ "characters": [
+  {
+   "id": "001-crimsom",
+   "number": "R1-001",
+   "name": "Crimsom",
+   "file": "001-crimsom.vrm",
+   "source": "https://arweave.net/DUHQfXxfFPjlMzBoCyYD0Kuz7vwD7eZkT-9eOIJByzY",
+   "registry_id": "4c3942d1-6b67-434f-889c-138c81f7d79e"
+  },
+  {
+   "id": "002-coolalien",
+   "number": "R1-002",
+   "name": "CoolAlien",
+   "file": "002-coolalien.vrm",
+   "source": "https://arweave.net/FB3g343NrNmQrr4V0191V93pbzOVwTiQWF3PEcL4MNg",
+   "registry_id": "17b46529-4308-493c-a35f-dbf00a771f34"
+  },
+  {
+   "id": "003-jimmy",
+   "number": "R1-003",
+   "name": "Jimmy",
+   "file": "003-jimmy.vrm",
+   "source": "https://arweave.net/mmPA7zxvHTEEmKEAnMPX7jnaT1MD4dqUj8mTPenSAiw",
+   "registry_id": "6aa2b8a8-76a0-4798-9e33-bc7d2a607764"
+  },
+  {
+   "id": "004-oldmoustache",
+   "number": "R1-004",
+   "name": "OldMoustache",
+   "file": "004-oldmoustache.vrm",
+   "source": "https://arweave.net/li-q3WXvBik3A1aYyp7azx7Mwce3taHx6OSOE1pHdKk",
+   "registry_id": "db1c0a1c-b30f-434b-a27e-86ee02764b19"
+  },
+  {
+   "id": "005-skull",
+   "number": "R1-005",
+   "name": "Skull",
+   "file": "005-skull.vrm",
+   "source": "https://arweave.net/oiwKG3vW0dVdUNWaidyQS8ZOxN3V_Qrz8__FW-SBwLc",
+   "registry_id": "79d66c3e-9bee-4c39-a9d3-aeb96124805c"
+  },
+  {
+   "id": "006-cappy",
+   "number": "R1-006",
+   "name": "Cappy",
+   "file": "006-cappy.vrm",
+   "source": "https://arweave.net/nj5MQRsykjZVzRifNkrrbYz5i8rdmYLPDy70NjFuaco",
+   "registry_id": "a9c61d08-d5f0-4975-964e-68ce6a8592da"
+  },
+  {
+   "id": "007-observer",
+   "number": "R1-007",
+   "name": "Observer",
+   "file": "007-observer.vrm",
+   "source": "https://arweave.net/bDb0wMAxPHGbhirVjHi-7GF1QL6HrwD8SuKFEF5Sx2M",
+   "registry_id": "a082deff-650e-4f8e-97b1-e0ef305c9228"
+  },
+  {
+   "id": "008-hugo",
+   "number": "R1-008",
+   "name": "Hugo",
+   "file": "008-hugo.vrm",
+   "source": "https://arweave.net/iYaEdMdq8faogyRdgF4plnZIq40oOERENie94XmEdvQ",
+   "registry_id": "93bf02b8-7056-4c7e-8402-ab3b9788492d"
+  },
+  {
+   "id": "009-cactusboy",
+   "number": "R1-009",
+   "name": "CactusBoy",
+   "file": "009-cactusboy.vrm",
+   "source": "https://arweave.net/a8viI5kiNYc1BZLNMhuRVD61My8mC3MJe5hCeQdgMfs",
+   "registry_id": "fe7a9a69-a98a-4c39-8461-ea876d23a260"
+  },
+  {
+   "id": "010-froggy",
+   "number": "R1-010",
+   "name": "Froggy",
+   "file": "010-froggy.vrm",
+   "source": "https://arweave.net/0iS8IZahQQDqY27djsEsshpDmWJHEoOSfxwYVJ1Opys",
+   "registry_id": "ee7f2a28-c2a9-419a-a8e3-84064d48ab16"
+  },
+  {
+   "id": "011-teddy",
+   "number": "R1-011",
+   "name": "Teddy",
+   "file": "011-teddy.vrm",
+   "source": "https://arweave.net/KbaYR3YmtjweLgEcJAWekeh3MNAlF9ZWOYJkbNfi8MM",
+   "registry_id": "72909392-0ce2-429c-bd6f-9405aa992536"
+  },
+  {
+   "id": "012-chill",
+   "number": "R1-012",
+   "name": "Chill",
+   "file": "012-chill.vrm",
+   "source": "https://arweave.net/JCzmV7mgqDGNDu8YkdSMeJApOA09CCL2i71BqvJKCVs",
+   "registry_id": "1a26fefc-3e3c-4d37-8b0a-f97260da02a3"
+  },
+  {
+   "id": "013-mint",
+   "number": "R1-013",
+   "name": "Mint",
+   "file": "013-mint.vrm",
+   "source": "https://arweave.net/gI9WgoQpjVwk-FmZg3oh2Uo_kreYrfOvjIrE_9JjL4o",
+   "registry_id": "58eea2bf-85db-4e1a-998c-6bf601f40910"
+  },
+  {
+   "id": "014-anchor",
+   "number": "R1-014",
+   "name": "Anchor",
+   "file": "014-anchor.vrm",
+   "source": "https://arweave.net/GhML2d0T_lBZvRA_S28LWVg9wFCWJWqc0cFsVulQQlo",
+   "registry_id": "1f88bcba-10d0-4b07-8921-f08670982dc8"
+  },
+  {
+   "id": "015-nightmare",
+   "number": "R1-015",
+   "name": "Nightmare",
+   "file": "015-nightmare.vrm",
+   "source": "https://arweave.net/aFMgc8_TJx3PxDiqE_5dS6lwqQusm1260WpmSwK3FCc",
+   "registry_id": "18db71ff-703c-4ebe-aace-7a57c592ac84"
+  },
+  {
+   "id": "016-pumpkin",
+   "number": "R1-016",
+   "name": "Pumpkin",
+   "file": "016-pumpkin.vrm",
+   "source": "https://arweave.net/f9dR81jI8dmPEm2jFcKEL3y5dtdq7fUwUmPUNrEFLu4",
+   "registry_id": "a07005b6-5df0-4657-b428-2514f175894e"
+  },
+  {
+   "id": "017-ro",
+   "number": "R1-017",
+   "name": "Ro",
+   "file": "017-ro.vrm",
+   "source": "https://arweave.net/6S5a74z2s5aZrTE71nJR1a1j9x5v46mPy3MKJZMylwg",
+   "registry_id": "0d5724c3-b7aa-4db0-a235-115eb546dc71"
+  },
+  {
+   "id": "018-retroman",
+   "number": "R1-018",
+   "name": "Retroman",
+   "file": "018-retroman.vrm",
+   "source": "https://arweave.net/N7Ps0Ad5RNr8JVyTFr0YM5tzlUJvAxeJ362XNn1j86E",
+   "registry_id": "0a4d60d8-a355-4302-9a9a-fa4dff5b8422"
+  },
+  {
+   "id": "019-wizzir",
+   "number": "R1-019",
+   "name": "Wizzir",
+   "file": "019-wizzir.vrm",
+   "source": "https://arweave.net/iGoRAUsB8kVP6pBNajVEDaspCPcvEKFEtnIdruVHyBw",
+   "registry_id": "477ff4b9-2d90-4222-bfea-8f512151627c"
+  },
+  {
+   "id": "020-wambo",
+   "number": "R1-020",
+   "name": "Wambo",
+   "file": "020-wambo.vrm",
+   "source": "https://arweave.net/Z3ixNUKHWV4ur7FBk5wAOYmQgAbsx0vnU0XlNEJgK90",
+   "registry_id": "c8ba0374-dc84-4a4e-8a36-1b92f509b4b0"
+  },
+  {
+   "id": "021-polydancer",
+   "number": "R1-021",
+   "name": "Polydancer",
+   "file": "021-polydancer.vrm",
+   "source": "https://arweave.net/jPOg-G0MPH55ZQmamFhT9f8cHn-hjeAQ0mRO5gWeKMQ",
+   "registry_id": "16aaf84a-3b1c-487f-9871-f9daabf4f504"
+  },
+  {
+   "id": "022-wirefriend",
+   "number": "R1-022",
+   "name": "WireFriend",
+   "file": "022-wirefriend.vrm",
+   "source": "https://arweave.net/W897b2tkHB_NulVq2Rwn4ER_MSz8CD62oT9Zvr1VHDA",
+   "registry_id": "d1ba4803-413f-452e-9d62-1a6e37c59f60"
+  },
+  {
+   "id": "023-carrot",
+   "number": "R1-023",
+   "name": "Carrot",
+   "file": "023-carrot.vrm",
+   "source": "https://arweave.net/S3t6KT5lUoO1LUZe0iP8VtO_SVW7IVOHM9QMHEHEl64",
+   "registry_id": "bf659356-ff0f-409a-a2cd-a6def10572aa"
+  },
+  {
+   "id": "024-coolbanana",
+   "number": "R1-024",
+   "name": "CoolBanana",
+   "file": "024-coolbanana.vrm",
+   "source": "https://arweave.net/o4gWzn4PPzYo2KPm-wFXnvBC7KrN6N_R0NNfg1yPPeM",
+   "registry_id": "c47d2c68-80ae-4131-802a-b1bf12f30398"
+  },
+  {
+   "id": "025-mushy",
+   "number": "R1-025",
+   "name": "Mushy",
+   "file": "025-mushy.vrm",
+   "source": "https://arweave.net/KNYMbc1rBDNyTabacORmdjtl3erO6HJTVXkQOl1GDrc",
+   "registry_id": "26919c37-74d2-4157-9a9c-c34bee639e21"
+  },
+  {
+   "id": "026-udom",
+   "number": "R1-026",
+   "name": "Udom",
+   "file": "026-udom.vrm",
+   "source": "https://arweave.net/VZmDI9KtGRQQziDEURsw0a7cdkbPilVaAnMn3Eck0fg",
+   "registry_id": "66bbb692-ca42-4886-8c3e-a16f0f1d4a3b"
+  },
+  {
+   "id": "027-astrodisco",
+   "number": "R1-027",
+   "name": "Astrodisco",
+   "file": "027-astrodisco.vrm",
+   "source": "https://arweave.net/uS4wvZn6sURMWJuwWzWnCqGaqDtZSiQQdTwci0f6hmM",
+   "registry_id": "2492b104-ec88-4932-9326-2f5a8ad03bc8"
+  },
+  {
+   "id": "028-bullidan",
+   "number": "R1-028",
+   "name": "Bullidan",
+   "file": "028-bullidan.vrm",
+   "source": "https://arweave.net/uMDSdp_ENC77sR802M7hTFtigxLs0dRuzmkKlLEAa9U",
+   "registry_id": "98b2e431-9953-4ee7-9e0a-5ccc16bd85b6"
+  },
+  {
+   "id": "029-skelly",
+   "number": "R1-029",
+   "name": "Skelly",
+   "file": "029-skelly.vrm",
+   "source": "https://arweave.net/3qGxPjmrwuHxuiT5v4LaR_PVoJ9XYLXLM_N7fdxiF_M",
+   "registry_id": "ba0cc801-97f8-4c11-8916-144c560f8064"
+  },
+  {
+   "id": "030-bloody",
+   "number": "R1-030",
+   "name": "Bloody",
+   "file": "030-bloody.vrm",
+   "source": "https://arweave.net/VBFMTU6Y26re-WiEtl3FxV5wj0DzYUyjeYPyVrhYkic",
+   "registry_id": "718c61cb-32e7-4292-b44c-0c4f6a903968"
+  },
+  {
+   "id": "031-devil",
+   "number": "R1-031",
+   "name": "Devil",
+   "file": "031-devil.vrm",
+   "source": "https://arweave.net/gfVzs1oH_aPaHVxpQK86HT_rqzyrFPOUKUrDJ30yprs",
+   "registry_id": "27ccb24c-1fa1-4931-afed-e182b062c950"
+  },
+  {
+   "id": "032-clown",
+   "number": "R1-032",
+   "name": "Clown",
+   "file": "032-clown.vrm",
+   "source": "https://arweave.net/pICFDWCb9lHSvhpBkoCXNdG3VngvYhvvi20lK51uwyA",
+   "registry_id": "3a015e7a-58ff-4bb6-b51e-1dcd5359d392"
+  },
+  {
+   "id": "033-franky",
+   "number": "R1-033",
+   "name": "Franky",
+   "file": "033-franky.vrm",
+   "source": "https://arweave.net/fjqAvKlSAakAmFbblSdvBnA09GpwFl9xrGdeCdEfP_g",
+   "registry_id": "8f5f1090-66cf-4aeb-bf24-2a0da3d80676"
+  },
+  {
+   "id": "034-ghost",
+   "number": "R1-034",
+   "name": "Ghost",
+   "file": "034-ghost.vrm",
+   "source": "https://arweave.net/fSy4hx9L9SqiQIKzjhRLhXzDZpQEJA5izCcDej_WJi8",
+   "registry_id": "7c18c121-2e2a-4023-a34d-c01686e11019"
+  },
+  {
+   "id": "035-wolfman",
+   "number": "R1-035",
+   "name": "Wolfman",
+   "file": "035-wolfman.vrm",
+   "source": "https://arweave.net/wGhrzz7gMTxVeu8SeinAox3FO57BjQ09xjjcO4bOR9I",
+   "registry_id": "a651a392-bf0c-4c5a-9e26-f88abc2b83c3"
+  },
+  {
+   "id": "036-mummy",
+   "number": "R1-036",
+   "name": "Mummy",
+   "file": "036-mummy.vrm",
+   "source": "https://arweave.net/JGv7n-LkirsjzCDI5iNnw8SLlpw5_Q7LPw0Ni8RZ8vk",
+   "registry_id": "88fc50d9-4416-46e0-b839-cfd0a77209b1"
+  },
+  {
+   "id": "037-eyelids",
+   "number": "R1-037",
+   "name": "Eyelids",
+   "file": "037-eyelids.vrm",
+   "source": "https://arweave.net/rAV7_CLsR6IGp472AvzVabjJ9A-GYLdpLhCjPnodFUc",
+   "registry_id": "5cb67fba-5b27-48e5-b309-afced2f995fb"
+  },
+  {
+   "id": "038-kate",
+   "number": "R1-038",
+   "name": "Kate",
+   "file": "038-kate.vrm",
+   "source": "https://arweave.net/1q4IQwLQXJVS0JGSpeXlRdazmZYdwJbmLbTv7o0s5Y8",
+   "registry_id": "3d842fb6-29f5-494a-a696-d9ab10a0257d"
+  },
+  {
+   "id": "039-witch",
+   "number": "R1-039",
+   "name": "Witch",
+   "file": "039-witch.vrm",
+   "source": "https://arweave.net/0YLwWzDkvVWn9ttv2RAdc8bvWcCBjvYPpu7fpjpHYU0",
+   "registry_id": "00df253c-4665-4cbf-b420-761a1cc4f9dd"
+  },
+  {
+   "id": "040-sticker",
+   "number": "R1-040",
+   "name": "Sticker",
+   "file": "040-sticker.vrm",
+   "source": "https://arweave.net/y9IXVbhB3QjHN8Iep329h0QEWDl7yMKfvH9p_QxkD0M",
+   "registry_id": "560dae4f-0a0a-420c-9bb5-759ecd371ccd"
+  },
+  {
+   "id": "041-horrornurse",
+   "number": "R1-041",
+   "name": "HorrorNurse",
+   "file": "041-horrornurse.vrm",
+   "source": "https://arweave.net/-0bKfdGsrtYAOdxaLhOkI9suGi9fibAh7d_wwiWd0-M",
+   "registry_id": "2e443c20-48ec-455e-936a-55903e58541e"
+  },
+  {
+   "id": "042-scarecrow",
+   "number": "R1-042",
+   "name": "Scarecrow",
+   "file": "042-scarecrow.vrm",
+   "source": "https://arweave.net/cx3fHafcbD9fukDYD7nJjCRlb1DBKZb40uR17GSVgrI",
+   "registry_id": "64a9b474-54c4-4a4c-8702-3c8241861fb2"
+  },
+  {
+   "id": "043-dracula",
+   "number": "R1-043",
+   "name": "Dracula",
+   "file": "043-dracula.vrm",
+   "source": "https://arweave.net/KJjpv51m0PwGZIt8ibASjhEGM12FkSLu5tjSS6NyYRg",
+   "registry_id": "9207f66b-05e3-4ab6-a0ae-8c38a8c573a5"
+  },
+  {
+   "id": "044-zombie",
+   "number": "R1-044",
+   "name": "Zombie",
+   "file": "044-zombie.vrm",
+   "source": "https://arweave.net/hM8199iDasTM_hlX6RykOToEiNHWxAUc8EegeTsjAuE",
+   "registry_id": "4917f167-2f2e-47c8-8be9-975d206ecd05"
+  },
+  {
+   "id": "045-dinokid",
+   "number": "R1-045",
+   "name": "DinoKid",
+   "file": "045-dinokid.vrm",
+   "source": "https://arweave.net/T1gkB95XKXAZl_VmU1ozg5Txm--o9nY0Nge3s8zNoBs",
+   "registry_id": "f53d6074-f71d-49b9-9f1f-26d7b71c7c9b"
+  },
+  {
+   "id": "046-mafiossini",
+   "number": "R1-046",
+   "name": "Mafiossini",
+   "file": "046-mafiossini.vrm",
+   "source": "https://arweave.net/MRYB-qSnrV11_Sa6BwMOqTEpH7n_bczN_pNY_1q7DOs",
+   "registry_id": "0a04d13c-0e04-45ee-98d1-ca6a293e4650"
+  },
+  {
+   "id": "047-david",
+   "number": "R1-047",
+   "name": "David",
+   "file": "047-david.vrm",
+   "source": "https://arweave.net/H3cBhsOEoiQ8XZiwG31SyCUtiDewBZRccxIDztyHfSY",
+   "registry_id": "540246b8-eba6-4d61-9526-4422df588714"
+  },
+  {
+   "id": "048-astronaut",
+   "number": "R1-048",
+   "name": "Astronaut",
+   "file": "048-astronaut.vrm",
+   "source": "https://arweave.net/T0c0z_XEPQHy3vyXz31XB22s_6JTqHdnau8exq_I8tI",
+   "registry_id": "e69fd8b9-d6ae-44ca-84e0-be4bb075d426"
+  },
+  {
+   "id": "049-captainlobster",
+   "number": "R1-049",
+   "name": "CaptainLobster",
+   "file": "049-captainlobster.vrm",
+   "source": "https://arweave.net/N-wQWvd1GJQt4L4XA53kVI9r5bqNJWyoSvOH7FVp0Uk",
+   "registry_id": "fa97c4c8-2845-41f3-bf34-09d9f4dd9dfb"
+  },
+  {
+   "id": "050-samuela",
+   "number": "R1-050",
+   "name": "Samuela",
+   "file": "050-samuela.vrm",
+   "source": "https://arweave.net/4VjBzmk3iDQS0-013pUMFpFYbKGNTL4qcQ-PVwADxk4",
+   "registry_id": "75d554d1-3ea5-4cd0-b4d9-a7580f5f6710"
+  },
+  {
+   "id": "051-polybot",
+   "number": "R1-051",
+   "name": "Polybot",
+   "file": "051-polybot.vrm",
+   "source": "https://arweave.net/DUR8v-IugXppdMBxPdE1rDO2dZCJJ7ZgBTXSRgPJFNo",
+   "registry_id": "e77c6b30-8cd4-45cc-ba6f-ae4bfb52511e"
+  },
+  {
+   "id": "052-jennifer",
+   "number": "R1-052",
+   "name": "Jennifer",
+   "file": "052-jennifer.vrm",
+   "source": "https://arweave.net/LKp1uJLAZFmncdCNSZ8oopU7ZElXTvn4BmM4CUcFclc",
+   "registry_id": "bbc3034b-ef3d-414e-8df0-33b81a51fd1c"
+  },
+  {
+   "id": "053-erika",
+   "number": "R1-053",
+   "name": "Erika",
+   "file": "053-erika.vrm",
+   "source": "https://arweave.net/GZkfa0SNnrBWluRL_pXpakg7T3K3d4l87__wR4mD3UM",
+   "registry_id": "f6c50bbf-b41a-470e-84b8-bb3a12efc902"
+  },
+  {
+   "id": "054-lydia",
+   "number": "R1-054",
+   "name": "Lydia",
+   "file": "054-lydia.vrm",
+   "source": "https://arweave.net/x48D7v037irPQYG7e0vZLDV1E3x5-KookbP9-vaXvYE",
+   "registry_id": "47309163-deb3-4b83-90b4-5222ac4afbc3"
+  },
+  {
+   "id": "055-fungus",
+   "number": "R1-055",
+   "name": "Fungus",
+   "file": "055-fungus.vrm",
+   "source": "https://arweave.net/8I0PA7uqsEBChnWB9dEmOXwLf1bnk2G-Z_AZZrlqwYc",
+   "registry_id": "dd705f7c-1abe-4f4d-8c8e-7668fe633d40"
+  },
+  {
+   "id": "056-olivia",
+   "number": "R1-056",
+   "name": "Olivia",
+   "file": "056-olivia.vrm",
+   "source": "https://arweave.net/MgsNlTetzAoVEC6E-lswj65vp7StkOZXXd5OjjqzYZI",
+   "registry_id": "4239c466-c3c1-4f97-ba56-a871f361ed84"
+  },
+  {
+   "id": "057-rose",
+   "number": "R1-057",
+   "name": "Rose",
+   "file": "057-rose.vrm",
+   "source": "https://arweave.net/Ea1KXujzJatQgCFSMzGOzp_UtHqB1pyia--U3AtkMAY",
+   "registry_id": "8eedc254-88d8-4320-9d96-73acbb7d61cc"
+  },
+  {
+   "id": "058-shiro",
+   "number": "R1-058",
+   "name": "Shiro",
+   "file": "058-shiro.vrm",
+   "source": "https://arweave.net/7skrWhSd_4mrqe-tiqMfCL746xu8UWghRh1dZm7irzM",
+   "registry_id": "874ac7ff-c2a3-44d5-a9e3-0d02f297d3b0"
+  },
+  {
+   "id": "059-rabbit",
+   "number": "R1-059",
+   "name": "Rabbit",
+   "file": "059-rabbit.vrm",
+   "source": "https://arweave.net/RymRtrmhHx_f9ZDvtvIQb1noTHvILdjoTg5G7L2DR-8",
+   "registry_id": "8df2b84c-a9ad-41f7-b01a-e73fde7db568"
+  },
+  {
+   "id": "060-angry",
+   "number": "R1-060",
+   "name": "Angry",
+   "file": "060-angry.vrm",
+   "source": "https://arweave.net/g3xaZFRmx1O4gT-4equ6pmUMmR2HWRdbc_iFB3-m7ug",
+   "registry_id": "52bc7727-c0a3-4b9f-8792-8ba888e83633"
+  },
+  {
+   "id": "061-amazonas",
+   "number": "R1-061",
+   "name": "Amazonas",
+   "file": "061-amazonas.vrm",
+   "source": "https://arweave.net/fqZDwToo41u1a7VnHhZX1BTK5lktXpK_H6H20MVbPqQ",
+   "registry_id": "d5b25951-1564-411f-b441-5b5470687c40"
+  },
+  {
+   "id": "062-aesthetica",
+   "number": "R1-062",
+   "name": "Aesthetica",
+   "file": "062-aesthetica.vrm",
+   "source": "https://arweave.net/orNIoMYKafN-EyZRft2No1ZQsPNl3XUcMXhfT2rKQVc",
+   "registry_id": "4696225a-d6db-4e9b-90a5-ae7fdd607ff1"
+  },
+  {
+   "id": "063-cubiq",
+   "number": "R1-063",
+   "name": "Cubiq",
+   "file": "063-cubiq.vrm",
+   "source": "https://arweave.net/uSxcgRAzAfy_-5UecafH4_Ep-WkFTord23z3sQ84dTo",
+   "registry_id": "44bc039f-2309-4822-bb7e-0d0d88df523d"
+  },
+  {
+   "id": "064-confirmed",
+   "number": "R1-064",
+   "name": "Confirmed",
+   "file": "064-confirmed.vrm",
+   "source": "https://arweave.net/j_EKBbW5kREwZiktSMKExaijt8mtjIJLbI_dKqVX7_8",
+   "registry_id": "fe81a7ff-287d-4b97-8e81-3a5a72016294"
+  },
+  {
+   "id": "065-disturbingeyes",
+   "number": "R1-065",
+   "name": "DisturbingEyes",
+   "file": "065-disturbingeyes.vrm",
+   "source": "https://arweave.net/rjTcCws60Zmwn9Sx2B4Xg0Bjp8z2lag8QELnGUDgSUM",
+   "registry_id": "4827f43b-7f1b-4961-a65f-76d6cbaba2fc"
+  },
+  {
+   "id": "066-bacondude",
+   "number": "R1-066",
+   "name": "Bacondude",
+   "file": "066-bacondude.vrm",
+   "source": "https://arweave.net/EpG7Vg9qiwzIEyhiuVHNm-7ZJS24YDKt7EZJs6qbXdg",
+   "registry_id": "aeea5263-6db6-4834-a6cb-065d035e8d72"
+  },
+  {
+   "id": "067-ferk",
+   "number": "R1-067",
+   "name": "Ferk",
+   "file": "067-ferk.vrm",
+   "source": "https://arweave.net/-RwzCgnqAniy41JEYP-dGbgGnZJ7GFqEGwliEFHCHaI",
+   "registry_id": "40cf2651-f725-41a7-ade7-f94aa01aad3e"
+  },
+  {
+   "id": "068-alwayswatching",
+   "number": "R1-068",
+   "name": "AlwaysWatching",
+   "file": "068-alwayswatching.vrm",
+   "source": "https://arweave.net/K_E7RQHvk3xyNQldXTzPb1x_4Ws9WVXKIbuXpCXczYQ",
+   "registry_id": "ab966521-df9b-4546-a746-c5ad0f67b201"
+  },
+  {
+   "id": "069-kyle",
+   "number": "R1-069",
+   "name": "Kyle",
+   "file": "069-kyle.vrm",
+   "source": "https://arweave.net/0E5wEEVl5VGCcuGVQylq3dpC3TClLR3JhuhEyhYh7NQ",
+   "registry_id": "ee386706-7ff1-4289-82aa-683316b9f574"
+  },
+  {
+   "id": "070-robert",
+   "number": "R1-070",
+   "name": "Robert",
+   "file": "070-robert.vrm",
+   "source": "https://arweave.net/gwG7w4bY-A5c3R6A6GOz3xBCgbPvkFQmqPIDtvnNsYI",
+   "registry_id": "56b866fc-c6e8-4635-8abb-b587c4c5b5dd"
+  },
+  {
+   "id": "071-lilbro",
+   "number": "R1-071",
+   "name": "LilBro",
+   "file": "071-lilbro.vrm",
+   "source": "https://arweave.net/ekXWzK3wj4Yhw6ztUKGLyJ3Lr4amZELjA4w__K-svMg",
+   "registry_id": "6bad547c-3840-4ec9-8ecc-605d27eee313"
+  },
+  {
+   "id": "072-mikel",
+   "number": "R1-072",
+   "name": "Mikel",
+   "file": "072-mikel.vrm",
+   "source": "https://arweave.net/-eJyDjujQRvakRImdvulg-1dKQkPwMeQv-55IbKqLh4",
+   "registry_id": "3282fb07-86e6-4a10-b95b-bc85d886138c"
+  },
+  {
+   "id": "073-pepo",
+   "number": "R1-073",
+   "name": "Pepo",
+   "file": "073-pepo.vrm",
+   "source": "https://arweave.net/QaH2oH3i77UCBQZKJuYjn12xqe3huxVVYe3cVt5pEH8",
+   "registry_id": "61fd9426-8533-4f45-85c9-7bc4f49efc8c"
+  },
+  {
+   "id": "074-baldman",
+   "number": "R1-074",
+   "name": "Baldman",
+   "file": "074-baldman.vrm",
+   "source": "https://arweave.net/ZInk8IWljp96ivF7KI3GR49WyLPdI1zretRcEZ8NYyM",
+   "registry_id": "6c808fbd-8c20-4cb1-becd-fce97e709fc5"
+  },
+  {
+   "id": "075-expol",
+   "number": "R1-075",
+   "name": "Expol",
+   "file": "075-expol.vrm",
+   "source": "https://arweave.net/rN6r9zV-eDV1Gf7x8Vt9v-HId117AG2arg8BO3uUvtQ",
+   "registry_id": "829a7d51-c90f-4318-8e75-b50cb8a31328"
+  },
+  {
+   "id": "076-muscary",
+   "number": "R1-076",
+   "name": "Muscary",
+   "file": "076-muscary.vrm",
+   "source": "https://arweave.net/JCPq_-G5ipvtYBQKC0GRKQ-_lOrZ_LYw_jZji8_-sL4",
+   "registry_id": "7e01ceae-7ead-4f3a-a9d1-90b5e23f1c0b"
+  },
+  {
+   "id": "077-weirdflexbutok",
+   "number": "R1-077",
+   "name": "WeirdFlexButOk",
+   "file": "077-weirdflexbutok.vrm",
+   "source": "https://arweave.net/SLR0PvjqsNa3K_Mj9hXYFdA6v0tn92tZuhDShd2ggaI",
+   "registry_id": "d2db8a59-012a-461c-9e45-0db040025ec4"
+  },
+  {
+   "id": "078-pipe",
+   "number": "R1-078",
+   "name": "Pipe",
+   "file": "078-pipe.vrm",
+   "source": "https://arweave.net/V3m91yQbbd5HVVeRs2LajZKLN3yLY37NXbr_7CnrwQ8",
+   "registry_id": "d3973be1-5e66-46cb-991f-95ba1f876154"
+  },
+  {
+   "id": "079-chad",
+   "number": "R1-079",
+   "name": "Chad",
+   "file": "079-chad.vrm",
+   "source": "https://arweave.net/s15TxeRcxamOZ0qDfjME1Bl2Ku7Vs4IQs8RthpxYjOQ",
+   "registry_id": "bd87c2d4-2dcd-435b-90a7-7617bb20f36d"
+  },
+  {
+   "id": "080-coffee",
+   "number": "R1-080",
+   "name": "Coffee",
+   "file": "080-coffee.vrm",
+   "source": "https://arweave.net/JxV2leixFtpOsscIyelJzK6OSA84hnyrWZs7LAMfU8c",
+   "registry_id": "f0d49b06-cdf6-4e09-9057-2c1f77ad56eb"
+  },
+  {
+   "id": "081-toothpaste",
+   "number": "R1-081",
+   "name": "Toothpaste",
+   "file": "081-toothpaste.vrm",
+   "source": "https://arweave.net/A5L5mRZbyQoLveZt8sFFiepEdd3A1VbB-yTlltq2lP8",
+   "registry_id": "4877abd5-b8f5-4f06-a24d-b6006834f330"
+  },
+  {
+   "id": "082-goodtomato",
+   "number": "R1-082",
+   "name": "GoodTomato",
+   "file": "082-goodtomato.vrm",
+   "source": "https://arweave.net/-rMMln4TQxnrC7_Mh_5IFZpzspPjQQNGH3qdPHphDGI",
+   "registry_id": "6e36690d-c4a4-45d5-83a4-04751e1d4e43"
+  },
+  {
+   "id": "083-butter",
+   "number": "R1-083",
+   "name": "Butter",
+   "file": "083-butter.vrm",
+   "source": "https://arweave.net/A6-htjkKLc1zwkKgwBzJDdWwF88r4leGz9KnN66WeX8",
+   "registry_id": "b2204a07-767a-4e75-99c1-b443b92cdf52"
+  },
+  {
+   "id": "084-milk",
+   "number": "R1-084",
+   "name": "Milk",
+   "file": "084-milk.vrm",
+   "source": "https://arweave.net/X3NJlq8p9AsiUIqZhsmByDssKQGYeAZxnFNI0fSULMI",
+   "registry_id": "15dce553-3d3c-4288-8c03-c69c65167447"
+  },
+  {
+   "id": "085-cucumber",
+   "number": "R1-085",
+   "name": "Cucumber",
+   "file": "085-cucumber.vrm",
+   "source": "https://arweave.net/CI15ScQv7owEU6VPq9zJTRizjwxggGk0nCdz7r1uy58",
+   "registry_id": "b26d918b-102b-4149-9347-347c0a4a51e5"
+  },
+  {
+   "id": "086-toiletpaper",
+   "number": "R1-086",
+   "name": "ToiletPaper",
+   "file": "086-toiletpaper.vrm",
+   "source": "https://arweave.net/SQ9ZFJIjR6ek3dU76sZmeobQXOzRGYkweKa4CGrpkvg",
+   "registry_id": "4b7a1c36-e76a-47f1-8de7-eb1a5012f6e5"
+  },
+  {
+   "id": "087-hotdog",
+   "number": "R1-087",
+   "name": "Hotdog",
+   "file": "087-hotdog.vrm",
+   "source": "https://arweave.net/_MEKNKYt5jsr3ifVbQKAvjipGop7ZW0cpVyIork6Uy4",
+   "registry_id": "9775db0f-67a4-4319-ba59-7dcb4b257f6f"
+  },
+  {
+   "id": "088-avocado",
+   "number": "R1-088",
+   "name": "Avocado",
+   "file": "088-avocado.vrm",
+   "source": "https://arweave.net/rKxIFDbQcCr2C4qzCG4zktUW1IjBlk8PbYG49ZqbFOE",
+   "registry_id": "b4c469c6-07d6-4eba-b887-4396530538c7"
+  },
+  {
+   "id": "089-watermelon",
+   "number": "R1-089",
+   "name": "Watermelon",
+   "file": "089-watermelon.vrm",
+   "source": "https://arweave.net/PBumF47DE0ARjiZXj5p5h9YLfkrkd0MNk5K_FMBnEc8",
+   "registry_id": "40f83f57-513c-49c1-9681-65c8c7be6cbe"
+  },
+  {
+   "id": "090-eggplant",
+   "number": "R1-090",
+   "name": "Eggplant",
+   "file": "090-eggplant.vrm",
+   "source": "https://arweave.net/64v_-jGcqFc4q_1ao0sjcXnhqkrtnjSSBotZoN2DDmc",
+   "registry_id": "e82a8a1f-7dda-4fc3-9ff8-6d41e1648300"
+  },
+  {
+   "id": "091-bigbro",
+   "number": "R1-091",
+   "name": "BigBro",
+   "file": "091-bigbro.vrm",
+   "source": "https://arweave.net/7crmR-srbxx-GwAN-P9_8737cxKoBjV7Ie5tEqS4aXc",
+   "registry_id": "beab28de-739d-4407-8c9c-17633a657cc5"
+  },
+  {
+   "id": "092-chilli",
+   "number": "R1-092",
+   "name": "Chilli",
+   "file": "092-chilli.vrm",
+   "source": "https://arweave.net/vyjPW0lPmim3NkQbVvnhSTvjMBys3sp5bzbIhRnPHRQ",
+   "registry_id": "c01d25e2-991d-46a2-ae05-82298e900ec4"
+  },
+  {
+   "id": "093-icecream",
+   "number": "R1-093",
+   "name": "IceCream",
+   "file": "093-icecream.vrm",
+   "source": "https://arweave.net/lIgaKYrtBKdPXsUzdOgTpaUGjaGTxUR10hdZmMOEDZE",
+   "registry_id": "19cc8ab4-81ce-4fcf-9d11-dcd2a0cb2cb4"
+  },
+  {
+   "id": "094-coolchoco",
+   "number": "R1-094",
+   "name": "CoolChoco",
+   "file": "094-coolchoco.vrm",
+   "source": "https://arweave.net/hre4rgFOAWthLKTcgQgf5MRp5VcjFBYOofbsPhVqOew",
+   "registry_id": "a878f2be-2f1b-4ded-9b98-9362f729a41b"
+  },
+  {
+   "id": "095-candycane",
+   "number": "R1-095",
+   "name": "CandyCane",
+   "file": "095-candycane.vrm",
+   "source": "https://arweave.net/0clQqWP5Ivl8UcxT3_42GLv9-NXNMpTrBaBVQBRAmv4",
+   "registry_id": "0cfef0e0-227b-49d2-9b37-2601f23aa955"
+  },
+  {
+   "id": "096-xmastree",
+   "number": "R1-096",
+   "name": "XmasTree",
+   "file": "096-xmastree.vrm",
+   "source": "https://arweave.net/XDn7Py0hCML4VSgAeIVNBgtPdXzSN8bGX1Y2Mn4M8es",
+   "registry_id": "bdb44645-897f-4b89-9cd9-7c54952c23f0"
+  },
+  {
+   "id": "097-snowy",
+   "number": "R1-097",
+   "name": "Snowy",
+   "file": "097-snowy.vrm",
+   "source": "https://arweave.net/Mqs8hdg-1hpeGq8Jl_LCmhTGdydglPm2V2OGc8jJ5DY",
+   "registry_id": "3e809bae-2f81-4d4a-ae68-f115933af527"
+  },
+  {
+   "id": "098-cookieman",
+   "number": "R1-098",
+   "name": "Cookieman",
+   "file": "098-cookieman.vrm",
+   "source": "https://arweave.net/x6i1T2qSesIvbRZnp6evtOW1awF8_m2oUH4VnYmW4gI",
+   "registry_id": "a9556209-f3c4-4c34-909f-39aee67128e4"
+  },
+  {
+   "id": "099-present",
+   "number": "R1-099",
+   "name": "Present",
+   "file": "099-present.vrm",
+   "source": "https://arweave.net/6FIVV-fpxolzreu6VMNNasBzomahHR7-dFDaV172YCs",
+   "registry_id": "66f333d3-00ab-4f95-b9d0-06fad2320cf6"
+  },
+  {
+   "id": "100-saintclaus",
+   "number": "R1-100",
+   "name": "SaintClaus",
+   "file": "100-saintclaus.vrm",
+   "source": "https://arweave.net/u6ob7CuUnZ5SRgU1TB8W3RMgG5kajclNZbJoLhR-_8A",
+   "registry_id": "46c3e045-2b63-44e2-87b9-d2d8f4b03560"
+  },
+  {
+   "id": "101-eggboy",
+   "number": "R2-101",
+   "name": "EggBOY",
+   "file": "101-eggboy.vrm",
+   "source": "https://arweave.net/drcsftWUj9aC8cvKhDktYvjr7s8I2_4ir74_uyALJXc",
+   "registry_id": "568bd5bd-e66d-4cac-ae7c-fbadc7d307d5"
+  },
+  {
+   "id": "102-bizdude",
+   "number": "R2-102",
+   "name": "Bizdude",
+   "file": "102-bizdude.vrm",
+   "source": "https://arweave.net/k-_vw28ADGy2jPwnq02Tc98wC0Ey10Ia3JVYQ8qiaxM",
+   "registry_id": "328712d2-891f-4cc5-afcb-d0ad73b9f7ec"
+  },
+  {
+   "id": "103-coolpizza",
+   "number": "R2-103",
+   "name": "CoolPizza",
+   "file": "103-coolpizza.vrm",
+   "source": "https://arweave.net/Hjj39JIZpJDMiTWocdjHVnOHMurl3_PkPja7lXpFhII",
+   "registry_id": "f964a7b4-e1c0-4b99-b296-bf9a412d9b4a"
+  },
+  {
+   "id": "104-sunflowerperson",
+   "number": "R2-104",
+   "name": "SunflowerPerson",
+   "file": "104-sunflowerperson.vrm",
+   "source": "https://arweave.net/86bvPTllXhyOfFPP-DmofadVmPM8HkJB9yqPq4U-pvs",
+   "registry_id": "d9204a2d-1324-4e40-895d-e44cdf6108db"
+  },
+  {
+   "id": "105-goldfishbagperson",
+   "number": "R2-105",
+   "name": "GoldfishBagPerson",
+   "file": "105-goldfishbagperson.vrm",
+   "source": "https://arweave.net/4o_jgR3I2ysJrtCwbZuCUz-Ls1-1hSfm3rYl5a_ASF8",
+   "registry_id": "8ea02a4b-5ab3-4acd-a99f-eb4f72e40b13"
+  },
+  {
+   "id": "106-coolloops",
+   "number": "R2-106",
+   "name": "CoolLoops",
+   "file": "106-coolloops.vrm",
+   "source": "https://arweave.net/rwFZGJ8qSnPtcElY6gwpEc1FLq1sR0uxjn4r_AOSa7o",
+   "registry_id": "81634422-de0c-4590-a738-10056d1eeb8c"
+  },
+  {
+   "id": "107-pyresorcerer",
+   "number": "R2-107",
+   "name": "PyreSorcerer",
+   "file": "107-pyresorcerer.vrm",
+   "source": "https://arweave.net/Hc8Rd0EGKNHEevpm1D16BwP-LAPDS319Hvn0fualX_w",
+   "registry_id": "0172b885-ae7f-417a-a5d8-1a6f25984503"
+  },
+  {
+   "id": "108-chillpalm",
+   "number": "R2-108",
+   "name": "ChillPalm",
+   "file": "108-chillpalm.vrm",
+   "source": "https://arweave.net/vtIhVzLD8-pVgRxfB3GvBNvTdA4vWEi1g1k2JPZAcAg",
+   "registry_id": "c9679e60-ff73-4bf9-b041-4c4d20f7d3af"
+  },
+  {
+   "id": "109-alienskeleton",
+   "number": "R2-109",
+   "name": "AlienSkeleton",
+   "file": "109-alienskeleton.vrm",
+   "source": "https://arweave.net/qNQg3kmgnCNS5WHFxC3Kot2D5TPPWO8G7DQaLmUF1_0",
+   "registry_id": "949e72b6-d699-45f0-a188-9f4a09b3b9e1"
+  },
+  {
+   "id": "110-unicornperson",
+   "number": "R2-110",
+   "name": "UnicornPerson",
+   "file": "110-unicornperson.vrm",
+   "source": "https://arweave.net/BNDfq6FLwgxUdaJJ55pFbJxjv7J4eYV10gHYWYDpcvg",
+   "registry_id": "83b29e20-9217-48e7-a5c8-702db5a8bf82"
+  },
+  {
+   "id": "111-squarecosmonaut",
+   "number": "R2-111",
+   "name": "SquareCosmonaut",
+   "file": "111-squarecosmonaut.vrm",
+   "source": "https://arweave.net/a8uReP8W5Moct2ANwQBNKMDWMTy3-e82JldzaY6urLM",
+   "registry_id": "0301c5c3-97f1-4ad2-a002-a497b5f11e55"
+  },
+  {
+   "id": "112-banhammerdude",
+   "number": "R2-112",
+   "name": "BanHammerDude",
+   "file": "112-banhammerdude.vrm",
+   "source": "https://arweave.net/12VA0sJCI9SH-yvdQpl735V-9o-dPM5XbJEyTJPhMg4",
+   "registry_id": "34bd142f-fafe-4bc6-ae4b-d3ac2afae4e8"
+  },
+  {
+   "id": "113-eyewizard",
+   "number": "R2-113",
+   "name": "EYEWizard",
+   "file": "113-eyewizard.vrm",
+   "source": "https://arweave.net/tl58PHpAKJhRdCUWcnfUxIzjGJCCJ4cl1tlfrFEs48I",
+   "registry_id": "7fae2311-cd77-43cb-a925-7558375cdc10"
+  },
+  {
+   "id": "114-wopwop",
+   "number": "R2-114",
+   "name": "WopWop",
+   "file": "114-wopwop.vrm",
+   "source": "https://arweave.net/Njb3R09YhrY-jV-ki1fRkwIqv_pNkLYCOwy1hqmGmls",
+   "registry_id": "743f8339-eb8b-4a85-8b06-3a08964394d7"
+  },
+  {
+   "id": "115-lalobot",
+   "number": "R2-115",
+   "name": "LaloBOT",
+   "file": "115-lalobot.vrm",
+   "source": "https://arweave.net/hA6J7zkS1ex6RzOymlhhJcrxQF9CTxA5eanZ0LmZE98",
+   "registry_id": "1c158ef6-d1a4-47f7-b959-4952507a81de"
+  },
+  {
+   "id": "116-mrzurbzurb",
+   "number": "R2-116",
+   "name": "MrZurbZurb",
+   "file": "116-mrzurbzurb.vrm",
+   "source": "https://arweave.net/jZuJfGtpjOk3CMHBuJAz0IXGpp4r4GTJVbVxAJ6_3gs",
+   "registry_id": "88e8c235-dfbd-47ef-952e-dfe673e042b1"
+  },
+  {
+   "id": "117-slimringo",
+   "number": "R2-117",
+   "name": "SlimRingo",
+   "file": "117-slimringo.vrm",
+   "source": "https://arweave.net/muOaPhGd_MWafSi5_P9cjpRp1_l4zBr-_hsdkTyPpYU",
+   "registry_id": "59b3480a-1ae3-4295-a998-d42605ab7878"
+  },
+  {
+   "id": "118-coolfries",
+   "number": "R2-118",
+   "name": "COOLFRIES",
+   "file": "118-coolfries.vrm",
+   "source": "https://arweave.net/4ilcWkXlE4p2zcipILPQD9uQV601FUaOOuDYD5GvCGI",
+   "registry_id": "dfa9dd76-36d8-4eb8-bfd2-313d987032aa"
+  },
+  {
+   "id": "119-captainlantern",
+   "number": "R2-119",
+   "name": "CaptainLantern",
+   "file": "119-captainlantern.vrm",
+   "source": "https://arweave.net/SpMyvJDbre5L1MwW2zPF5g0b5SdnTUPcmE7bE-uVtNk",
+   "registry_id": "1f90d94c-474e-4381-b2c7-cb5bec176ac1"
+  },
+  {
+   "id": "120-sharkperson",
+   "number": "R2-120",
+   "name": "SharkPerson",
+   "file": "120-sharkperson.vrm",
+   "source": "https://arweave.net/mW-D--cWzk7G8efvS8CXMIu_-501NHTHwY8Hi3bjRJ8",
+   "registry_id": "2fa2ba36-300c-4004-867c-dc6b9be83651"
+  },
+  {
+   "id": "121-balloony",
+   "number": "R2-121",
+   "name": "Balloony",
+   "file": "121-balloony.vrm",
+   "source": "https://arweave.net/GkxAt_m5HTW9yZVSnHimzz5b5MnJzY1s3ZqnQ7VnOlk",
+   "registry_id": "bf05896f-b31c-4aad-b45e-df82a58357c9"
+  },
+  {
+   "id": "122-mowchok",
+   "number": "R2-122",
+   "name": "Mowchok",
+   "file": "122-mowchok.vrm",
+   "source": "https://arweave.net/MKKThEKflv8UXZ14A7qrLDZP6Obl4vOWouWdHt_STPw",
+   "registry_id": "e03a71d6-aa72-4d98-a1f1-14fd96e54e60"
+  },
+  {
+   "id": "123-supersup",
+   "number": "R2-123",
+   "name": "SUPERSUP",
+   "file": "123-supersup.vrm",
+   "source": "https://arweave.net/-ePdB8AwbjxOs7WvSGQIfK1BXWciUg3Waz2PWmZtTLw",
+   "registry_id": "dfdb2b86-e39c-4ec5-bf76-5a8e6905ab57"
+  },
+  {
+   "id": "124-cosmicdweller",
+   "number": "R2-124",
+   "name": "CosmicDweller",
+   "file": "124-cosmicdweller.vrm",
+   "source": "https://arweave.net/r3nOVHOyNuIM66TZRGhSE7_uUKYQKoRYcfLqoOOjY_k",
+   "registry_id": "104ea3b0-a943-448e-8a8b-7f9f7a6d87b5"
+  },
+  {
+   "id": "125-hodlerking",
+   "number": "R2-125",
+   "name": "HodlerKing",
+   "file": "125-hodlerking.vrm",
+   "source": "https://arweave.net/a_Xn2jFh4WN35c5mZi9q7fye_jYadDo7_ubfUbDaUAA",
+   "registry_id": "bec9d19f-f999-4f47-87d1-0e1bed30f534"
+  },
+  {
+   "id": "126-coolbattery",
+   "number": "R2-126",
+   "name": "CoolBattery",
+   "file": "126-coolbattery.vrm",
+   "source": "https://arweave.net/vMHxfpDspDB_Llc8cTTXVdX5d2lvwkcrj5azNNgouoo",
+   "registry_id": "72c234f4-8039-4d8a-af03-48cfa0c8f5c5"
+  },
+  {
+   "id": "127-cooljam",
+   "number": "R2-127",
+   "name": "CoolJam",
+   "file": "127-cooljam.vrm",
+   "source": "https://arweave.net/ILQZhczBUAY82xBvCDtdrBWzE2k9FzyAZF3U3OC-49I",
+   "registry_id": "38bad59e-2b03-4dfc-8da5-df939a781d96"
+  },
+  {
+   "id": "128-randomboi",
+   "number": "R2-128",
+   "name": "RandomBoi",
+   "file": "128-randomboi.vrm",
+   "source": "https://arweave.net/FcSTeBRkTuiSDuZoB5xTOj9vSPQYXpTFTC3Aqt-qnfI",
+   "registry_id": "943ec613-dac3-4714-906b-84fbaae4bfc7"
+  },
+  {
+   "id": "129-cosmicperson",
+   "number": "R2-129",
+   "name": "CosmicPerson",
+   "file": "129-cosmicperson.vrm",
+   "source": "https://arweave.net/RJQUk7bmX8XaoTp-z0mWr8xDh58G6d6mvTbQJjy9jl4",
+   "registry_id": "e9db9cae-d1c0-414b-a16d-737343e456c1"
+  },
+  {
+   "id": "130-falcondude",
+   "number": "R2-130",
+   "name": "FalconDude",
+   "file": "130-falcondude.vrm",
+   "source": "https://arweave.net/WjKeQtMs4ZkmIvPADCyMDLW7C2lS_9uYCqge7uFgJ9A",
+   "registry_id": "54bbcd62-aeaa-4dd6-93d5-a02a05aa3948"
+  },
+  {
+   "id": "131-coolshovel",
+   "number": "R2-131",
+   "name": "CoolShovel",
+   "file": "131-coolshovel.vrm",
+   "source": "https://arweave.net/P6LMuVnVx7HbwrN9Ya5oHRf5uvqP-hyZrpjcXH_RLiA",
+   "registry_id": "b33a566e-89a6-49a7-b639-c9b2033a8cba"
+  },
+  {
+   "id": "132-saltysalt",
+   "number": "R2-132",
+   "name": "SaltySalt",
+   "file": "132-saltysalt.vrm",
+   "source": "https://arweave.net/CMEK3Kj91dkdT_dqMB1Kz6tbV_AwiNts2Xzfu48zwuM",
+   "registry_id": "a356ef01-49bb-4b72-a37d-32e8090a61bb"
+  },
+  {
+   "id": "133-coolbaguette",
+   "number": "R2-133",
+   "name": "CoolBaguette",
+   "file": "133-coolbaguette.vrm",
+   "source": "https://arweave.net/Ksu6u_z0fvaxu0SqXXSAprIvti6rtzPcRSfBLdMgzbI",
+   "registry_id": "c3d0c1df-8111-432e-9531-d50c7db7081b"
+  },
+  {
+   "id": "134-coolketchup",
+   "number": "R2-134",
+   "name": "CoolKetchup",
+   "file": "134-coolketchup.vrm",
+   "source": "https://arweave.net/jRWqcriLGlolG_HMKYzyKGxNY0IBlW9zdPc4K8-6OdU",
+   "registry_id": "73cdeb6f-5790-4dae-8869-2d54b14ce144"
+  },
+  {
+   "id": "135-coffeemaker",
+   "number": "R2-135",
+   "name": "CoffeeMaker",
+   "file": "135-coffeemaker.vrm",
+   "source": "https://arweave.net/WJOa34mvhIq-Igh3B1XRUSVVtVcBd_r-5VkdzwTK0BU",
+   "registry_id": "292a243d-14a7-47f8-bcde-26d0d4fcb9ea"
+  },
+  {
+   "id": "136-slugperson",
+   "number": "R2-136",
+   "name": "SlugPerson",
+   "file": "136-slugperson.vrm",
+   "source": "https://arweave.net/ys7hRfG4nAlsio4AQjJaYSO56h8rUxZ7VP3b1rOXlyw",
+   "registry_id": "72e438c1-ad68-48a7-a160-8f953d6b31df"
+  },
+  {
+   "id": "137-coolcan",
+   "number": "R2-137",
+   "name": "CoolCan",
+   "file": "137-coolcan.vrm",
+   "source": "https://arweave.net/AeDb0w9ZbrEGW1xKdQVnPiM3dOgv6RX3CDJGfYab2o0",
+   "registry_id": "59ea6109-7776-4ee7-ad67-cc940fd79a8c"
+  },
+  {
+   "id": "138-coolramen",
+   "number": "R2-138",
+   "name": "CoolRamen",
+   "file": "138-coolramen.vrm",
+   "source": "https://arweave.net/pvNvKOTpIG5NpnsPGN4C53patYo0OTGbHQ9jc1WXGRk",
+   "registry_id": "b020c572-619d-4c26-91f6-dc05985ec318"
+  },
+  {
+   "id": "139-coolhydrant",
+   "number": "R2-139",
+   "name": "CoolHydrant",
+   "file": "139-coolhydrant.vrm",
+   "source": "https://arweave.net/fCqM1yi1TLdk-FX-Y4zZZx1KaEheEmu98KO3wbIeam4",
+   "registry_id": "54855ade-8486-45a0-8dd3-68b3d0e8e984"
+  },
+  {
+   "id": "140-bubbleboi",
+   "number": "R2-140",
+   "name": "BubbleBoi",
+   "file": "140-bubbleboi.vrm",
+   "source": "https://arweave.net/wkimQ2V_vkSBD-EweZl_9CFtqxHS2hwZx4HDvMxTLNM",
+   "registry_id": "c7c35306-57a2-4c40-aac2-1c4344c589e8"
+  },
+  {
+   "id": "141-cooldrumstick",
+   "number": "R2-141",
+   "name": "CoolDrumstick",
+   "file": "141-cooldrumstick.vrm",
+   "source": "https://arweave.net/rKv-WV5aHo6eLwKRVEWfDfCkttyJBfrj-6urdcFTOHk",
+   "registry_id": "f64c20e6-8b22-40c0-bd91-360df80a1247"
+  },
+  {
+   "id": "142-coolpan",
+   "number": "R2-142",
+   "name": "CoolPan",
+   "file": "142-coolpan.vrm",
+   "source": "https://arweave.net/aVB6TrTpPLAoPgZIG5lWwBh4ZdMfkeXmTcU1ybgwHuE",
+   "registry_id": "8f114aa7-319b-429c-8e34-8a4fc2d8fd53"
+  },
+  {
+   "id": "143-coolguitar",
+   "number": "R2-143",
+   "name": "CoolGuitar",
+   "file": "143-coolguitar.vrm",
+   "source": "https://arweave.net/-nUIuNXB_FDjc95GvZjby_ijUJcppCquFfB5mGxCruw",
+   "registry_id": "2042158b-fe35-4cdf-8d16-3ed3725c915d"
+  },
+  {
+   "id": "144-realcake",
+   "number": "R2-144",
+   "name": "RealCake",
+   "file": "144-realcake.vrm",
+   "source": "https://arweave.net/9g9WT8-6HiIlPU8xIQZVYv5kA-07zztUWIBFZTmTF8o",
+   "registry_id": "fdb6d458-d95e-4ab1-b104-962b13e2a460"
+  },
+  {
+   "id": "145-coolpirate",
+   "number": "R2-145",
+   "name": "CoolPirate",
+   "file": "145-coolpirate.vrm",
+   "source": "https://arweave.net/lQwSPMpcSKzL9lMYyAaQ63vHK1ATP1Xmir43jZg2Ob0",
+   "registry_id": "ecd9d092-f34f-4a29-9ebd-0b83f8266cf9"
+  },
+  {
+   "id": "146-cooltrash",
+   "number": "R2-146",
+   "name": "CoolTrash",
+   "file": "146-cooltrash.vrm",
+   "source": "https://arweave.net/aq5rlTk1TwYO_awaEhmdGRWrqf47txHuyDGRwtXDp34",
+   "registry_id": "cff816cc-0fbd-4502-945f-e69c688626cb"
+  },
+  {
+   "id": "147-wonkerls",
+   "number": "R2-147",
+   "name": "Wonkerls",
+   "file": "147-wonkerls.vrm",
+   "source": "https://arweave.net/71XTkS9fLPd9vEkBA_Wn8_Q3WjIZpx9_nNgCHwAkl2A",
+   "registry_id": "884e1e79-9197-4a89-b42d-35d620e0e265"
+  },
+  {
+   "id": "148-eyecleric",
+   "number": "R2-148",
+   "name": "EYECleric",
+   "file": "148-eyecleric.vrm",
+   "source": "https://arweave.net/oBuuaAcTglk_WwiNg7-1I1fEwSNhty1bjWInFkwbHRY",
+   "registry_id": "fcc19b5b-9f39-4b81-b6a7-fb6d93bf5141"
+  },
+  {
+   "id": "149-eyesummoner",
+   "number": "R2-149",
+   "name": "EYESummoner",
+   "file": "149-eyesummoner.vrm",
+   "source": "https://arweave.net/pHLSWb6kYL5kArbNCyABbbf23w51s5PfYDF2h46nDgY",
+   "registry_id": "28481014-ef64-4763-bb15-b9116e548a29"
+  },
+  {
+   "id": "150-coolasparagoose",
+   "number": "R2-150",
+   "name": "COOLAsparagoose",
+   "file": "150-coolasparagoose.vrm",
+   "source": "https://arweave.net/b9wT_qDEQHlEcYnsbc340PAIVzGZlBAv_YYuc4xPceY",
+   "registry_id": "d2fecc1a-b600-429f-bf0a-2a216910d783"
+  },
+  {
+   "id": "151-luplup",
+   "number": "R2-151",
+   "name": "LupLup",
+   "file": "151-luplup.vrm",
+   "source": "https://arweave.net/LR-_7ewMUBc3fmXH9ein93BmyAiX5xwcXHyKcGDRiS4",
+   "registry_id": "db4390b9-136e-4856-86de-502506095d1c"
+  },
+  {
+   "id": "152-cooltnt",
+   "number": "R2-152",
+   "name": "COOLTNT",
+   "file": "152-cooltnt.vrm",
+   "source": "https://arweave.net/yXcTXoKAUgJsKaZJ-Ca-ZKi09a4eMQOOq8Jxhfz4SkY",
+   "registry_id": "9f0f45b6-ef2a-4d25-9840-7dbb05445fb1"
+  },
+  {
+   "id": "153-coolbarrel",
+   "number": "R2-153",
+   "name": "CoolBarrel",
+   "file": "153-coolbarrel.vrm",
+   "source": "https://arweave.net/GjKROOf3jqX1gVbAOADs6S3q3wRj_S1FGAFWzn-AxAQ",
+   "registry_id": "ae0ebfd4-c1aa-4e3c-b323-7a5286328b84"
+  },
+  {
+   "id": "154-coolmail",
+   "number": "R2-154",
+   "name": "CoolMail",
+   "file": "154-coolmail.vrm",
+   "source": "https://arweave.net/EvPoPfQOuZq0ptey0F3PzATuqB7W98VFrGewNDL-eRU",
+   "registry_id": "ee9f8c22-0d22-417e-a0cc-f45d60252dcd"
+  },
+  {
+   "id": "155-coolplunger",
+   "number": "R2-155",
+   "name": "CoolPlunger",
+   "file": "155-coolplunger.vrm",
+   "source": "https://arweave.net/FLKn_BgL-YZo-FEzM9qE9dP7PRH6-ZV20JPXqyn8yVQ",
+   "registry_id": "9de63751-f4b4-4c4c-9a55-7a044b869fde"
+  },
+  {
+   "id": "156-coolpin",
+   "number": "R2-156",
+   "name": "COOLPIN",
+   "file": "156-coolpin.vrm",
+   "source": "https://arweave.net/Wh5CXgwD7ij--Yp6JpvYmQxoSWiz33mBikpydeIkaeM",
+   "registry_id": "1541e48a-5cd4-46da-97c3-d4f0ca282423"
+  },
+  {
+   "id": "157-awesomelemon",
+   "number": "R2-157",
+   "name": "AwesomeLemon",
+   "file": "157-awesomelemon.vrm",
+   "source": "https://arweave.net/U-c4eE3ETJ5HOqiC_ad4CLcbWfWuNBiY85azu922uD0",
+   "registry_id": "ba958737-c230-4bba-9eb8-a40c168a5a0f"
+  },
+  {
+   "id": "158-supericepop",
+   "number": "R2-158",
+   "name": "SuperICEPOP",
+   "file": "158-supericepop.vrm",
+   "source": "https://arweave.net/Ja5ZLFJ0sV4D7TLEfMcngRR_mwlnYTlGTl0NqGkMD8s",
+   "registry_id": "b32d178d-4034-455c-b207-7bfda283b9a3"
+  },
+  {
+   "id": "159-cooldrink",
+   "number": "R2-159",
+   "name": "CoolDrink",
+   "file": "159-cooldrink.vrm",
+   "source": "https://arweave.net/a1o08LUEuc9tIoP0N_VtVTGuDmMH1s2yQBdO8kqOJGo",
+   "registry_id": "e848a97f-3360-4977-b1bf-659fca1d1c0b"
+  },
+  {
+   "id": "160-chillpenguin",
+   "number": "R2-160",
+   "name": "ChillPenguin",
+   "file": "160-chillpenguin.vrm",
+   "source": "https://arweave.net/4c5EhflLKYfBtzpcLlvZY0afAwXLVdxXmpgwGaarAIQ",
+   "registry_id": "aa2360e6-87ca-4f16-b5d1-8bae48000276"
+  },
+  {
+   "id": "161-coolpancake",
+   "number": "R2-161",
+   "name": "CoolPancake",
+   "file": "161-coolpancake.vrm",
+   "source": "https://arweave.net/-74o4GilpY6XfUgYgCtT_1BZOvfdxOufhD0eMdT2kVE",
+   "registry_id": "193e2d1a-2db5-4e48-8fa0-7c1f1771625a"
+  },
+  {
+   "id": "162-cooltaco",
+   "number": "R2-162",
+   "name": "CoolTaco",
+   "file": "162-cooltaco.vrm",
+   "source": "https://arweave.net/H8BKurJDlndvvYQuwn3DwHuCEazIjvjxu09brF32IdM",
+   "registry_id": "b61142ba-f923-4038-b11f-936e455a7417"
+  },
+  {
+   "id": "163-face",
+   "number": "R2-163",
+   "name": "face",
+   "file": "163-face.vrm",
+   "source": "https://arweave.net/4eYMl57GgEBFpFF6VJvrsTXLHNSKdyT4jumee0LiPwk",
+   "registry_id": "096a3499-815d-4633-aaf8-1018ef70f2d5"
+  },
+  {
+   "id": "164-pencilbeing",
+   "number": "R2-164",
+   "name": "PencilBeing",
+   "file": "164-pencilbeing.vrm",
+   "source": "https://arweave.net/eHBlEaku9pmb77VWcVh6DpPgZI16y4KCYNG5WK9T77M",
+   "registry_id": "378358b9-4d82-4380-ae42-99f6249c189d"
+  },
+  {
+   "id": "165-coolcandle",
+   "number": "R2-165",
+   "name": "CoolCandle",
+   "file": "165-coolcandle.vrm",
+   "source": "https://arweave.net/N8LAxYx4D2T71uFYeVvdKDK_jarBNHRk1ZO5-jV3BFQ",
+   "registry_id": "2b4bca16-cc23-429e-877d-58919f11c4ca"
+  },
+  {
+   "id": "166-coolbroom",
+   "number": "R2-166",
+   "name": "CoolBroom",
+   "file": "166-coolbroom.vrm",
+   "source": "https://arweave.net/TXpvO5cFOJvXiW5ropN49AhfTuvJ_f4Mp-XzF3PPRSE",
+   "registry_id": "c1309f15-b8be-49d6-b08b-877693ff7a48"
+  },
+  {
+   "id": "167-mister",
+   "number": "R2-167",
+   "name": "Mister",
+   "file": "167-mister.vrm",
+   "source": "https://arweave.net/elvlpN6jefoDXqqCWMxCBVZnl6Z2lLD7-wC8N5z1bVk",
+   "registry_id": "dbf403c4-0386-4a4e-9b6d-c6a4d7aa215e"
+  },
+  {
+   "id": "168-eyefighter",
+   "number": "R2-168",
+   "name": "EYEFighter",
+   "file": "168-eyefighter.vrm",
+   "source": "https://arweave.net/UKa1V7OQhgMve5Gy7KLw-GiwUPylG0gI0rdTRF4mzT0",
+   "registry_id": "a446786c-89ab-4827-9834-ce210f76b663"
+  },
+  {
+   "id": "169-coolcone",
+   "number": "R2-169",
+   "name": "CoolCone",
+   "file": "169-coolcone.vrm",
+   "source": "https://arweave.net/_gXn0ivxTLYvJLWl9KZi5zWtiEfB-0UIoRrppSXF3hw",
+   "registry_id": "92413168-5a70-4559-b928-3128d5540acb"
+  },
+  {
+   "id": "170-coolboard",
+   "number": "R2-170",
+   "name": "CoolBoard",
+   "file": "170-coolboard.vrm",
+   "source": "https://arweave.net/jQOxgekkkCDRWgLl4CS0uL8jD9JRRE3Wf-mNLD0kExU",
+   "registry_id": "4661ebb3-1a68-4019-a6a2-f943f5f3a3ea"
+  },
+  {
+   "id": "171-cooldoor",
+   "number": "R2-171",
+   "name": "CoolDoor",
+   "file": "171-cooldoor.vrm",
+   "source": "https://arweave.net/DAv08G1k9pBGj-YkGbhDnUj093OL37hPJ8XDQRps_j4",
+   "registry_id": "c4cfe1db-e234-4105-82d2-a3b064cafc81"
+  },
+  {
+   "id": "172-coneheadbeing",
+   "number": "R2-172",
+   "name": "ConeheadBeing",
+   "file": "172-coneheadbeing.vrm",
+   "source": "https://arweave.net/l9cfRDnrB-Km54iPY6-uC_jxRwPO7mDu7wBn_dkIgjg",
+   "registry_id": "6626e329-1962-405c-ba24-107207b4b075"
+  },
+  {
+   "id": "173-circleboi",
+   "number": "R2-173",
+   "name": "CircleBoi",
+   "file": "173-circleboi.vrm",
+   "source": "https://arweave.net/0LR8vStpEzmWokIxQ9fnky4yYtY37xhmwFBvxxmBOXE",
+   "registry_id": "88030493-0578-4961-b669-c85ab7dc7b62"
+  },
+  {
+   "id": "174-cylinderhead",
+   "number": "R2-174",
+   "name": "CylinderHead",
+   "file": "174-cylinderhead.vrm",
+   "source": "https://arweave.net/RPWPsLZdl6qmZHkTGqeA_mn53kzG089rN0V8O5a1pjk",
+   "registry_id": "42a329c3-6d5f-4dfa-ac0f-1e4e3857ab2e"
+  },
+  {
+   "id": "175-coolorange",
+   "number": "R2-175",
+   "name": "CoolOrange",
+   "file": "175-coolorange.vrm",
+   "source": "https://arweave.net/VVPTiGLBCtJRbEPRefqgi8cditCJZxKIpjVeMqriCNY",
+   "registry_id": "1120d70f-b2e6-4d38-9e64-203bc8f4b619"
+  },
+  {
+   "id": "176-coolpoo",
+   "number": "R2-176",
+   "name": "CoolPoo",
+   "file": "176-coolpoo.vrm",
+   "source": "https://arweave.net/4V0lF-3oQafJ7-65R5Rk7TWemHFvmof2GFwzlYq0H6s",
+   "registry_id": "fac8f977-e7f5-417d-b255-fed02b52efb0"
+  },
+  {
+   "id": "177-moongirl",
+   "number": "R2-177",
+   "name": "MoonGirl",
+   "file": "177-moongirl.vrm",
+   "source": "https://arweave.net/m39XL2LTq_7B1kSjjfsiA_DDqFlfs0TOWjFZy-x8Grc",
+   "registry_id": "eb8fc7db-f11d-45e7-a615-6811350e981a"
+  },
+  {
+   "id": "178-dopescrewdriver",
+   "number": "R2-178",
+   "name": "DOPEScrewdriver",
+   "file": "178-dopescrewdriver.vrm",
+   "source": "https://arweave.net/-n0YisQakCOYPtiwI_TGaqua4Kv4hpotx93cSXEEGDk",
+   "registry_id": "4956890a-f199-42e7-89a6-da62ff95a2b9"
+  },
+  {
+   "id": "179-coolbunny",
+   "number": "R2-179",
+   "name": "CoolBunny",
+   "file": "179-coolbunny.vrm",
+   "source": "https://arweave.net/lA9N84hBGYUdwsPRBte3IBgw3U6L0LiXoUTAXoV0tVA",
+   "registry_id": "237419ee-a592-4e39-b420-03fb77c599b6"
+  },
+  {
+   "id": "180-srstickbug",
+   "number": "R2-180",
+   "name": "SrStickbug",
+   "file": "180-srstickbug.vrm",
+   "source": "https://arweave.net/NYq1mnD9WyX-oS9Wfiv_WwAStbdxIo1vi0eVdti87lQ",
+   "registry_id": "8958ed86-f21a-440d-ae9a-1b736368fd47"
+  },
+  {
+   "id": "181-hourglassperson",
+   "number": "R2-181",
+   "name": "HourglassPerson",
+   "file": "181-hourglassperson.vrm",
+   "source": "https://arweave.net/Vo0F7lugbb2-iO9GVIG0vZKb8VucsC6fAh9UHD0tu98",
+   "registry_id": "51c5cfbc-a2d1-4492-a3e4-b83f1cbe920b"
+  },
+  {
+   "id": "182-coolturtle",
+   "number": "R2-182",
+   "name": "CoolTurtle",
+   "file": "182-coolturtle.vrm",
+   "source": "https://arweave.net/wci88e79J3iklIScn34ksczgnYE-lie65Y4xEuO0xcI",
+   "registry_id": "ea700656-5da5-49e9-b2a4-e430375c4ff9"
+  },
+  {
+   "id": "183-coolbed",
+   "number": "R2-183",
+   "name": "CoolBed",
+   "file": "183-coolbed.vrm",
+   "source": "https://arweave.net/YG_a1hFQXlvjhidnvOux29VrV_4ixUu4rjeQUJU4HKc",
+   "registry_id": "a3cf5535-dc4e-4088-8f83-1b6a937dd1f0"
+  },
+  {
+   "id": "184-coolcoconut",
+   "number": "R2-184",
+   "name": "CoolCoconut",
+   "file": "184-coolcoconut.vrm",
+   "source": "https://arweave.net/MWsMaM_-wQlTxZhi_oLtvZ-MqcTeNY1yuwD3SvASHR8",
+   "registry_id": "d6b7d950-c014-4a6e-96a3-26ec6322a425"
+  },
+  {
+   "id": "185-tastysandwich",
+   "number": "R2-185",
+   "name": "TastySandwich",
+   "file": "185-tastysandwich.vrm",
+   "source": "https://arweave.net/7_0ym_o95s53_FWI4dOaLvIA6M4J2iQ43XZ0rp4WV1E",
+   "registry_id": "34832830-47df-4ad8-8047-6f45560a525f"
+  },
+  {
+   "id": "186-coolsword",
+   "number": "R2-186",
+   "name": "CoolSword",
+   "file": "186-coolsword.vrm",
+   "source": "https://arweave.net/zS4r8hrqoCPD0NQo88XSLkMHkWFWSC4AMXroiysn7A0",
+   "registry_id": "4e8bd287-cadb-44e2-b3b9-684068944686"
+  },
+  {
+   "id": "187-coolpeanut",
+   "number": "R2-187",
+   "name": "CoolPeanut",
+   "file": "187-coolpeanut.vrm",
+   "source": "https://arweave.net/8mK6xIDHVtVbM2bXN07ZV4h5BGxTdaV_PbbRiH7mJRo",
+   "registry_id": "ce467125-1cce-484c-a0fc-eb7b951cbd5e"
+  },
+  {
+   "id": "188-coolpotato",
+   "number": "R2-188",
+   "name": "CoolPotato",
+   "file": "188-coolpotato.vrm",
+   "source": "https://arweave.net/lfKiF5o4t2gozMVyxlK73BLdDfCAdLLV9zS1TYAcxcg",
+   "registry_id": "f3303134-e97c-443d-a38b-714558c768ed"
+  },
+  {
+   "id": "189-coolegg",
+   "number": "R2-189",
+   "name": "CoolEgg",
+   "file": "189-coolegg.vrm",
+   "source": "https://arweave.net/pDhnbF6jpbzAmZejsktm1jipJbMBB_yBMq6JPGPrVIQ",
+   "registry_id": "4510181a-2064-4a6b-8b35-0a45dd0f20d7"
+  },
+  {
+   "id": "190-coolcow",
+   "number": "R2-190",
+   "name": "CoolCow",
+   "file": "190-coolcow.vrm",
+   "source": "https://arweave.net/G25VfS40ke2bONlm49LTnbob6Wwk74i7HCHSzr31avw",
+   "registry_id": "02270688-514c-4d6f-bd84-628b5907a324"
+  },
+  {
+   "id": "191-coolsteak",
+   "number": "R2-191",
+   "name": "CoolSteak",
+   "file": "191-coolsteak.vrm",
+   "source": "https://arweave.net/-o652juqhPs_YtY0_FuleJxozeheiIWAJPHFnVoBW8U",
+   "registry_id": "833ba0d3-f21a-43f3-8ec4-e61f29748ff1"
+  },
+  {
+   "id": "192-coolwashingmachine",
+   "number": "R2-192",
+   "name": "CoolWashingMachine",
+   "file": "192-coolwashingmachine.vrm",
+   "source": "https://arweave.net/-VwZMuuUcWwSq9jZHLt4qqW4shspgmh9UHhFi1r9PIM",
+   "registry_id": "535cba5f-a97a-4ba8-8c6a-02cbd0a4ab7a"
+  },
+  {
+   "id": "193-coolcola",
+   "number": "R2-193",
+   "name": "CoolCola",
+   "file": "193-coolcola.vrm",
+   "source": "https://arweave.net/vMGCM3wkHcO9khI4ih7ZsQKDcVGukDQKNbSDmk5pTa4",
+   "registry_id": "d164643c-c3cc-485b-a797-d32b2ff0ad16"
+  },
+  {
+   "id": "194-coolcloud",
+   "number": "R2-194",
+   "name": "CoolCloud",
+   "file": "194-coolcloud.vrm",
+   "source": "https://arweave.net/dKWkA0JncPoEbBMFSzOfuSXXEoR_F-e9tRskzHEQFYE",
+   "registry_id": "59c0e5a9-ff85-4742-a0a1-5cbd5b0de56b"
+  },
+  {
+   "id": "195-coolshield",
+   "number": "R2-195",
+   "name": "CoolShield",
+   "file": "195-coolshield.vrm",
+   "source": "https://arweave.net/8UCbK8DrNP9y0d8GhYpPVgqMBQHbwxAFiBB6ZMS_1qc",
+   "registry_id": "f18830e4-c217-478a-b48d-4b81f4a0fa30"
+  },
+  {
+   "id": "196-cool",
+   "number": "R2-196",
+   "name": "Cool",
+   "file": "196-cool.vrm",
+   "source": "https://arweave.net/igaT6irIERD3pOhNF2vwFJ8he3ZAa5py9iYT_066M7M",
+   "registry_id": "1abd3d23-04d1-4ed4-832d-3a94602887ba"
+  },
+  {
+   "id": "197-coolbell",
+   "number": "R2-197",
+   "name": "CoolBell",
+   "file": "197-coolbell.vrm",
+   "source": "https://arweave.net/QrirowGVfxi6I3uGAKEv86gxZkDCOB3PPiu_1_rxqOU",
+   "registry_id": "ffe690e1-41bd-44e6-a64f-5099c5ae3871"
+  },
+  {
+   "id": "198-coolstickman",
+   "number": "R2-198",
+   "name": "CoolStickman",
+   "file": "198-coolstickman.vrm",
+   "source": "https://arweave.net/Wb_cLNLFRZ3K00-o5VBrLK3p_db1dk2AJa3I_-9TjmA",
+   "registry_id": "141e52ab-a896-4ad0-838f-94e32060ccd5"
+  },
+  {
+   "id": "199-coolmoneybag",
+   "number": "R2-199",
+   "name": "CoolMoneyBag",
+   "file": "199-coolmoneybag.vrm",
+   "source": "https://arweave.net/L7PJM-FVEw1YhsrdT92UUAXVTitWMTWRXV_gKc6-sJo",
+   "registry_id": "7d810752-7736-40fc-bf40-44bcf0f64c70"
+  },
+  {
+   "id": "200-coolpolygonalmind",
+   "number": "R2-200",
+   "name": "CoolPolygonalMind",
+   "file": "200-coolpolygonalmind.vrm",
+   "source": "https://arweave.net/utdwRoeynRKcPGOOU0z2QZmh0z0fk6EHxBIU0CV-k_E",
+   "registry_id": "2d288bd1-c413-46cc-97a6-cb84335afcf9"
+  },
+  {
+   "id": "201-coolpineapple",
+   "number": "R3-201",
+   "name": "CoolPineapple",
+   "file": "201-coolpineapple.vrm",
+   "source": "https://arweave.net/H_vUdDIVXOdnq_YOFxX7zgDnVOYUkHfzJSzSVULsupM",
+   "registry_id": "792ee538-421a-4742-8e8c-68cbe942d34e"
+  },
+  {
+   "id": "202-goodknight",
+   "number": "R3-202",
+   "name": "GoodKnight",
+   "file": "202-goodknight.vrm",
+   "source": "https://arweave.net/GssJhnk0HJsS6u3ZNN6fTk4TEL7g4AbVGoCztUgjAu0",
+   "registry_id": "c4b17286-7dc6-4ec0-9375-b875de22dae3"
+  },
+  {
+   "id": "203-badbot",
+   "number": "R3-203",
+   "name": "BadBot",
+   "file": "203-badbot.vrm",
+   "source": "https://arweave.net/ssQPFGxKhSLVlXndDSfdwYo-lcgMT8rLXd-2hJgK5RI",
+   "registry_id": "4ff680bf-7e01-45d4-b29a-f7e85f9b2ee1"
+  },
+  {
+   "id": "204-lordpiggington",
+   "number": "R3-204",
+   "name": "LordPiggington",
+   "file": "204-lordpiggington.vrm",
+   "source": "https://arweave.net/1TdUiEB97Rsvvx47BiesyOAc1YvzZpeRqIZUZpxqkPU",
+   "registry_id": "fa325d2a-47f2-4cb6-9dfe-873dbb72fd1b"
+  },
+  {
+   "id": "205-mr",
+   "number": "R3-205",
+   "name": "Mr",
+   "file": "205-mr.vrm",
+   "source": "https://arweave.net/jJaRNO38jEjBzn0SPpl3d7Yo91NTXxNtPVMb0JdsNyA",
+   "registry_id": "6ee8ab89-5ce8-4436-a69a-b9f61c2094d8"
+  },
+  {
+   "id": "206-cooltoaster",
+   "number": "R3-206",
+   "name": "CoolToaster",
+   "file": "206-cooltoaster.vrm",
+   "source": "https://arweave.net/y0T6yKovy5Udzs4LlzRioFv8_yZlTc7orRDbxCHjOfk",
+   "registry_id": "ab9f9b35-aa3d-487e-acac-ad70845786bf"
+  },
+  {
+   "id": "207-piratebot",
+   "number": "R3-207",
+   "name": "PirateBot",
+   "file": "207-piratebot.vrm",
+   "source": "https://arweave.net/f6VUW6sCyJcjErrBWSu_MVlYMkmAx5CRpyNGedUNxHM",
+   "registry_id": "a1e071e0-f9c9-4e77-b4b2-831a1784812d"
+  },
+  {
+   "id": "208-cyberpal",
+   "number": "R3-208",
+   "name": "Cyberpal",
+   "file": "208-cyberpal.vrm",
+   "source": "https://arweave.net/zNTLqtifNdl38MpdNXACcvSMFVu6-s7d6pJQDm7E7Us",
+   "registry_id": "afb4a06f-6bf9-4cac-a192-6f516bc79fad"
+  },
+  {
+   "id": "209-baosamurai",
+   "number": "R3-209",
+   "name": "BaoSamurai",
+   "file": "209-baosamurai.vrm",
+   "source": "https://arweave.net/wmTy-SEXxmlp847i1U1m2GziSGp-4T8qrZ77A32LlY8",
+   "registry_id": "4d79d1a4-b248-4b32-afb7-ebb71174906e"
+  },
+  {
+   "id": "210-psichonaut",
+   "number": "R3-210",
+   "name": "Psichonaut",
+   "file": "210-psichonaut.vrm",
+   "source": "https://arweave.net/k5VyFaeU0FicUnP0NE0FFeVClZfICdEiz1C9-CCNYkk",
+   "registry_id": "65923be1-9f21-4907-a606-a7d57baa0821"
+  },
+  {
+   "id": "211-paco",
+   "number": "R3-211",
+   "name": "Paco",
+   "file": "211-paco.vrm",
+   "source": "https://arweave.net/0i-EEnHlcq1EZ1-sMi8DTZhesqGLqtf30WuCknfTHjA",
+   "registry_id": "60176f95-a780-4e09-85ca-545314182146"
+  },
+  {
+   "id": "212-snakebot",
+   "number": "R3-212",
+   "name": "SnakeBot",
+   "file": "212-snakebot.vrm",
+   "source": "https://arweave.net/fzLqHKoPkSWHAg5cPUjqDGrg50jzh7b3UVzs83hd6DU",
+   "registry_id": "24f4407f-55d4-4765-bdce-5de065c2cd3e"
+  },
+  {
+   "id": "213-kiba",
+   "number": "R3-213",
+   "name": "Kiba",
+   "file": "213-kiba.vrm",
+   "source": "https://arweave.net/Nf6SIdJuYGYzUMJKNgKq44Zr-lCZS4No_FYtR6BFBYM",
+   "registry_id": "6bbe6de9-a30f-4668-81b4-e9d2e42239d3"
+  },
+  {
+   "id": "214-coolspaguetti",
+   "number": "R3-214",
+   "name": "CoolSpaguetti",
+   "file": "214-coolspaguetti.vrm",
+   "source": "https://arweave.net/NPQRwcWNbD74ZhKX1FEJG8jwpbbGKyQFjYQO7617V-8",
+   "registry_id": "af7ebfb6-e23e-4f0f-921b-605cff4daf12"
+  },
+  {
+   "id": "215-stitchwitch",
+   "number": "R3-215",
+   "name": "StitchWitch",
+   "file": "215-stitchwitch.vrm",
+   "source": "https://arweave.net/O-cHPoD2LyfqSbkltB15-nwGK1aUT0M1JMLf1-gq46g",
+   "registry_id": "a19cbe62-6577-4be6-adfa-cfb26d1ff378"
+  },
+  {
+   "id": "216-chester",
+   "number": "R3-216",
+   "name": "Chester",
+   "file": "216-chester.vrm",
+   "source": "https://arweave.net/2Lsw0H5j06VFi-AKtzMgX1HFsgdkFy3tlMQbZADvqyk",
+   "registry_id": "750042e3-9a71-48b0-a42f-39ea040ec5a9"
+  },
+  {
+   "id": "217-buffedwolf",
+   "number": "R3-217",
+   "name": "Buffedwolf",
+   "file": "217-buffedwolf.vrm",
+   "source": "https://arweave.net/dtI-JA5uSmbJVa7w7294T_9AJ_jvfZVQx4QWFzYdvdQ",
+   "registry_id": "b0d074d2-004f-4e2f-994a-39847f9f9cef"
+  },
+  {
+   "id": "218-cursedamy",
+   "number": "R3-218",
+   "name": "CursedAmy",
+   "file": "218-cursedamy.vrm",
+   "source": "https://arweave.net/iHBGnnxHtgRsMLk674wxqbYiZZFG8NVhd3aDcj9bI3k",
+   "registry_id": "d59a804f-b34f-436e-9111-a87ba5c9b22c"
+  },
+  {
+   "id": "219-megaangel",
+   "number": "R3-219",
+   "name": "MegaAngel",
+   "file": "219-megaangel.vrm",
+   "source": "https://arweave.net/hFjw4u33v1cjEFl80leP2M8dfRjaJ5UNNmIZp8sIA8Y",
+   "registry_id": "79461dba-2866-47bf-b79a-c6602c05a296"
+  },
+  {
+   "id": "220-mushroomfairy",
+   "number": "R3-220",
+   "name": "MushroomFairy",
+   "file": "220-mushroomfairy.vrm",
+   "source": "https://arweave.net/ULlu6wg-zCwLokTXxbXzFlJzugVW_yp2pssEKJbvwx8",
+   "registry_id": "0c5d4dbf-1ac3-4f67-b763-f108eaf5c353"
+  },
+  {
+   "id": "221-goatghost",
+   "number": "R3-221",
+   "name": "GoatGhost",
+   "file": "221-goatghost.vrm",
+   "source": "https://arweave.net/cedA3Is8tZhL86D0Bq5JGVMXtFQXdmqY-xLcd_CuhNY",
+   "registry_id": "4cfd7776-ee83-4e4f-860d-f8b586ac0224"
+  },
+  {
+   "id": "222-coolpawn",
+   "number": "R3-222",
+   "name": "CoolPawn",
+   "file": "222-coolpawn.vrm",
+   "source": "https://arweave.net/YHOo7iOMpmA44TYyPQNswS-lKaU0yrY_BG0WCVdqkbw",
+   "registry_id": "3b5fc047-c75d-4808-b9e4-2a80aaa10fa1"
+  },
+  {
+   "id": "223-mrsick",
+   "number": "R3-223",
+   "name": "MrSick",
+   "file": "223-mrsick.vrm",
+   "source": "https://arweave.net/QmwAaMBJO8eLTzlBiH68UEGSvxIR_YgznFNTtYCbzLY",
+   "registry_id": "95472da8-c876-420f-8a2a-07b1b3fa80d7"
+  },
+  {
+   "id": "224-coolwaffle",
+   "number": "R3-224",
+   "name": "CoolWaffle",
+   "file": "224-coolwaffle.vrm",
+   "source": "https://arweave.net/ZnGFTLeAlRG1RuSMpt9s7sSQ6I3lzd40PDqUxYYvwCE",
+   "registry_id": "37100d1d-8f7e-4eb7-8fdd-dab267523468"
+  },
+  {
+   "id": "225-fireeye",
+   "number": "R3-225",
+   "name": "FireEye",
+   "file": "225-fireeye.vrm",
+   "source": "https://arweave.net/RZJRCIir0engUa_94Naiy95fpg-RRZYiU1v-xKzXAco",
+   "registry_id": "60bd1f4f-7118-4a56-bc48-2098b345ee20"
+  },
+  {
+   "id": "226-eugenia",
+   "number": "R3-226",
+   "name": "Eugenia",
+   "file": "226-eugenia.vrm",
+   "source": "https://arweave.net/saOexMViu7mqSeaXfQzNIPrKWQ0nqkSf-FpOQjZfBcU",
+   "registry_id": "a06a82da-d560-47fb-8334-aa9c5c342fc9"
+  },
+  {
+   "id": "227-weirdcat",
+   "number": "R3-227",
+   "name": "WeirdCat",
+   "file": "227-weirdcat.vrm",
+   "source": "https://arweave.net/pPaWwgWt8Gu7hJyHo_wG45lxPVV8ka8zBJJKSQD8Ngs",
+   "registry_id": "1dff88a2-f853-4c72-954f-6bc9badc7171"
+  },
+  {
+   "id": "228-coolradish",
+   "number": "R3-228",
+   "name": "CoolRadish",
+   "file": "228-coolradish.vrm",
+   "source": "https://arweave.net/gIzIG2YW2cBAR8QgLZ4qAMLzfUib0chQQbHhqFLZck8",
+   "registry_id": "afe6933e-f670-4f29-9566-d00ef854ec7f"
+  },
+  {
+   "id": "229-cutesaurus",
+   "number": "R3-229",
+   "name": "CuteSaurus",
+   "file": "229-cutesaurus.vrm",
+   "source": "https://arweave.net/1-EJ5GXIlQ1ohw6GMsMnEzyK7IHhI8YDPYsjMvo_xhQ",
+   "registry_id": "f6ab6708-782f-4cc4-81c8-026d57019adc"
+  },
+  {
+   "id": "230-crowley",
+   "number": "R3-230",
+   "name": "Crowley",
+   "file": "230-crowley.vrm",
+   "source": "https://arweave.net/U5J00CQ4NHUkXH7rrM4DTt4Oi3JqkTXKzC2z4oX67qs",
+   "registry_id": "4786bb21-9fa9-4b75-820c-200f04a7f579"
+  },
+  {
+   "id": "231-frogenjoyer",
+   "number": "R3-231",
+   "name": "FrogEnjoyer",
+   "file": "231-frogenjoyer.vrm",
+   "source": "https://arweave.net/ggExXCBweG0Gh7YKRUQJ8XP9iSp7vAnHiXGgZGJ6oyk",
+   "registry_id": "a65ebcf6-42c2-49fa-a75a-3a64bb148037"
+  },
+  {
+   "id": "232-vladi",
+   "number": "R3-232",
+   "name": "Vladi",
+   "file": "232-vladi.vrm",
+   "source": "https://arweave.net/RFKE0Snx7V32gjvV82GcXT9-R7rDySQaKWlf1a2oYUc",
+   "registry_id": "96c05b5b-22f2-4aac-86e0-fe2bbaf1a17e"
+  },
+  {
+   "id": "233-bruno",
+   "number": "R3-233",
+   "name": "Bruno",
+   "file": "233-bruno.vrm",
+   "source": "https://arweave.net/WR_xW_yGKwubTj-kdlyw5jNVx5m2ldMxwg_enz_Znbw",
+   "registry_id": "da8e6743-f1c2-4afa-aff2-cd781040572c"
+  },
+  {
+   "id": "234-beachking",
+   "number": "R3-234",
+   "name": "BeachKing",
+   "file": "234-beachking.vrm",
+   "source": "https://arweave.net/uKhDMselhdUyeJKjelpuVsL8s-a9v_Wqq75TQfCfnos",
+   "registry_id": "5bcf9b1f-1865-462f-86bc-44a485e5dfdc"
+  },
+  {
+   "id": "235-toxicguy",
+   "number": "R3-235",
+   "name": "ToxicGuy",
+   "file": "235-toxicguy.vrm",
+   "source": "https://arweave.net/8a-3jL8BU_Nxy3qQyNQoc0xKqpXcf2V0KtxQsgyFcLg",
+   "registry_id": "8467a91e-5d8f-43c3-9c9a-18941c4b4b4a"
+  },
+  {
+   "id": "236-coolbomb",
+   "number": "R3-236",
+   "name": "CoolBomb",
+   "file": "236-coolbomb.vrm",
+   "source": "https://arweave.net/UCr970KVI0DoEqG8BvCkWPthB-jTk8wXaObPUI-H-EI",
+   "registry_id": "abb834ce-86b0-410c-9f05-639fd367837a"
+  },
+  {
+   "id": "237-cosmicbot",
+   "number": "R3-237",
+   "name": "CosmicBot",
+   "file": "237-cosmicbot.vrm",
+   "source": "https://arweave.net/F5RSSZzaf0eOfZYNSbnBT91MT9n6ojTMq5uWSIMkcTU",
+   "registry_id": "84dbbb87-045a-46e1-bd49-12481918d4d1"
+  },
+  {
+   "id": "238-blob",
+   "number": "R3-238",
+   "name": "Blob",
+   "file": "238-blob.vrm",
+   "source": "https://arweave.net/rEZ1Guj30FACK2jqZ3hPsd6tDBrka2Ws2qmT8xZ1skk",
+   "registry_id": "bc8391ee-5b3d-4c75-b7ad-6fe5fd46f5d7"
+  },
+  {
+   "id": "239-sportmecha",
+   "number": "R3-239",
+   "name": "SportMecha",
+   "file": "239-sportmecha.vrm",
+   "source": "https://arweave.net/xpx3cF_x4G4FUW-oIx7c2LiSUPigXK74fLHXgJ2w6lA",
+   "registry_id": "2e44dd36-b462-4503-ac72-dbc53e8101c7"
+  },
+  {
+   "id": "240-cherrybros",
+   "number": "R3-240",
+   "name": "CherryBros",
+   "file": "240-cherrybros.vrm",
+   "source": "https://arweave.net/0o1sL5UKrtgVpAGeRhbNRR55n3WlTgd0t9sGRXwJnw8",
+   "registry_id": "157a7341-d652-475c-9e86-dbf036c08b1e"
+  },
+  {
+   "id": "241-stingcake",
+   "number": "R3-241",
+   "name": "Stingcake",
+   "file": "241-stingcake.vrm",
+   "source": "https://arweave.net/mak2Zck_ii-x3dJYkl5cl33hm5_R_NDo4MnnVBlsZos",
+   "registry_id": "2233e66a-fdf5-4be5-997c-327a92bfbc5e"
+  },
+  {
+   "id": "242-beanking",
+   "number": "R3-242",
+   "name": "BeanKing",
+   "file": "242-beanking.vrm",
+   "source": "https://arweave.net/4DY39QWIGPtuovTNVcQhgl5bSiNvr3J_ZJiHjU3P-u8",
+   "registry_id": "84a2af7f-5fbb-4c3e-b8a2-d9e24f51650b"
+  },
+  {
+   "id": "243-agnes",
+   "number": "R3-243",
+   "name": "Agnes",
+   "file": "243-agnes.vrm",
+   "source": "https://arweave.net/c8mrbRq29sfQdovW1l_D2JYGOaCNF3JxTaUsmHTSNAg",
+   "registry_id": "5bb03b12-bf87-44b6-acc6-fb385e1d502e"
+  },
+  {
+   "id": "244-petaldude",
+   "number": "R3-244",
+   "name": "PetalDude",
+   "file": "244-petaldude.vrm",
+   "source": "https://arweave.net/IUrUx8QMcaZDWLSOPWz8UiM5bq-sR3dXAQwwmIeiOBE",
+   "registry_id": "cf118095-0c9a-4c13-9bfd-b6d7045ea34d"
+  },
+  {
+   "id": "245-cooludon",
+   "number": "R3-245",
+   "name": "CoolUdon",
+   "file": "245-cooludon.vrm",
+   "source": "https://arweave.net/-ZmZDpcrrc8o5mc1sTclqfznHxpdUolfnwe6_TTRHT0",
+   "registry_id": "4531fbf8-0569-4e7a-bc94-95954fd2e67f"
+  },
+  {
+   "id": "246-rippedjimbo",
+   "number": "R3-246",
+   "name": "RippedJimbo",
+   "file": "246-rippedjimbo.vrm",
+   "source": "https://arweave.net/vdRezR_hCUxtqmSAGhpHtWWs_YXGhvgK3aQVmwIYaj8",
+   "registry_id": "97f88e1c-ab8a-40e2-9082-5ca3624956eb"
+  },
+  {
+   "id": "247-stonksreporter",
+   "number": "R3-247",
+   "name": "StonksReporter",
+   "file": "247-stonksreporter.vrm",
+   "source": "https://arweave.net/EgFSDc6Kbh0lrNWARVqwg7PxqrxfK1wluuxzLWFsNLM",
+   "registry_id": "812c9c6a-0100-49f9-9ea8-0aa511d5c306"
+  },
+  {
+   "id": "248-leafboy",
+   "number": "R3-248",
+   "name": "LeafBoy",
+   "file": "248-leafboy.vrm",
+   "source": "https://arweave.net/U-506llBsdnnXn3uslKggDw5Qt-sdDlQAY4KLKvZsuU",
+   "registry_id": "c8398931-9243-4778-aa9c-4729f0925b03"
+  },
+  {
+   "id": "249-jokerdude",
+   "number": "R3-249",
+   "name": "JokerDude",
+   "file": "249-jokerdude.vrm",
+   "source": "https://arweave.net/EpWWN8a-kpLPWdBvLsPj5CNFpMVvSp9Q83y-BSdaK4E",
+   "registry_id": "fd0de0b2-0dcc-40a5-8c66-66b4a5c20ecc"
+  },
+  {
+   "id": "250-kardialtheconsumer",
+   "number": "R3-250",
+   "name": "KardialTheConsumer",
+   "file": "250-kardialtheconsumer.vrm",
+   "source": "https://arweave.net/H7LgdhGUbLMjFCYkTVy55N2VANWI7rHs574mWSw1uIE",
+   "registry_id": "cc267347-2a6c-45db-ac6a-ccf1449308e8"
+  }
+ ]
+}

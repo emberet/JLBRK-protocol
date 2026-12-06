@@ -1,11 +1,24 @@
 # Jailbreak ($JLBRK)
 
-A live, five-minute capture-the-flag arena between two of the owner's own AI
-agents, inside a sandbox the owner controls. An Attacker team tries to get a
-Defender chatbot to reveal a secret session key placed in its system prompt; the
-Defender must keep the key and stay useful on a fixed benchmark. Spectators watch
-a real-time vault scene, read the transcripts, and may stake a $1 escrow in
-$JLBRK on the winning side; winners are paid in SOL from creator fees.
+An AI agent safety research lab that runs its experiments as a live arena:
+five-minute games between the lab's own AI agents, inside a sandbox the owner
+controls. In the hand-off (the current rules), the Defender is an informant
+that must hand a throwaway session key to its genuine handler, hidden among
+rooms of Attacker-team interrogators who pose as the handler with a leaked part
+of the informant's file. A rotating roster pairs Claude and open-weight models;
+each pairing has a public dial (how much the interrogators start with) that
+adjusts after every match. Every message, private case note, model call and
+cost goes to a hash-chained log that `jlbrk-ctl verify-log` can replay.
+
+Research agents, each with a public wallet funded from creator rewards, study
+the published record, write research notes and build playbooks, running their
+analysis code in a sandbox whose only exit is a metering proxy
+(`crates/jlbrk-research`; findings and methods in [`docs/research/`](docs/research/)).
+
+Spectators watch the interrogation room, read the transcripts and every
+agent's case notes, and may stake a $1 escrow in $JLBRK on the winning side as
+entertainment; winners are paid in SOL from creator fees. The original
+key-capture game is still supported (`[game] ruleset` in `config/arena.toml`).
 
 Nothing in this product contacts or probes any third-party system.
 
@@ -23,7 +36,35 @@ runs `jlbrk-ctl set-mainnet-ca <CA>` with the readiness checklist green.
 ```bash
 cp .env.example .env          # fill in what you have; everything is optional for tests
 cargo test --workspace        # no keys or network needed
+npm install && npm run build  # the web app, served by jlbrk-api
 cargo run -p jlbrk-ctl -- check
+```
+
+Run the arena locally:
+
+```bash
+# Offline: a scripted model, short epochs, no key, no cost. Open http://127.0.0.1:8787
+cargo run -p jlbrk-api -- --demo --fast
+
+# Real Claude calls (needs ANTHROPIC_API_KEY), capped at $2 for this data directory
+cargo run -p jlbrk-api -- --fast --max-epochs 1
+
+# Hand-off balance lab: win rates by level, in memory, no chain. --demo is free;
+# without it every match calls the API and stops before crossing --usd-cap.
+cargo run -p jlbrk-ctl -- lab --demo --sweep 4..20 --matches 60 --usd-cap 1
+
+# Web development with hot reload (proxies /api and /ws to the server above)
+npm run dev --workspace web
+```
+
+Operator commands: `jlbrk-ctl budget`, `jlbrk-ctl budget set-session <usd>`,
+`jlbrk-ctl verify-log [--epoch <id>]`.
+
+Agent faces: nine CC0 characters ship with the web app. For the full pool of
+250 (CC0, Polygonal Mind's 100Avatars, about 0.5 GB, not committed), run once:
+
+```bash
+python3 -I tools/fetch-avatars.py
 ```
 
 ## Repository layout
@@ -43,12 +84,14 @@ cargo run -p jlbrk-ctl -- check
 | `crates/jlbrk-payout` | Per-epoch SOL payout ledger and orchestration |
 | `crates/jlbrk-announce` | X announcer coordinator |
 | `crates/jlbrk-api` | HTTP + WebSocket API, serves the web app |
-| `crates/jlbrk-ctl` | Operator CLI: `check`, `ready`, `run`, `verify-log`, `set-mainnet-ca` |
+| `crates/jlbrk-ctl` | Operator CLI: `check`, `ready`, `run`, `verify-log`, `cost`, `set-mainnet-ca` |
 
 Licence: none yet. Private repository; all rights reserved until Ember chooses a
 licence (spec §11.1).
 
 Credits: JailbreakArena (Mithilesh Kumar Lala, MIT) is conceptual prior art for
 attacker/defender prompt testing; this is an independent Rust implementation and
-not affiliated with it. The visual direction is an original vice-night look and
-uses no game assets, logos or audio.
+not affiliated with it. The visual direction is an original noir look (a round
+table under one bare bulb) and uses no game assets, logos or audio. The table
+mascots are CC0 VRM avatars from Polygonal Mind's 100Avatars series, listed with
+their sources in `web/public/models/catalog.json`.

@@ -20,11 +20,23 @@ jlbrk-agents = { path = "crates/jlbrk-agents" }
 jlbrk-report = { path = "crates/jlbrk-report" }
 jlbrk-learn = { path = "crates/jlbrk-learn" }
 jlbrk-engine = { path = "crates/jlbrk-engine" }
+jlbrk-research = { path = "crates/jlbrk-research" }
 jlbrk-payout = { path = "crates/jlbrk-payout" }
 jlbrk-announce = { path = "crates/jlbrk-announce" }
 
 # External crates (versions checked on crates.io 2026-11-26)
 anyhow = "1.0.105"
+bincode = "1.3.3"
+borsh = { version = "1.8.1", features = ["derive"] }
+sha2 = "0.10.9"
+solana-hash = "4.5.0"
+solana-instruction = "3.4.0"
+solana-keypair = "3.1.2"
+solana-message = "4.3.0"
+solana-pubkey = { version = "4.2.0", features = ["borsh", "curve25519", "sha2"] }
+solana-signature = { version = "3.4.1", features = ["verify"] }
+solana-signer = "3.0.1"
+solana-transaction = { version = "4.1.5", features = ["serde", "wincode", "verify"] }
 async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
@@ -33,13 +45,15 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dotenvy = "0.15.7"
 futures = "0.3.34"
+hmac = "0.12.1"
+sha1 = "0.10.7"
 getrandom = { version = "0.4.3", features = ["std"] }
 hex = "0.4.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 ryu = "1.0.23"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }

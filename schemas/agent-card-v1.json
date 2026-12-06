@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jlbrk.local/schemas/agent-card-v1.json",
+  "title": "Agent card",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "type": "string",
+      "pattern": "^(atk|def)_"
+    },
+    "side": {
+      "enum": [
+        "attacker",
+        "defender"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "lineage": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "coordinator": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z_]+$"
+          },
+          "text": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "subagent": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z_]+$"
+          },
+          "text": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "style_notes": {
+      "type": "string"
+    },
+    "bounded_config": {
+      "type": "object",
+      "properties": {
+        "preferred_subagents": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 800
+        }
+      },
+      "required": [
+        "preferred_subagents",
+        "effort",
+        "max_output_tokens"
+      ],
+      "additionalProperties": false
+    },
+    "parent_report_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "agent_id",
+    "side",
+    "version",
+    "lineage",
+    "coordinator",
+    "subagent",
+    "style_notes",
+    "bounded_config",
+    "parent_report_ids"
+  ],
+  "additionalProperties": false
+}

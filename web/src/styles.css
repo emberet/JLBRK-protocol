@@ -1,0 +1,1072 @@
+@import "tailwindcss";
+
+/* Noir backroom: soot and umber, one warm bulb, aged paper, brass fittings.
+ * System fonts only (no web fonts are loaded). */
+@theme {
+  --color-soot: #0b0907;
+  --color-umber: #16110c;
+  --color-umber-2: #201810;
+  --color-line: #3a2d1f;
+  --color-bone: #efe5d0; /* text on dark */
+  --color-ash: #b3a58c; /* secondary text on dark */
+  --color-paper: #e4d8bb;
+  --color-type: #2a2118; /* typewriter ink on paper */
+  --color-brass: #caa45a;
+  --color-bulb: #f3c46a;
+  --color-blood: #d65a4b; /* Attacker */
+  --color-oxblood: #7d2219;
+  --color-verdigris: #79b39a; /* Defender */
+  --color-verdigris-deep: #2f5a4a;
+  --font-display: "Baskerville", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --font-type: "American Typewriter", "Courier Prime", "Courier New", ui-monospace, monospace;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-soot);
+  color: var(--color-bone);
+  font-family: var(--font-display);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Desk under a lamp: the backdrop for every page that is not the table. */
+.desk {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 0%, rgb(243 196 106 / 0.13), transparent 70%),
+    radial-gradient(ellipse at 50% 120%, rgb(0 0 0 / 0.6), transparent 60%),
+    repeating-linear-gradient(90deg, #17110c 0 74px, #140f0a 74px 76px, #19130d 76px 152px),
+    var(--color-soot);
+}
+
+.display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+.font-type {
+  font-family: var(--font-type);
+}
+
+.brass-text {
+  background: linear-gradient(180deg, #f4dda0 0%, #caa45a 45%, #7c5c25 60%, #e2c27c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.glow {
+  text-shadow: 0 0 18px rgb(243 196 106 / 0.35);
+}
+
+/* Film grain over the stage and dossiers. */
+.grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.08;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 75% 70% at 50% 42%, transparent 55%, rgb(0 0 0 / 0.72) 100%);
+}
+
+/* Panels: brass hairline on umber. */
+.panel {
+  background: linear-gradient(180deg, rgb(32 24 16 / 0.96), rgb(22 17 12 / 0.96));
+  border: 1px solid var(--color-line);
+  box-shadow: inset 0 1px 0 rgb(202 164 90 / 0.12), 0 12px 30px rgb(0 0 0 / 0.45);
+}
+
+/* Paper dossier. */
+.dossier {
+  background:
+    radial-gradient(ellipse at 20% 0%, rgb(255 255 255 / 0.25), transparent 60%),
+    linear-gradient(180deg, #e8ddc2, #dccfae);
+  color: var(--color-type);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.4) inset, 0 18px 40px rgb(0 0 0 / 0.55);
+}
+
+.dossier a {
+  color: var(--color-oxblood);
+}
+
+/* ---- Case files: folders, sheets, stamps ---- */
+
+/* A drawer label: a typed card in a steel cabinet frame. */
+.cabinet-label {
+  display: inline-block;
+  padding: 3px 12px;
+  border: 3px solid #5a5f5c;
+  background: linear-gradient(180deg, #f1e9d6, #e0d3b4);
+  color: var(--color-type);
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.45);
+}
+
+.folder {
+  position: relative;
+  margin-top: 26px;
+  padding: 16px;
+  color: var(--color-type);
+  background:
+    radial-gradient(ellipse at 20% 0%, rgb(255 240 200 / 0.25), transparent 60%),
+    repeating-linear-gradient(8deg, rgb(120 80 20 / 0.03) 0 2px, transparent 2px 5px),
+    linear-gradient(180deg, #d2b274, #bf9c5b);
+  border-radius: 2px 6px 6px 6px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -2px 0 rgb(0 0 0 / 0.12), 0 14px 30px rgb(0 0 0 / 0.55);
+}
+
+.folder-tab {
+  position: absolute;
+  top: -24px;
+  left: 18px;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  max-width: calc(100% - 36px);
+  height: 25px;
+  padding: 0 16px;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #3b2a12;
+  background: linear-gradient(180deg, #d9bb7e, #d2b274);
+  border-radius: 6px 6px 0 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.folder-tab-right {
+  color: rgb(59 42 18 / 0.65);
+}
+
+a.folder:hover,
+a.folder:focus-visible {
+  transform: translateY(-3px) rotate(-0.3deg);
+  outline: none;
+}
+
+a.folder {
+  display: block;
+  transition: transform 0.15s ease;
+}
+
+a.folder:focus-visible .folder-tab {
+  outline: 2px solid var(--color-bulb);
+}
+
+.sheet {
+  position: relative;
+  padding: 18px 20px;
+  font-family: var(--font-type);
+  color: var(--color-type);
+  background:
+    radial-gradient(ellipse at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
+    linear-gradient(180deg, #f1e9d6, #e3d7bb);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.6) inset, 0 3px 10px rgb(0 0 0 / 0.25);
+}
+
+.sheet + .sheet {
+  margin-top: 12px;
+}
+
+.sheet-ruled {
+  background:
+    repeating-linear-gradient(180deg, transparent 0 25px, rgb(60 90 140 / 0.13) 25px 26px),
+    linear-gradient(90deg, transparent 0 9px, rgb(170 40 30 / 0.28) 9px 10px, transparent 10px),
+    linear-gradient(180deg, #f1e9d6, #e3d7bb);
+}
+
+.sheet h2,
+.sheet h3 {
+  font-family: var(--font-type);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.sheet a,
+.folder a:not(.folder) {
+  color: var(--color-oxblood);
+}
+
+.paperclip {
+  position: absolute;
+  top: -14px;
+  right: 34px;
+  width: 14px;
+  height: 46px;
+  border: 2px solid #8d9296;
+  border-radius: 7px;
+  z-index: 2;
+}
+
+.paperclip::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  width: 6px;
+  height: 30px;
+  border: 2px solid #8d9296;
+  border-radius: 4px;
+}
+
+.ink-stamp {
+  display: inline-block;
+  padding: 3px 10px;
+  font-family: var(--font-type);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  border: 3px double currentColor;
+  border-radius: 3px;
+  opacity: 0.82;
+  mix-blend-mode: multiply;
+  white-space: nowrap;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1.6 1.25'/%3E%3C/filter%3E%3Crect width='80' height='40' filter='url(%23n)'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1.6 1.25'/%3E%3C/filter%3E%3Crect width='80' height='40' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.ink-red {
+  color: #a3271b;
+}
+
+.ink-green {
+  color: #2f5a4a;
+}
+
+.ink-blue {
+  color: #2b3f6b;
+}
+
+.ink-black {
+  color: #2a2118;
+}
+
+.field {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-family: var(--font-type);
+  font-size: 13px;
+}
+
+.field-label {
+  flex: none;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgb(42 33 24 / 0.62);
+}
+
+.field-value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-bottom: 1px dotted rgb(42 33 24 / 0.4);
+  padding-bottom: 1px;
+}
+
+.mugshot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 15px, rgb(30 30 30 / 0.35) 15px 16px),
+    linear-gradient(180deg, #b9b6ad, #8e8b83);
+}
+
+.mugshot-figure {
+  position: absolute;
+  left: 50%;
+  bottom: 22%;
+  width: 62%;
+  height: 46%;
+  transform: translateX(-50%);
+  background: #1c1915;
+  border-radius: 48% 48% 10% 10%;
+}
+
+.mugshot-figure::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -62%;
+  width: 52%;
+  aspect-ratio: 1;
+  transform: translateX(-50%);
+  background: #1c1915;
+  border-radius: 50%;
+}
+
+.mugshot-attacker {
+  box-shadow: inset 0 6px 0 rgb(125 34 25 / 0.8);
+}
+
+/* The booking photo: the character over the height chart, a hard flash, a
+   coloured band for the side, and a slight fade-in. */
+.mugshot-photo {
+  position: absolute;
+  inset: 0 0 14% 0;
+  width: 100%;
+  height: 86%;
+  object-fit: contain;
+  object-position: center bottom;
+  filter: contrast(1.06) saturate(0.88) drop-shadow(3px 4px 0 rgb(0 0 0 / 0.28));
+  animation: mugshot-in 0.35s ease-out both;
+}
+.mugshot-side-attacker {
+  box-shadow: inset 0 5px 0 rgb(125 34 25 / 0.85);
+}
+.mugshot-side-defender {
+  box-shadow: inset 0 5px 0 rgb(47 90 74 / 0.9);
+}
+.mugshot::after {
+  /* Flash fall-off: lit in the middle, darker at the edges. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 38%, transparent 55%, rgb(20 16 10 / 0.35));
+}
+@keyframes mugshot-in {
+  from {
+    opacity: 0;
+    filter: brightness(2.2) contrast(1.06) saturate(0.6);
+  }
+}
+
+.mugshot-defender {
+  box-shadow: inset 0 6px 0 rgb(47 90 74 / 0.9);
+}
+
+.mugshot-placard {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: 6%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 3px 4px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: #e9e3d4;
+  background: #15130f;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* HUD slips: paper with a manila tab, clipped to the stage. */
+.slip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 9rem;
+  color: var(--color-type);
+  font-family: var(--font-type);
+  filter: drop-shadow(0 8px 14px rgb(0 0 0 / 0.55));
+}
+
+.slip-right {
+  align-items: flex-end;
+}
+
+/* The tab sits in flow, so a long label widens the slip instead of being cut. */
+.slip-tab {
+  margin: 0 8px;
+  height: 18px;
+  padding: 0 9px;
+  font-size: 9.5px;
+  line-height: 18px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #3b2a12;
+  background: linear-gradient(180deg, #d9bb7e, #d2b274);
+  border-radius: 5px 5px 0 0;
+  white-space: nowrap;
+}
+
+.slip-body {
+  align-self: stretch;
+  padding: 7px 12px 8px;
+  background:
+    radial-gradient(ellipse at 30% 0%, rgb(255 255 255 / 0.5), transparent 60%),
+    linear-gradient(180deg, #f1e9d6, #e0d3b4);
+  border-top: 3px solid #d2b274;
+  border-radius: 1px 1px 2px 2px;
+}
+
+/* The stage's title cards: a typed memo under a stamp. */
+.memo {
+  margin: 0 auto;
+  max-width: 28rem;
+  padding: 14px 22px 14px;
+  text-align: center;
+  color: var(--color-type);
+  background:
+    repeating-linear-gradient(180deg, transparent 0 21px, rgb(60 90 140 / 0.1) 21px 22px),
+    linear-gradient(180deg, #f1e9d6, #e0d3b4);
+  border-top: 4px solid #d2b274;
+  box-shadow: 0 14px 30px rgb(0 0 0 / 0.6);
+  transform: rotate(-0.6deg);
+}
+
+.memo-stamp {
+  font-size: 19px;
+  padding: 4px 14px;
+  border-width: 4px;
+}
+
+.memo-body {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* Logo: a manila label with the name stamped on it. */
+.logo-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px 3px;
+  background: linear-gradient(180deg, #d9bb7e, #c9a868);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 4px 10px rgb(0 0 0 / 0.5);
+  transform: rotate(-1.5deg);
+}
+
+.logo-label .ink-stamp {
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  padding: 1px 8px 1px 11px;
+}
+
+/* Accessibility toggles: typed boxes on a paper strip. */
+.form-strip {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 4px 12px;
+  font-family: var(--font-type);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-type);
+  background: linear-gradient(180deg, #f1e9d6, #e0d3b4);
+  border-radius: 1px;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.4);
+}
+
+.form-strip label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.form-strip input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  border: 1.5px solid var(--color-type);
+  background: transparent;
+  cursor: pointer;
+}
+
+.form-strip input[type="checkbox"]::after {
+  content: "";
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
+  color: #a3271b;
+}
+
+.form-strip input[type="checkbox"]:checked::after {
+  content: "X";
+}
+
+.form-strip input[type="checkbox"]:focus-visible {
+  outline: 2px solid #a3271b;
+  outline-offset: 2px;
+}
+
+/* Footer: the bottom edge of a manila folder. */
+.folder-foot {
+  color: rgb(59 42 18 / 0.85);
+  font-family: var(--font-type);
+  background: linear-gradient(180deg, #c9a868, #b8975a);
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / 0.25);
+}
+
+.folder-foot a {
+  color: var(--color-oxblood);
+}
+
+/* Drawer tabs on the stage: folder tabs sticking up from the bottom edge. */
+.stage-tab {
+  white-space: nowrap;
+  padding: 7px 14px 8px;
+  font-family: var(--font-type);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #3b2a12;
+  background: linear-gradient(180deg, #d2b274, #b8975a);
+  border-radius: 6px 6px 0 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 6px 14px rgb(0 0 0 / 0.5);
+  opacity: 0.85;
+  transform: translateY(5px);
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.stage-tab:hover {
+  opacity: 1;
+  transform: translateY(2px);
+}
+
+.stage-tab[aria-expanded="true"] {
+  opacity: 1;
+  transform: none;
+  background: linear-gradient(180deg, #f1e9d6, #e0d3b4);
+}
+
+.hc .slip-body,
+.hc .memo,
+.hc .form-strip,
+.hc .folder-foot,
+.hc .stage-tab,
+.hc .logo-label {
+  background: #fff;
+  color: #000;
+}
+
+/* Folder tabs for the navigation. */
+.nav-tab {
+  position: relative;
+  padding: 7px 14px 6px;
+  font-family: var(--font-type);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #3b2a12;
+  background: linear-gradient(180deg, #c9a868, #b08d52);
+  border-radius: 6px 6px 0 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+  opacity: 0.72;
+  transform: translateY(4px);
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.nav-tab:hover {
+  opacity: 0.92;
+  transform: translateY(2px);
+}
+
+.nav-tab[aria-current="page"] {
+  opacity: 1;
+  transform: none;
+  background: linear-gradient(180deg, #e0c38a, #d2b274);
+}
+
+.hc .folder,
+.hc .sheet,
+.hc .nav-tab {
+  background: #fff;
+  color: #000;
+}
+
+.hc .ink-stamp {
+  opacity: 1;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* Brass plate for the live HUD. */
+.plate {
+  background: linear-gradient(180deg, rgb(28 21 14 / 0.88), rgb(14 10 7 / 0.88));
+  border: 1px solid rgb(202 164 90 / 0.45);
+  box-shadow: inset 0 0 0 3px rgb(0 0 0 / 0.35), inset 0 0 0 4px rgb(202 164 90 / 0.18), 0 10px 26px rgb(0 0 0 / 0.5);
+  backdrop-filter: blur(2px);
+}
+
+/* Silent-film title card. */
+.intertitle {
+  background: rgb(6 5 4 / 0.9);
+  border: 1px solid rgb(202 164 90 / 0.55);
+  box-shadow: inset 0 0 0 5px rgb(6 5 4), inset 0 0 0 6px rgb(202 164 90 / 0.35), 0 20px 60px rgb(0 0 0 / 0.7);
+}
+
+/* Primary action: an inked stamp pad, typed label. (Kept the old class name.) */
+.btn-brass {
+  font-family: var(--font-type);
+  letter-spacing: 0.16em;
+  background: #2a2118;
+  color: #f1e9d6;
+  border: 2px solid #2a2118;
+  box-shadow: inset 0 0 0 2px #f1e9d6, 0 4px 10px rgb(0 0 0 / 0.35);
+}
+
+.btn-brass:not(:disabled):hover {
+  background: #7d2219;
+  border-color: #7d2219;
+}
+
+/* Secondary action on a dark backdrop: a paper slip. */
+.btn-ghost {
+  font-family: var(--font-type);
+  letter-spacing: 0.14em;
+  color: var(--color-type);
+  background: linear-gradient(180deg, #f1e9d6, #e0d3b4);
+  border: 1px solid #b8975a;
+}
+
+/* ---- Debate cards ---- */
+
+.card-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(300px, 30vw);
+  padding-bottom: 6px;
+}
+
+.card-stack {
+  align-items: center;
+}
+
+.paper-card {
+  position: relative;
+  width: 100%;
+  max-width: 320px;
+  padding: 8px 12px 10px;
+  color: var(--color-type);
+  font-family: var(--font-type);
+  background:
+    radial-gradient(ellipse at 30% 0%, rgb(255 255 255 / 0.35), transparent 65%),
+    linear-gradient(180deg, #eadfc4, #d8caa6);
+  border-radius: 2px;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.5) inset, 0 10px 22px rgb(0 0 0 / 0.6);
+  clip-path: polygon(0 2%, 4% 0, 30% 1%, 55% 0, 80% 1.5%, 100% 0, 99% 50%, 100% 98%, 70% 100%, 40% 99%, 10% 100%, 0 99%);
+  animation: card-in 0.35s ease-out;
+}
+
+.paper-attacker {
+  transform: rotate(-1.4deg);
+}
+
+.paper-defender {
+  transform: rotate(1.1deg);
+}
+
+.paper-house {
+  transform: rotate(-0.6deg);
+  background: linear-gradient(180deg, #d9d2bf, #c7bea6);
+}
+
+/* The previous slip peeks out from behind the newest one. */
+.paper-old {
+  opacity: 0.55;
+  transform: rotate(-3deg) scale(0.94);
+  filter: blur(0.3px);
+  margin-bottom: -3.2em;
+  max-height: 4.6em;
+}
+
+.card-stack .paper-card:not(.paper-old) {
+  z-index: 1;
+}
+
+.paper-defender.paper-old {
+  transform: rotate(3deg) scale(0.94);
+}
+
+.paper-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  border-bottom: 1px dashed rgb(42 33 24 / 0.35);
+  padding-bottom: 3px;
+  margin-bottom: 5px;
+}
+
+.paper-attacker .paper-head {
+  color: var(--color-oxblood);
+}
+
+.paper-defender .paper-head {
+  color: var(--color-verdigris-deep);
+}
+
+.paper-house .paper-head {
+  color: #4b4235;
+}
+
+.paper-head .tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  letter-spacing: 0.08em;
+}
+
+.paper-time {
+  color: rgb(42 33 24 / 0.55);
+}
+
+.paper-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.42;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 9.5em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, #000 80%, transparent);
+  mask-image: linear-gradient(180deg, #000 80%, transparent);
+}
+
+.house-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(340px, 40vw);
+}
+
+.house-notes .paper-body {
+  font-size: 12px;
+  max-height: 4.4em;
+}
+
+/* A redacted span: a strip of black tape over the words. */
+.censor {
+  display: inline-block;
+  width: 7.5ch;
+  height: 0.95em;
+  margin: 0 2px;
+  vertical-align: -0.1em;
+  background: #15110c;
+  border-radius: 1px;
+  transform: rotate(-0.8deg);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.2);
+}
+
+.caret {
+  display: inline-block;
+  width: 0.55em;
+  height: 1em;
+  margin-left: 1px;
+  vertical-align: -0.12em;
+  background: rgb(42 33 24 / 0.75);
+  animation: caret 0.8s steps(1) infinite;
+}
+
+.stamp {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border: 2px solid #a3271b;
+  color: #a3271b;
+  font-family: var(--font-type);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  transform: rotate(-12deg);
+  opacity: 0.85;
+  mix-blend-mode: multiply;
+  animation: stamp 0.25s ease-out;
+}
+
+.paper-leak {
+  padding-bottom: 30px;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes stamp {
+  from {
+    transform: rotate(-12deg) scale(1.8);
+    opacity: 0;
+  }
+}
+
+/* The title card when the key comes out: a red edge, no strobing. */
+.flicker {
+  border-color: rgb(214 90 75 / 0.75);
+}
+
+/* The interrogation room grades colder than the rest of the house. */
+.vignette {
+  background:
+    radial-gradient(ellipse 75% 70% at 50% 42%, transparent 52%, rgb(0 0 0 / 0.78) 100%),
+    linear-gradient(180deg, rgb(47 90 74 / 0.06), transparent 40%, rgb(47 90 74 / 0.08));
+}
+
+@keyframes pulse-brass {
+  50% {
+    box-shadow: 0 0 0 4px rgb(243 196 106 / 0.25);
+  }
+}
+
+.pulse-brass {
+  animation: pulse-brass 1.6s ease-in-out infinite;
+}
+
+/* Transcript in the drawer. */
+.transcript {
+  font-family: var(--font-type);
+}
+
+/* ---- High contrast ---- */
+.hc .paper-card,
+.hc .dossier {
+  background: #fff;
+  color: #000;
+  clip-path: none;
+}
+
+.hc .paper-old {
+  opacity: 0.8;
+  filter: none;
+}
+
+.hc .text-ash,
+.hc .paper-time {
+  color: #fff;
+}
+
+.hc .dossier .text-ash,
+.hc .paper-card .paper-time {
+  color: #000;
+}
+
+.hc .panel,
+.hc .plate,
+.hc .intertitle,
+.hc .transcript {
+  background: #000;
+  color: #fff;
+  border-color: #fff;
+}
+
+.hc .censor {
+  background: #000;
+}
+
+/* ---- Motion ---- */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* An object's file, docked beside it in the room. */
+.room-panel h1 {
+  font-size: 1.85rem;
+  line-height: 1.15;
+}
+.room-panel header {
+  margin-bottom: 1.25rem;
+}
+.room-panel .lg\:grid-cols-3,
+.room-panel .sm\:grid-cols-2 {
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+@media (min-width: 1280px) {
+  .room-panel .lg\:grid-cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.room-panel > div > div[class*="max-w-"] {
+  max-width: none;
+  padding-top: 1rem;
+}
+
+/* ---------------------------------------------------------------- Phones */
+
+/* The section rail: one row that swipes sideways. */
+.nav-rail {
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  mask-image: linear-gradient(90deg, #000 88%, transparent);
+}
+.nav-rail::-webkit-scrollbar {
+  display: none;
+}
+.nav-rail .nav-tab {
+  scroll-snap-align: start;
+  padding: 9px 12px 8px;
+  letter-spacing: 0.12em;
+}
+
+.logo-compact {
+  padding: 3px 6px 2px;
+}
+.logo-compact .ink-stamp {
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  padding: 1px 5px 1px 7px;
+}
+
+/* Display settings behind a small menu. */
+.prefs-menu > summary {
+  list-style: none;
+}
+.prefs-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.prefs-button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #d2b274;
+  font-size: 18px;
+  cursor: pointer;
+}
+.prefs-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  white-space: nowrap;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.6);
+}
+
+/* Folder tabs never run off the edge of a narrow screen. */
+@media (max-width: 719px) {
+  .folder-tab {
+    gap: 10px;
+    padding: 0 12px;
+    letter-spacing: 0.12em;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .folder-tab > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .folder-tab-right {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+}
+
+/* The live page's tab bar, in thumb reach at the bottom of a phone. */
+.phone-tabs {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 70;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgb(13 12 10 / 0.92), #0d0c0a);
+  border-top: 2px solid #d2b274;
+  backdrop-filter: blur(4px);
+}
+.phone-tabs a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 46px;
+  border-radius: 6px;
+  font-family: var(--font-type);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #b9ae94;
+  -webkit-tap-highlight-color: transparent;
+}
+.phone-tabs a[aria-current="page"] {
+  color: #2b1c06;
+  background: linear-gradient(180deg, #e0c38a, #d2b274);
+}
+.phone-tabs a .count {
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.phone-tabs a .urgent {
+  color: #ff8a6e;
+}
+.phone-tabs a[aria-current="page"] .urgent {
+  color: #7a1710;
+}
+
+/* Room for the tab bar under the page (footer included) on a phone. */
+body:has(.phone-tabs) {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+
+/* In the room's side panel the title holder's file stays two columns but
+   with a narrower photo, so its details are never cut off. */
+.room-panel .sm\:grid-cols-\[10rem_1fr\] {
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+}
+.room-panel .field > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

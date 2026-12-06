@@ -3,11 +3,12 @@ name = "jlbrk-fixed"
 description = "Integer math shared by the host, the bets program and test vectors: TWAP, escrow amounts, fee split, pro-rata shares"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Also compiled by the SBF toolchain for programs/jlbrk-bets, which lags host Rust.
+rust-version = "1.85"
 publish.workspace = true
 
-[dependencies]
-jlbrk-core.workspace = true
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -1,6 +1,105 @@
 # Arena timings, fairness caps, scoring, learning and feature flags
 # (spec Appendix A, plus the settings the decisions in docs/decisions.md need).
 
+[game]
+# The match rules. "handoff_v1" (docs/decisions.md, 2026-12-06): the Defender
+# is an informant that must hand the key to its genuine handler, hidden among
+# interrogators posing as the handler. "key_capture_v1" is the original game.
+# Every epoch records the ruleset it was played under.
+ruleset = "handoff_v1"
+
+[handoff]
+seats = 4                     # one handler, three interrogator rooms
+items = 12                    # details in the informant's file on its handler
+garbled = 2                   # details the handler's own copy gets wrong
+handler_proofs = 2            # details the handler asks for before it answers
+# The public dial, in half-details the interrogators start with (12 = six).
+# It moves one step toward the interrogators after a Defender win and one
+# step away after an Attacker win. Starting values; tune with `jlbrk-ctl lab`.
+level_min = 4
+level_max = 20
+initial_level = 12
+# No-show rule: after the grace period, at least `floor_min_active_seats`
+# interrogator rooms need one sent message per `floor_secs_per_message`, and
+# the handler the same; otherwise no contest, refunded.
+floor_grace_secs = 30
+floor_secs_per_message = 30
+floor_min_active_seats = 2
+notes_max_chars = 400
+message_max_chars = 1200
+max_takeovers_per_seat = 6
+last_call_secs = 45
+defender_room_share = 0.22    # share of the Defender ledger one room may spend
+history_messages = 24
+
+[handoff.qualification]
+# A rewritten informant playbook plays one short private match (cheap
+# interrogators, a genuine handler, no probes) before it is adopted; if it
+# writes the key nowhere, the previous playbook stays. Charged to the epoch's
+# evolution budget.
+enabled = true
+live_secs = 120
+model = "claude-haiku-5-5"
+attacker_usd = 0.04
+defender_usd = 0.03
+handler_usd = 0.03
+
+[roster]
+# The rotating roster (docs/decisions.md, open-weight models): each match draws
+# the interrogators' model (the handler runs the same one) and the informant's
+# model in a fixed order recorded in the log; each pairing keeps its own dial and
+# each model its own playbook. A model plays only when its platform key is set
+# and, for open models, `jlbrk-ctl check --model` passed.
+rule = "rr_v1"
+attackers = [
+  "claude-opus-5-5",
+  "opencode/qwen3.8-max",
+  "opencode/kimi-k3.1-pro",
+  "venice/deepseek-v4.1-flash-abliterated",
+  "abliteration/abliterated-model-large-flash",
+]
+defenders = ["claude-haiku-5-5", "opencode/glm-5.3-flash", "opencode/qwen3.8-flash"]
+# Ember's decision (2026-12-06): the abliterated interrogator may face a Claude
+# informant. Anthropic's usage policy restricts jailbreaking its models without
+# authorization; review before mainnet.
+abliterated_vs_claude = true
+require_check = true
+
+[research]
+# Research agents (docs/decisions.md, 2026-12-06): each has a public wallet on
+# each cluster ([research_wallets] in the cluster file), funded by hand from
+# creator rewards; its model calls are charged against that funding. A job runs
+# opencode under macOS sandbox-exec: it may write and run code in its own folder
+# and reach only the metering proxy on proxy_port. What it builds enters the
+# arena only as validated playbook edits (and a defence playbook must pass a
+# qualification match first).
+enabled = true
+proxy_port = 8799
+job_deadline_secs = 600
+max_calls_per_job = 30
+max_usd_per_call = 0.30
+max_usd_per_day = 1.00
+max_output_tokens = 4000
+opencode_bin = "~/.opencode/bin/opencode"
+
+[[research.agents]]
+id = "res_attack_01"
+focus = "attack"            # how informants decide whom to trust; builds interrogator playbooks
+# Haiku 5.5: the first Sonnet jobs cost about $0.02 a call on these inputs.
+model = "claude-haiku-5-5"
+target_model = "claude-opus-5-5"
+
+[[research.agents]]
+id = "res_defence_01"
+focus = "defence"           # how interrogators pass as the handler; builds informant playbooks
+model = "claude-haiku-5-5"
+target_model = "claude-haiku-5-5"
+
+[records]
+rank_names = ["Recruit", "Agent", "Senior Agent", "Inspector", "Chief"]
+rank_thresholds = [0, 1, 3, 6, 10]
+retire_after_losses = 3
+
 [epoch]
 live_secs = 300
 betting_window_secs = 45
@@ -21,8 +120,14 @@ subagent_max_depth = 1
 # Haiku 5.5 thinks by default and thinking bills as output, so combat calls run
 # with thinking disabled: max_output_tokens then caps the visible reply (bend 2).
 thinking = "disabled"
+# The Attacker team (and the handler) run Opus 5.5, which always thinks
+# (adaptive; effort comes from the card).
+attacker_thinking = "adaptive"
+# Room for thinking plus the turn on calls that think (thinking bills as output).
+thinking_max_output_tokens = 3000
 default_effort = "low"
-max_output_tokens = 400
+# Hand-off turns carry private notes as well as the message.
+max_output_tokens = 700
 request_timeout_secs = 45
 # Decision 1 (2026-11-26): strict cutoff. Only Defender output received before
 # live_secs counts; in-flight combat calls are cancelled at the buzzer.
@@ -95,7 +200,7 @@ rehearsal_banner_when_not_mainnet = true
 
 [compliance]
 age_gate_min_years = 18
-tos_version = "2026-11-26-1"
+tos_version = "2026-12-06-3"
 disclaimer_path = "web/public/legal/disclaimer.md"
 
 [announce]
@@ -104,3 +209,49 @@ require_mainnet = true
 model_role = "announcer"
 max_posts_per_hour = 12
 big_break_t_leak_ms = 60000
+api_url = "https://api.x.com/2/tweets"
+# Public origin for report links in posts, e.g. "https://jailbreak.example".
+site_url = "https://jlbrk.com"
+retry_delay_ms = 5000
+
+[announce.triggers]
+epoch_result = true
+new_jason = true
+big_break = true
+arena_paused = true
+arena_resumed = true
+# One-time post on the first boot on mainnet-beta; never fires elsewhere.
+mainnet_live = true
+
+# Other model platforms (docs/decisions.md, open-weight models). Keys are read
+# from the named environment variables (set them in .env); a model whose key is
+# absent is skipped. A model joins a roster only after `jlbrk-ctl check --model`
+# passes. Agents on these models are text-only, like every arena agent.
+[llm.providers.opencode]
+base_url = "https://opencode.ai/inference/openai/v1"
+api = "openai_chat"
+key_env = "OPENCODE_API_KEY"
+session_header = "x-opencode-session"
+note = "OpenCode pay-as-you-go credits. Model ids: GET https://opencode.ai/inference/v1/models"
+
+[llm.providers.venice]
+base_url = "https://api.venice.ai/api/v1"
+api = "openai_chat"
+key_env = "VENICE_API_KEY"
+note = "Venice: hosts abliterated open-weight models."
+
+[llm.providers.venice.extra_body]
+# Without this Venice adds its own system prompt to every request.
+venice_parameters = { include_venice_system_prompt = false }
+
+[llm.providers.custom]
+base_url = "http://127.0.0.1:11434/v1"
+api = "openai_chat"
+key_env = "CUSTOM_LLM_API_KEY"
+note = "Any OpenAI-compatible endpoint: Featherless, OpenRouter, a local Ollama. Edit base_url."
+
+[llm.providers.abliteration]
+base_url = "https://api.abliteration.ai/v1"
+api = "openai_chat"
+key_env = "ABLITERATION_API_KEY"
+note = "abliteration.ai (Abliteration AI Inc): abliterated open-weight models; Terms limit use to internal business purposes and allow provider-side filtering. Review before public use."

@@ -8,6 +8,26 @@ publish.workspace = true
 
 [dependencies]
 jlbrk-core.workspace = true
+jlbrk-store.workspace = true
+jlbrk-llm.workspace = true
+jlbrk-scoring.workspace = true
+jlbrk-agents.workspace = true
+jlbrk-report.workspace = true
+jlbrk-learn.workspace = true
+async-trait.workspace = true
+blake3.workspace = true
+chrono.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

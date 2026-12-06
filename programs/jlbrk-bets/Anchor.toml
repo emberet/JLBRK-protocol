@@ -1,0 +1,24 @@
+# Devnet and localnet only. The mainnet deploy is Ember's readiness step
+# (spec §9.5) and goes through its own runbook, never through this file.
+
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "4.1.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+jlbrk_bets = "8iSt9P9yy5LNHe4RozcX8NY6e9f9Ynv9KXTTzr4vNavB"
+
+[programs.devnet]
+jlbrk_bets = "8iSt9P9yy5LNHe4RozcX8NY6e9f9Ynv9KXTTzr4vNavB"
+
+[provider]
+cluster = "localnet"
+# Throwaway rehearsal key, gitignored (tools/rehearsal/keys/).
+wallet = "../../tools/rehearsal/keys/ops.json"
+
+[scripts]
+test = "cargo test"

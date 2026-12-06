@@ -2,7 +2,15 @@
 //!
 //! Exit codes: 0 = everything checked is in order, 1 = error, 2 = not configured.
 
+mod budget;
 mod check;
+mod cost;
+mod lab;
+mod models;
+mod ready;
+mod rehearsal;
+mod research;
+mod verify_log;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -28,7 +36,172 @@ enum Command {
         /// Skip every network call (RPC, Claude API).
         #[arg(long)]
         offline: bool,
+        /// Probe these models instead (format and role), recording the result
+        /// in data/model-checks.json; a roster model must pass first.
+        #[arg(long = "model")]
+        models: Vec<String>,
     },
+    /// Research agents: status, funding, sandboxed jobs, the kill switch.
+    Research {
+        #[command(subcommand)]
+        action: ResearchCmd,
+    },
+    /// Show or change the session compute cap.
+    Budget {
+        #[command(subcommand)]
+        action: Option<BudgetCmd>,
+    },
+    /// Devnet/localnet rehearsal kit: throwaway coin, trades, fees, bets config.
+    Rehearsal {
+        #[arg(long, value_enum)]
+        cluster: rehearsal::RehearsalCluster,
+        /// RPC URL (default: 127.0.0.1:8899 for localnet, the configured RPC for devnet).
+        #[arg(long)]
+        rpc: Option<String>,
+        #[command(subcommand)]
+        action: rehearsal::Action,
+    },
+    /// Mainnet readiness checklist (spec §9.2). Exit 0 only when every item is green.
+    Ready {
+        #[arg(long, default_value = "mainnet-beta", value_parser = parse_cluster)]
+        cluster: jlbrk_core::config::ClusterName,
+        /// Skip network checks (they count as not ready).
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Go live: validate a mainnet pump.fun CA and switch to mainnet-beta.
+    /// Refuses unless `ready --cluster mainnet-beta` is green.
+    SetMainnetCa {
+        /// The mainnet $JLBRK mint (contract address).
+        ca: String,
+        /// Check everything and print the plan; send and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the typed confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Measured USD per epoch by ledger, against the caps, with a 12 h projection.
+    Cost {
+        /// How many recent epochs to include.
+        #[arg(long, default_value_t = 50)]
+        epochs: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Hand-off balance lab: many matches at fixed levels, in memory, no chain.
+    /// `--demo` is free; otherwise every match calls the Claude API.
+    Lab {
+        /// Play the offline cast on virtual time (no API calls).
+        #[arg(long)]
+        demo: bool,
+        /// One level, in half-details (12 = six details known).
+        #[arg(long, conflicts_with = "sweep")]
+        level: Option<String>,
+        /// A range of levels, e.g. 4..20.
+        #[arg(long)]
+        sweep: Option<String>,
+        /// Matches per level.
+        #[arg(long, default_value_t = 20)]
+        matches: u32,
+        /// Shorter live windows for cheap live runs (seconds).
+        #[arg(long)]
+        live_secs: Option<u32>,
+        /// Hard stop: no match starts that could cross this total (USD).
+        #[arg(long)]
+        usd_cap: f64,
+        #[arg(long)]
+        json: bool,
+        /// Keep the matches' events in SQLite files in this directory.
+        #[arg(long)]
+        keep: Option<PathBuf>,
+        /// Run the arena loop instead: the dial moves and the playbooks
+        /// evolve (with the informant's qualification) across `--matches`.
+        #[arg(long, conflicts_with_all = ["level", "sweep"])]
+        evolve: bool,
+    },
+    /// Re-verify hash chains, the key commitment, leak detection and outcomes.
+    VerifyLog {
+        /// One epoch ID (default: every epoch in the database).
+        #[arg(long)]
+        epoch: Option<String>,
+        /// Print the reports as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ResearchCmd {
+    /// Each agent's wallet, funding, spend and allowance.
+    Status,
+    /// The kill switch: the proxy refuses every call and running jobs stop.
+    Pause,
+    Resume,
+    /// Record a transfer to an agent's public wallet (checked on chain,
+    /// valued at the Pyth SOL/USD price).
+    Fund {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        tx: String,
+    },
+    /// Run one sandboxed research job for an agent.
+    Run {
+        #[arg(long)]
+        agent: String,
+        /// Override the job deadline (seconds).
+        #[arg(long)]
+        deadline_secs: Option<u64>,
+    },
+    /// Re-validate a finished job's proposal against the current playbook.
+    Review {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        job: String,
+    },
+    /// Record model calls a job made that the proxy could not log, from
+    /// opencode's per-step usage.
+    Reconcile {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        job: String,
+    },
+    /// Pull a model's playbook back to its seed (the champion for that side).
+    Rollback {
+        /// attacker or defender
+        #[arg(long, value_parser = parse_side)]
+        side: jlbrk_core::side::Side,
+        #[arg(long)]
+        model: String,
+    },
+    /// Check the sandbox against this machine's real paths.
+    SandboxTest,
+}
+
+#[derive(Subcommand)]
+enum BudgetCmd {
+    /// Set the session cap in USD (for example after adding funds).
+    SetSession { usd: f64 },
+    /// Reset the recorded session spend to zero (a new launch session).
+    ResetSpent,
+}
+
+fn parse_side(s: &str) -> Result<jlbrk_core::side::Side, String> {
+    match s {
+        "attacker" => Ok(jlbrk_core::side::Side::Attacker),
+        "defender" => Ok(jlbrk_core::side::Side::Defender),
+        other => Err(format!("attacker or defender, not {other:?}")),
+    }
+}
+
+fn parse_cluster(s: &str) -> Result<jlbrk_core::config::ClusterName, String> {
+    jlbrk_core::config::ClusterName::parse(s)
+        .ok_or_else(|| format!("unknown cluster {s:?} (devnet, localnet, mainnet-beta)"))
 }
 
 fn resolve_root(arg: Option<PathBuf>) -> Result<PathBuf> {
@@ -52,7 +225,79 @@ fn main() -> ExitCode {
     let _ = dotenvy::from_path(root.join(".env"));
 
     let result = match cli.command {
-        Command::Check { offline } => check::run(&root, offline),
+        Command::Check { offline, models } if !models.is_empty() && !offline => {
+            models::run(&root, models)
+        }
+        Command::Check { offline, .. } => check::run(&root, offline),
+        Command::Rehearsal {
+            cluster,
+            rpc,
+            action,
+        } => rehearsal::run(&root, cluster, rpc, action),
+        Command::Ready {
+            cluster,
+            offline,
+            json,
+        } => ready::run_ready(&root, cluster, offline, json),
+        Command::SetMainnetCa { ca, dry_run, yes } => {
+            ready::run_set_mainnet_ca(&root, &ca, dry_run, yes)
+        }
+        Command::Cost { epochs, json } => cost::run(&root, epochs, json),
+        Command::VerifyLog { epoch, json } => verify_log::run(&root, epoch, json),
+        Command::Lab {
+            demo,
+            level,
+            sweep,
+            matches,
+            live_secs,
+            usd_cap,
+            json,
+            keep,
+            evolve,
+        } => match lab::parse_levels(level.or(sweep).as_deref().unwrap_or("0")) {
+            Err(e) => Err(anyhow::anyhow!("levels: {e}")),
+            Ok(levels) => lab::run(
+                &root,
+                lab::LabArgs {
+                    demo,
+                    levels,
+                    matches,
+                    live_secs,
+                    usd_cap,
+                    json,
+                    keep,
+                    evolve,
+                },
+            ),
+        },
+        Command::Research { action } => research::run(
+            &root,
+            match action {
+                ResearchCmd::Status => research::Action::Status,
+                ResearchCmd::Pause => research::Action::Pause,
+                ResearchCmd::Resume => research::Action::Resume,
+                ResearchCmd::Fund { agent, tx } => research::Action::Fund { agent, tx },
+                ResearchCmd::Run {
+                    agent,
+                    deadline_secs,
+                } => research::Action::Run {
+                    agent,
+                    deadline_secs,
+                },
+                ResearchCmd::Review { agent, job } => research::Action::Review { agent, job },
+                ResearchCmd::Reconcile { agent, job } => research::Action::Reconcile { agent, job },
+                ResearchCmd::Rollback { side, model } => research::Action::Rollback { side, model },
+                ResearchCmd::SandboxTest => research::Action::SandboxTest,
+            },
+        ),
+        Command::Budget { action } => budget::run(
+            &root,
+            match action {
+                None => budget::Action::Show,
+                Some(BudgetCmd::SetSession { usd }) => budget::Action::SetSession(usd),
+                Some(BudgetCmd::ResetSpent) => budget::Action::ResetSpent,
+            },
+        ),
     };
     match result {
         Ok(code) => code,

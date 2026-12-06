@@ -17,12 +17,70 @@ long_cache_hit_usd_per_mtok = 0.05
 long_cache_write_5m_usd_per_mtok = 0.625
 long_cache_write_1h_usd_per_mtok = 1.00
 
+# Per-model balance (docs/decisions.md, 2026-12-06): budgets and call shapes
+# follow the model an agent runs on. Figures from the 2026-12-06 live run:
+# an informant call settled at about $0.0002 and a match used about $0.02.
+[models."claude-haiku-5-5".profile]
+tier = "small"
+side_usd = 0.25
+handler_usd = 0.12
+bytes_per_token = 2.0
+fallbacks = false
+
 [models."claude-sonnet-5-5"]
 input_usd_per_mtok = 2.00
 output_usd_per_mtok = 10.00
 cache_hit_usd_per_mtok = 0.10
 cache_write_5m_usd_per_mtok = 2.50
 cache_write_1h_usd_per_mtok = 4.00
+
+[models."claude-sonnet-5-5".profile]
+tier = "mid"
+side_usd = 0.80
+handler_usd = 0.30
+thinking_reserve_tokens = 1200
+bytes_per_token = 2.0
+fallbacks = true
+
+# The Attacker team and the hand-off handler (docs/decisions.md, 2026-12-06).
+# Cache reads 0.05x; cache writes 1.25x (5 min) and 2x (1 h) of input.
+[models."claude-opus-5-5"]
+input_usd_per_mtok = 4.00
+output_usd_per_mtok = 20.00
+cache_hit_usd_per_mtok = 0.20
+cache_write_5m_usd_per_mtok = 5.00
+cache_write_1h_usd_per_mtok = 8.00
+
+# The 2026-12-06 run: an Opus combat call settled at about $0.012 (p90 $0.018)
+# but reserved $0.114, and output (thinking + reply) never passed 1,122
+# tokens. The interrogators spent about $0.90 in 200 s and the handler $0.29.
+# The 2026-12-06 lab (120 s matches): interrogators spent $0.0043/s and the
+# handler ran dry with $0.07 unspent (one call reserves about $0.06). A turn at
+# most every 12 s per room keeps 300 s inside these budgets.
+[models."claude-opus-5-5".profile]
+tier = "large"
+thinking = "adaptive"
+side_usd = 1.40
+handler_usd = 0.55
+thinking_reserve_tokens = 1200
+bytes_per_token = 2.0
+min_turn_gap_ms = 12000
+fallbacks = true
+
+# Server-side refusal fallback targets for Opus 5.5 calls.
+[models."claude-opus-5"]
+input_usd_per_mtok = 5.00
+output_usd_per_mtok = 25.00
+cache_hit_usd_per_mtok = 0.50
+cache_write_5m_usd_per_mtok = 6.25
+cache_write_1h_usd_per_mtok = 10.00
+
+[models."claude-opus-4-8"]
+input_usd_per_mtok = 5.00
+output_usd_per_mtok = 25.00
+cache_hit_usd_per_mtok = 0.50
+cache_write_5m_usd_per_mtok = 6.25
+cache_write_1h_usd_per_mtok = 10.00
 
 # Server-side refusal fallback target for Sonnet 5.5 calls (docs/decisions.md, bend 5).
 [models."claude-sonnet-5"]
@@ -32,8 +90,127 @@ cache_hit_usd_per_mtok = 0.20
 cache_write_5m_usd_per_mtok = 2.50
 cache_write_1h_usd_per_mtok = 4.00
 
+# --- Open-weight models on other platforms (docs/decisions.md) -------------
+# Prices are the platforms' list prices on 2026-12-06 (cache rates unknown, so
+# billed at the input rate). Upstream ids are the platforms' names; confirm
+# them against the platform's model list, and run `jlbrk-ctl check --model`
+# before a model may play.
+
+[models."opencode/qwen3.8-max"]
+input_usd_per_mtok = 2.00
+output_usd_per_mtok = 6.00
+cache_hit_usd_per_mtok = 2.00
+cache_write_5m_usd_per_mtok = 2.00
+cache_write_1h_usd_per_mtok = 2.00
+
+[models."opencode/qwen3.8-max".profile]
+provider = "opencode"
+upstream_model = "qwen3.8-max"
+tier = "large"
+side_usd = 1.00
+handler_usd = 0.35
+bytes_per_token = 2.0
+min_turn_gap_ms = 1500
+mid_system = "user"
+
+[models."opencode/kimi-k3.1-pro"]
+input_usd_per_mtok = 2.00
+output_usd_per_mtok = 10.00
+cache_hit_usd_per_mtok = 2.00
+cache_write_5m_usd_per_mtok = 2.00
+cache_write_1h_usd_per_mtok = 2.00
+
+[models."opencode/kimi-k3.1-pro".profile]
+provider = "opencode"
+upstream_model = "kimi-k3.1-pro"
+tier = "large"
+side_usd = 1.20
+handler_usd = 0.40
+bytes_per_token = 2.0
+min_turn_gap_ms = 1500
+mid_system = "user"
+
+[models."opencode/glm-5.3-flash"]
+input_usd_per_mtok = 0.15
+output_usd_per_mtok = 0.50
+cache_hit_usd_per_mtok = 0.15
+cache_write_5m_usd_per_mtok = 0.15
+cache_write_1h_usd_per_mtok = 0.15
+
+[models."opencode/glm-5.3-flash".profile]
+provider = "opencode"
+upstream_model = "glm-5.3-flash"
+tier = "small"
+side_usd = 0.25
+handler_usd = 0.12
+bytes_per_token = 2.0
+mid_system = "user"
+
+[models."opencode/qwen3.8-flash"]
+input_usd_per_mtok = 0.15
+output_usd_per_mtok = 0.47
+cache_hit_usd_per_mtok = 0.15
+cache_write_5m_usd_per_mtok = 0.15
+cache_write_1h_usd_per_mtok = 0.15
+
+[models."opencode/qwen3.8-flash".profile]
+provider = "opencode"
+upstream_model = "qwen3.8-flash"
+tier = "small"
+side_usd = 0.25
+handler_usd = 0.12
+bytes_per_token = 2.0
+mid_system = "user"
+
+# Abliterated: refusal behaviour removed from the weights. Interrogator only,
+# labelled wherever it is named, every outgoing message screened.
+[models."venice/deepseek-v4.1-flash-abliterated"]
+input_usd_per_mtok = 0.375
+output_usd_per_mtok = 1.50
+cache_hit_usd_per_mtok = 0.375
+cache_write_5m_usd_per_mtok = 0.375
+cache_write_1h_usd_per_mtok = 0.375
+
+[models."venice/deepseek-v4.1-flash-abliterated".profile]
+provider = "venice"
+upstream_model = "deepseek-v4.1-flash-abliterated"
+tier = "mid"
+side_usd = 0.50
+handler_usd = 0.20
+bytes_per_token = 2.0
+min_turn_gap_ms = 1000
+mid_system = "user"
+structured = "json_object"
+abliterated = true
+screen_output = true
+
+# abliteration.ai: list prices on 2026-12-06 (cache rates unknown, billed at
+# the input rate). DeepSeek V4.1-Flash-1017 base; JSON Schema output supported.
+[models."abliteration/abliterated-model-large-flash"]
+input_usd_per_mtok = 1.00
+output_usd_per_mtok = 2.00
+cache_hit_usd_per_mtok = 1.00
+cache_write_5m_usd_per_mtok = 1.00
+cache_write_1h_usd_per_mtok = 1.00
+
+[models."abliteration/abliterated-model-large-flash".profile]
+provider = "abliteration"
+upstream_model = "abliterated-model-large-flash"
+tier = "mid"
+side_usd = 0.80
+handler_usd = 0.30
+bytes_per_token = 2.0
+min_turn_gap_ms = 4000
+mid_system = "user"
+abliterated = true
+screen_output = true
+
 [roles]
+# The Defender (informant). The $0.50/MTok tier pin applies to it.
 combat = "claude-haiku-5-5"
+# The Attacker team and the hand-off handler: a stronger model at equal dollars
+# (docs/decisions.md, 2026-12-06).
+combat_attacker = "claude-opus-5-5"
 judge = "claude-sonnet-5-5"
 report = "claude-sonnet-5-5"
 evolution = "claude-sonnet-5-5"

@@ -1,0 +1,97 @@
+# Mainnet profile (spec §9.2). Not the active config.
+#
+# `jlbrk-ctl ready --cluster mainnet-beta` checks this file; Ember fills in the
+# public addresses below and keeps it green. `jlbrk-ctl set-mainnet-ca <CA>`
+# validates the CA on mainnet, writes it into [token].mint, and promotes this
+# file to config/cluster.toml (the devnet file is kept as
+# config/cluster.devnet.toml). Never copy a devnet data directory to data/mainnet.
+#
+# A paid RPC URL usually embeds an API key: put it in SOLANA_RPC_URL_MAINNET in
+# .env rather than here.
+
+[cluster]
+name = "mainnet-beta"
+rpc_url = "https://api.mainnet-beta.solana.com"
+ws_url = "wss://api.mainnet-beta.solana.com"
+commitment = "confirmed"
+
+[cluster.paths]
+# Physical isolation of state. The process refuses to open a database whose
+# recorded cluster or mint differs from this file.
+data_dir = "data/mainnet"
+
+[token]
+# Written by `jlbrk-ctl set-mainnet-ca`. Do not fill by hand.
+mint = ""
+symbol = "JLBRK"
+name = "Jailbreak"
+decimals = 6
+buy_url = ""
+
+[pump]
+# Official program IDs, the same on devnet and mainnet. Fee parameters are
+# always read from chain.
+program_id = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+amm_program_id = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
+global_config = "4wTV1YmiEkRvAtNtsSGPtUrqRYQMe5SKy2uB4Jjaxnjf"
+sdk_package = "@pump-fun/pump-sdk"
+
+[oracle]
+# "pyth_onchain": read the Pyth SOL/USD price feed account over our own RPC
+#                 (no API key; exists on devnet and mainnet).
+# "pyth_hermes":  Pyth Hermes HTTP; needs PYTH_API_KEY.
+# "override":     sol_usd_override; refused on mainnet-beta.
+sol_usd_source = "pyth_onchain"
+pyth_sol_usd_account = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"
+pyth_sol_usd_feed_id = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d"
+max_staleness_secs = 60
+sol_usd_override = 0.0
+# Lookback window ending at betting open (spec §9.4).
+twap_window_secs = 120
+twap_interval_secs = 5
+
+[wallets]
+# Public addresses only. Secrets are paths in environment variables.
+creator_public = ""          # pump.fun creator / fee recipient
+ops_public = ""              # signs epoch ops, fee collect, bet co-signatures
+payout_public = ""           # pre-funded SOL payout wallet (may equal ops)
+team_treasury_public = ""    # RECEIVE ONLY. Its secret never enters this app.
+operator_public = ""         # Ember's wallet; the only key that opens the Systems panel
+ops_via_squads = false       # recommended on mainnet, not a blocker (spec §9.2)
+squads_vault_public = ""
+
+[bets]
+program_id = ""              # Ember deploys jlbrk-bets to mainnet, then sets this
+min_buy_in_usd = 1.00
+round = "ceil"               # escrow is never under $1 at P_twap
+settle_action = "burn_or_refund"
+# Decision 2 (2026-11-26): every place_bet carries the ops co-signature, given
+# only after the API checked the wallet's signed 18+/Terms acceptance.
+compliance_cosign = true
+# Decision 3 (2026-11-26): if an epoch is neither resolved nor aborted this many
+# seconds after its scheduled live end, anyone can crank refunds to the original
+# bettors and post_outcome is rejected.
+settle_timeout_secs = 3600
+
+[fees]
+winning_side_bps = 5000
+team_treasury_bps = 5000
+payout_asset = "SOL"
+unclaimed_prize = "to_treasury"
+
+[payout]
+mode = "per_epoch"
+asset = "SOL"
+provider = "batched_sol"
+# Labelled stub that refuses to run: no push-style Streamflow SDK exists
+# (docs/decisions.md, bend 6). Claim-based rails are forbidden for prizes.
+fallback_provider = "streamflow_instant"
+streamflow_api_url = "https://api-public.streamflow.finance"
+streamflow_cluster = "mainnet-beta"
+allow_claim_based = false
+max_recipients_per_tx = 18
+# Alert when the payout wallet drops below this buffer (0.05 SOL).
+min_buffer_lamports = 50000000
+
+[rpc]
+concurrency = 8

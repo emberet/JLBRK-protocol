@@ -1,0 +1,1059 @@
+//! The arena's betting market on Solana: TWAP and `open_epoch` at betting
+//! open, co-signed bets, `close_betting` with the key fingerprint, then after
+//! the match `post_outcome` (burn), fee collection and the 50/50 split, the
+//! payout list's hash, and one `settle_bet` per open Bet. Aborts refund.
+//!
+//! Every step re-reads on-chain state first, so a settlement interrupted by a
+//! crash resumes where it stopped: a closed Bet cannot be paid again, recorded
+//! fees are not recorded twice, and the fee split is written ahead.
+
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result, anyhow, bail};
+use jlbrk_chain::bets::{
+    self, Bet, BetsClient, Epoch, EpochStatus, OpenEpochArgs, OutcomeArgs, Side,
+};
+use jlbrk_chain::bridge::{Bridge, Reserves};
+use jlbrk_chain::guard::{Destinations, Guard};
+use jlbrk_chain::keys::RoleKey;
+use jlbrk_chain::programs::{self, TOKEN_2022, anchor_discriminator};
+use jlbrk_chain::rpc::{Confirmation, Rpc};
+use jlbrk_chain::tx::{self, Sender};
+use jlbrk_chain::{Pubkey, Signature, pyth};
+use jlbrk_core::config::{Config, SolUsdSource};
+use jlbrk_core::event::{
+    BetEscrowed, BetsRefunded, EscrowBurned, EventKind, FeesCollected, PayoutFailed, PayoutPushed,
+    Stream, TreasuryPaid,
+};
+use jlbrk_core::ids::EpochId;
+use jlbrk_core::time::EpochClock;
+use jlbrk_engine::log::EventLog;
+use jlbrk_engine::market::{Market, MarketClosed, MarketOpen};
+use jlbrk_report::{Report, Settlement};
+use serde_json::json;
+
+use crate::ledger::{self, BetRow};
+use crate::twap::{self, PriceSource, Sample, Sampler};
+
+const SOL: u64 = 1_000_000_000;
+const KV_BASELINE: &str = "chain:creator_baseline_lamports";
+const KV_GENESIS: &str = "chain:genesis_hash";
+/// JSON map epoch_id -> lamports: fees recorded on-chain whose split has not landed.
+const KV_UNSPLIT: &str = "chain:unsplit_fees";
+/// Bytes of a Bet account: discriminator + fields.
+const BET_LEN: usize = 8 + 32 + 32 + 1 + 8 + 8 + 32 + 1;
+
+pub struct ChainKeys {
+    pub ops: RoleKey,
+    pub creator: RoleKey,
+    pub payout: RoleKey,
+}
+
+#[derive(Clone, Debug)]
+struct Current {
+    epoch: EpochId,
+    number: u64,
+    clock: EpochClock,
+    escrow_per_unit: u64,
+    accepting: bool,
+}
+
+/// What the API shows next to the bet control.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Quote {
+    pub epoch_id: String,
+    pub chain_epoch: u64,
+    pub escrow_atomic_per_unit: String,
+    pub mint: String,
+    pub program_id: String,
+    pub decimals: u8,
+}
+
+pub struct ChainMarket {
+    cfg: Arc<Config>,
+    log: EventLog,
+    rpc: Rpc,
+    sender: Sender,
+    bridge: Arc<Bridge>,
+    bets: BetsClient,
+    keys: ChainKeys,
+    treasury: Pubkey,
+    pub sampler: Arc<Sampler>,
+    current: Mutex<Option<Current>>,
+    /// Wallets whose entry is being submitted, per chain epoch (an entry
+    /// already on chain is checked there).
+    entering: Mutex<std::collections::HashSet<(u64, Pubkey)>>,
+}
+
+/// Every wager is one fixed entry: one unit, $1 of $JLBRK at the epoch's TWAP,
+/// burned if the match completes and refunded if it is aborted. One entry per
+/// wallet per match.
+pub const ENTRY_UNITS: u64 = 1;
+
+fn pk(s: &str, what: &str) -> Result<Pubkey> {
+    Pubkey::from_str(s.trim()).map_err(|_| anyhow!("{what} is not a valid public key: {s:?}"))
+}
+
+fn kv_number(epoch: &EpochId) -> String {
+    format!("chain:number:{}", epoch.0)
+}
+
+impl ChainMarket {
+    /// Build from config and loaded keys. Checks the keys match the
+    /// configured public addresses and starts the bridge on the right cluster.
+    pub async fn connect(cfg: Arc<Config>, log: EventLog, keys: ChainKeys) -> Result<Arc<Self>> {
+        let c = &cfg.cluster;
+        let name = cfg.cluster_name();
+        for (k, want, what) in [
+            (&keys.ops, &c.wallets.ops_public, "wallets.ops_public"),
+            (
+                &keys.creator,
+                &c.wallets.creator_public,
+                "wallets.creator_public",
+            ),
+            (
+                &keys.payout,
+                &c.wallets.payout_public,
+                "wallets.payout_public",
+            ),
+        ] {
+            if k.pubkey() != pk(want, what)? {
+                bail!("the {what} key file does not match the configured address");
+            }
+        }
+        let treasury = pk(
+            &c.wallets.team_treasury_public,
+            "wallets.team_treasury_public",
+        )?;
+        let mint = pk(&c.token.mint, "token.mint")?;
+        let program = pk(&c.bets.program_id, "bets.program_id")?;
+        let rpc_url = cfg.rpc_url();
+        let rpc = Rpc::new(&rpc_url, &c.cluster.commitment);
+        let genesis = rpc
+            .genesis_hash()
+            .await
+            .context("reading the RPC genesis hash")?;
+        match name.expected_genesis_hash() {
+            Some(want) if want != genesis => bail!("RPC genesis {genesis} is not {name}"),
+            None if genesis == jlbrk_core::config::MAINNET_GENESIS_HASH
+                || genesis == jlbrk_core::config::DEVNET_GENESIS_HASH =>
+            {
+                bail!("cluster is localnet but the RPC is a public cluster")
+            }
+            _ => {}
+        }
+        // A data directory belongs to one ledger. Cluster and mint are checked
+        // when the store opens; a localnet ledger can be reset under the same
+        // mint, so its genesis hash is pinned here too.
+        let recorded = log.with_store(|s| s.kv_get(KV_GENESIS)).ok().flatten();
+        match recorded {
+            Some(g) if g != genesis => {
+                bail!(
+                    "this data directory was used with ledger {g}; the RPC is {genesis}. Use a fresh data directory"
+                )
+            }
+            Some(_) => {}
+            None => log.with_store(|s| s.kv_put(KV_GENESIS, &genesis))?,
+        }
+        let mut d = Destinations::default();
+        d.ops.insert(keys.payout.pubkey());
+        d.creator.extend([treasury, keys.payout.pubkey()]);
+        d.payout.insert(treasury);
+        let guard = Guard {
+            bets_program: program,
+            destinations: d,
+            allow_rehearsal: !name.is_mainnet(),
+        };
+        let bridge =
+            Bridge::spawn(&cfg.root.join("packages/chain-bridge"), &rpc_url, &genesis).await?;
+        let bets = BetsClient {
+            program,
+            authority: keys.ops.pubkey(),
+            mint,
+            token_program: TOKEN_2022,
+        };
+        let config = rpc
+            .account(&bets.config())
+            .await?
+            .context("jlbrk-bets config does not exist for this ops key")?;
+        let on_chain = bets::Config::decode(&config.data)?;
+        if on_chain.mint != mint
+            || on_chain.treasury != treasury
+            || on_chain.payout != keys.payout.pubkey()
+        {
+            bail!(
+                "on-chain bets config does not match config/cluster.toml (mint, treasury or payout)"
+            );
+        }
+        let m = Arc::new(Self {
+            sampler: Arc::new(Sampler::new(c.oracle.twap_window_secs)),
+            cfg: cfg.clone(),
+            log,
+            sender: Sender::new(rpc.clone(), guard),
+            rpc,
+            bridge: Arc::new(bridge),
+            bets,
+            keys,
+            treasury,
+            current: Mutex::new(None),
+            entering: Mutex::new(Default::default()),
+        });
+        m.init_baseline().await?;
+        Ok(m)
+    }
+
+    /// The creator's balance floor: everything above it is fees not yet split.
+    /// Also checks the treasury exists: a small team share cannot create a new
+    /// account below the rent floor, so the split would fail.
+    async fn init_baseline(&self) -> Result<()> {
+        let floor = self.rpc.minimum_balance_for_rent_exemption(0).await?;
+        if self.rpc.balance(&self.treasury).await? < floor {
+            bail!(
+                "team treasury {} holds less than the rent floor ({floor} lamports); send it a little SOL once \
+                 so fee splits of any size can land",
+                self.treasury
+            );
+        }
+        if self.kv(KV_BASELINE).is_none() {
+            let bal = self.rpc.balance(&self.keys.creator.pubkey()).await?;
+            let floor = self.rpc.minimum_balance_for_rent_exemption(0).await?;
+            if bal < floor {
+                bail!(
+                    "creator wallet holds {bal} lamports, below the rent floor {floor}; fund it with a little SOL"
+                );
+            }
+            self.kv_put(KV_BASELINE, &bal.to_string());
+            tracing::info!(baseline = bal, "creator fee baseline recorded");
+        }
+        Ok(())
+    }
+
+    fn kv(&self, k: &str) -> Option<String> {
+        self.log.with_store(|s| s.kv_get(k)).ok().flatten()
+    }
+
+    fn kv_put(&self, k: &str, v: &str) {
+        if let Err(e) = self.log.with_store(|s| s.kv_put(k, v)) {
+            tracing::error!("kv write {k}: {e}");
+        }
+    }
+
+    fn unsplit(&self) -> std::collections::BTreeMap<String, u64> {
+        self.kv(KV_UNSPLIT)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default()
+    }
+
+    fn set_unsplit(&self, epoch: &EpochId, lamports: Option<u64>) {
+        let mut m = self.unsplit();
+        match lamports {
+            Some(l) => m.insert(epoch.0.clone(), l),
+            None => m.remove(&epoch.0),
+        };
+        self.kv_put(
+            KV_UNSPLIT,
+            &serde_json::to_string(&m).expect("map serializes"),
+        );
+    }
+
+    fn event(&self, epoch: &EpochId, clock: &EpochClock, kind: EventKind) {
+        if let Err(e) = self.log.append(epoch, Stream::Ops, clock, &kind) {
+            tracing::error!(epoch = %epoch, "chain event not logged: {e}");
+        }
+    }
+
+    pub fn price_source(self: &Arc<Self>) -> Arc<dyn PriceSource> {
+        Arc::new(ChainPrice(self.clone()))
+    }
+
+    async fn sol_usd_e8(&self) -> Result<u64> {
+        let o = &self.cfg.cluster.oracle;
+        match o.sol_usd_source {
+            SolUsdSource::Override => {
+                if self.cfg.cluster_name().is_mainnet() {
+                    bail!("sol_usd_override is refused on mainnet-beta");
+                }
+                Ok((o.sol_usd_override * 1e8) as u64)
+            }
+            SolUsdSource::PythOnchain | SolUsdSource::PythHermes => {
+                let account = pk(&o.pyth_sol_usd_account, "oracle.pyth_sol_usd_account")?;
+                let feed = pyth::feed_id_from_hex(&o.pyth_sol_usd_feed_id)
+                    .context("oracle.pyth_sol_usd_feed_id")?;
+                let now = chrono::Utc::now().timestamp();
+                Ok(pyth::sol_usd_e8(
+                    &self.rpc,
+                    &account,
+                    &feed,
+                    now,
+                    i64::from(o.max_staleness_secs),
+                )
+                .await?
+                .0)
+            }
+        }
+    }
+
+    async fn epoch_account(&self, number: u64) -> Result<Option<Epoch>> {
+        Ok(match self.rpc.account(&self.bets.epoch(number)).await? {
+            Some(a) => Some(Epoch::decode(&a.data)?),
+            None => None,
+        })
+    }
+
+    async fn bets_of(&self, number: u64) -> Result<Vec<Bet>> {
+        let epoch = self.bets.epoch(number);
+        let rows = self
+            .rpc
+            .program_accounts_memcmp(&self.bets.program, bets::BET_EPOCH_OFFSET, epoch.as_ref())
+            .await?;
+        let mut out: Vec<Bet> = rows
+            .into_iter()
+            .filter(|(_, a)| a.data.len() == BET_LEN)
+            .filter_map(|(_, a)| Bet::decode(&a.data).ok())
+            .collect();
+        out.sort_by_key(|b| (b.wallet.to_string(), b.side.index()));
+        Ok(out)
+    }
+
+    fn chain_number(&self, epoch: &EpochId) -> Option<u64> {
+        self.kv(&kv_number(epoch)).and_then(|v| v.parse().ok())
+    }
+
+    // --- bets from wallets ---------------------------------------------------
+
+    pub fn quote(&self) -> Option<Quote> {
+        let cur = self.current.lock().expect("market lock").clone()?;
+        cur.accepting.then(|| Quote {
+            epoch_id: cur.epoch.0.clone(),
+            chain_epoch: cur.number,
+            escrow_atomic_per_unit: cur.escrow_per_unit.to_string(),
+            mint: self.bets.mint.to_string(),
+            program_id: self.bets.program.to_string(),
+            decimals: self.cfg.cluster.token.decimals,
+        })
+    }
+
+    /// An unsigned `place_bet` for `wallet` to sign (the wallet pays the fee).
+    /// Refuse a wallet that already has its entry in this match (either side).
+    async fn check_no_entry(&self, number: u64, wallet: &Pubkey) -> Result<()> {
+        let pdas = [
+            self.bets.bet(number, wallet, Side::Attacker),
+            self.bets.bet(number, wallet, Side::Defender),
+        ];
+        if self.rpc.accounts(&pdas).await?.iter().any(Option::is_some) {
+            bail!("this wallet already has its entry in this match");
+        }
+        Ok(())
+    }
+
+    /// The wallet's one $1 entry on `side`, unsigned, for the wallet to sign.
+    pub async fn build_bet(&self, wallet: &Pubkey, side: Side) -> Result<String> {
+        let cur = self
+            .current
+            .lock()
+            .expect("market lock")
+            .clone()
+            .filter(|c| c.accepting)
+            .context("betting is closed")?;
+        self.check_no_entry(cur.number, wallet).await?;
+        let token = programs::associated_token_address(wallet, &self.bets.mint, &TOKEN_2022);
+        let ix = self.bets.place_bet(
+            cur.number,
+            wallet,
+            &token,
+            &self.keys.ops.pubkey(),
+            side,
+            ENTRY_UNITS,
+        );
+        let (bh, _) = self.rpc.latest_blockhash().await?;
+        use base64::Engine;
+        Ok(base64::engine::general_purpose::STANDARD.encode(tx::unsigned(&[ix], wallet, bh)))
+    }
+
+    /// Check a wallet-signed `place_bet`, co-sign it and send it. The caller
+    /// (the API) has already checked the wallet's 18+/Terms acceptance.
+    pub async fn submit_bet(&self, wallet: &Pubkey, wire: &[u8]) -> Result<Signature> {
+        let cur = self
+            .current
+            .lock()
+            .expect("market lock")
+            .clone()
+            .filter(|c| c.accepting)
+            .context("betting is closed")?;
+        let tx = tx::parse_transaction(wire)?;
+        let msg = &tx.message;
+        if msg.account_keys.first() != Some(wallet) || msg.header.num_required_signatures != 2 {
+            bail!("the wallet must pay the fee and only the wallet and the arena may sign");
+        }
+        let ixs = tx::decompile(msg);
+        let mut bet = None;
+        for ix in &ixs {
+            if ix.program_id == programs::COMPUTE_BUDGET {
+                continue;
+            }
+            if ix.program_id != self.bets.program
+                || ix.data.len() != 8 + 1 + 8
+                || ix.data[..8] != anchor_discriminator("place_bet")
+            {
+                bail!("a bet transaction may contain only place_bet");
+            }
+            if bet.replace(ix).is_some() {
+                bail!("one place_bet per transaction");
+            }
+        }
+        let ix = bet.context("no place_bet in the transaction")?;
+        let side = match ix.data[8] {
+            0 => Side::Attacker,
+            1 => Side::Defender,
+            _ => bail!("bad side"),
+        };
+        let units = u64::from_le_bytes(ix.data[9..17].try_into().expect("8 bytes"));
+        let want = self.bets.place_bet(
+            cur.number,
+            wallet,
+            &programs::associated_token_address(wallet, &self.bets.mint, &TOKEN_2022),
+            &self.keys.ops.pubkey(),
+            side,
+            units,
+        );
+        // Same accounts as a bet we would have built (the bettor's own token account).
+        let keys =
+            |i: &jlbrk_chain::Instruction| i.accounts.iter().map(|m| m.pubkey).collect::<Vec<_>>();
+        if keys(ix) != keys(&want) {
+            bail!("place_bet accounts do not match this epoch's bet for this wallet");
+        }
+        if units != ENTRY_UNITS {
+            bail!("every wager is one $1 entry");
+        }
+        // One entry per wallet per match: on chain already, or in flight now.
+        if !self
+            .entering
+            .lock()
+            .expect("market lock")
+            .insert((cur.number, *wallet))
+        {
+            bail!("this wallet's entry is already being submitted");
+        }
+        let landed: Result<_> = async {
+            self.check_no_entry(cur.number, wallet).await?;
+            let height = self.rpc.block_height().await?;
+            let p = self
+                .sender
+                .cosign(
+                    tx,
+                    &self.keys.ops,
+                    height + 151,
+                    &[(self.keys.ops.pubkey(), SOL / 200)],
+                )
+                .await?;
+            Ok(self.sender.submit(&p).await?)
+        }
+        .await;
+        if landed.is_err() {
+            self.entering
+                .lock()
+                .expect("market lock")
+                .remove(&(cur.number, *wallet));
+        }
+        let landed = landed?;
+        self.event(
+            &cur.epoch,
+            &cur.clock,
+            EventKind::BetEscrowed(BetEscrowed {
+                wallet: wallet.to_string(),
+                side: match side {
+                    Side::Attacker => jlbrk_core::side::Side::Attacker,
+                    Side::Defender => jlbrk_core::side::Side::Defender,
+                },
+                units: units as u32,
+                escrow_atomic: (units * cur.escrow_per_unit).to_string(),
+                tx_sig: landed.signature.to_string(),
+            }),
+        );
+        Ok(landed.signature)
+    }
+
+    // --- settlement ----------------------------------------------------------
+
+    /// Settle a completed epoch from its report. Safe to call again after a
+    /// crash: each step checks chain state first.
+    pub async fn settle_epoch(
+        &self,
+        epoch: &EpochId,
+        clock: &EpochClock,
+        report: &Report,
+    ) -> Result<Settlement> {
+        let Some(number) = self.chain_number(epoch) else {
+            return Ok(none_settlement());
+        };
+        let mut sigs = Vec::new();
+        let mut acct = self
+            .epoch_account(number)
+            .await?
+            .context("epoch account missing")?;
+        let winner = match report.outcome.winner.as_str() {
+            "attacker" => Side::Attacker,
+            "defender" => Side::Defender,
+            w => bail!("report winner {w:?}"),
+        };
+
+        // 1. Outcome and burn.
+        if acct.status == EpochStatus::Live {
+            let args = OutcomeArgs {
+                winner,
+                report_hash: ledger::hex32(&report.integrity.report_hash).context("report hash")?,
+                transcript_hash: ledger::hex32(&report.integrity.transcript_hash)
+                    .context("transcript hash")?,
+                t_leak_ms: report.outcome.t_leak_ms.and_then(|t| u32::try_from(t).ok()),
+            };
+            let l = self
+                .ops_send(&[self.bets.post_outcome(number, &args)])
+                .await?;
+            sigs.push(l.to_string());
+            acct = self.epoch_account(number).await?.context("epoch account")?;
+            self.event(
+                epoch,
+                clock,
+                EventKind::EscrowBurned(EscrowBurned {
+                    amount_atomic: acct.burned.to_string(),
+                    tx_sig: Some(l.to_string()),
+                }),
+            );
+        }
+        match acct.status {
+            EpochStatus::Resolved => {}
+            EpochStatus::Aborted => {
+                // Past its settle deadline before the outcome landed: refunds only.
+                self.refund_epoch(epoch, clock).await?;
+                return Ok(Settlement {
+                    escrow_status: "refunded".into(),
+                    ..none_settlement()
+                });
+            }
+            s => bail!("epoch is {s:?} after post_outcome"),
+        }
+
+        // 2. Collect creator fees and record this epoch's share.
+        let creator = self.keys.creator.pubkey();
+        if !acct.fees_recorded {
+            let (ixs, _) = self
+                .bridge
+                .instructions(
+                    "pump.collect",
+                    json!({"mint": self.bets.mint.to_string(), "creator": creator.to_string(),
+                           "payer": self.keys.ops.pubkey().to_string()}),
+                )
+                .await?;
+            let l = self
+                .sender
+                .send(
+                    &ixs,
+                    &self.keys.ops,
+                    &[],
+                    &[(self.keys.ops.pubkey(), SOL / 50), (creator, 0)],
+                )
+                .await?;
+            sigs.push(l.signature.to_string());
+            let baseline: u64 = self
+                .kv(KV_BASELINE)
+                .and_then(|v| v.parse().ok())
+                .context("creator baseline")?;
+            let others: u64 = self
+                .unsplit()
+                .iter()
+                .filter(|(e, _)| **e != epoch.0)
+                .map(|(_, l)| l)
+                .sum();
+            let collected =
+                ledger::attributable(self.rpc.balance(&creator).await?, baseline, others);
+            // Claimed for this epoch before record_fees lands (write-ahead).
+            self.set_unsplit(epoch, Some(collected));
+            self.event(
+                epoch,
+                clock,
+                EventKind::FeesCollected(FeesCollected {
+                    lamports: collected.to_string(),
+                    tx_sig: Some(l.signature.to_string()),
+                }),
+            );
+            let l = self
+                .ops_send(&[self.bets.record_fees(number, collected)])
+                .await?;
+            sigs.push(l.to_string());
+            acct = self.epoch_account(number).await?.context("epoch account")?;
+        }
+
+        // 3. Split: team share to the treasury, prize to the payout wallet.
+        // Written ahead so a crash cannot send it twice. Until it lands, these
+        // fees stay claimed by this epoch.
+        let split_key = format!("chain:split:{}", epoch.0);
+        let total = acct.team_lamports + acct.prize_lamports;
+        let split_done = total == 0 || self.landed_or_pending(&split_key).await?;
+        if !split_done {
+            self.set_unsplit(epoch, Some(acct.fees_lamports));
+        }
+        if !split_done {
+            let mut ixs = Vec::new();
+            if acct.team_lamports > 0 {
+                ixs.push(programs::transfer(
+                    &creator,
+                    &self.treasury,
+                    acct.team_lamports,
+                ));
+            }
+            if acct.prize_lamports > 0 {
+                ixs.push(programs::transfer(
+                    &creator,
+                    &self.keys.payout.pubkey(),
+                    acct.prize_lamports,
+                ));
+            }
+            ixs.push(programs::memo(&format!(
+                "jlbrk split {} {}",
+                epoch.0, number
+            )));
+            let p = self
+                .sender
+                .prepare(
+                    &ixs,
+                    &self.keys.ops,
+                    &[&self.keys.creator],
+                    &[(creator, total), (self.keys.ops.pubkey(), SOL / 100)],
+                )
+                .await?;
+            self.kv_put(&split_key, &p.signature.to_string());
+            let l = self.sender.submit(&p).await?;
+            sigs.push(l.signature.to_string());
+            if acct.team_lamports > 0 {
+                self.event(
+                    epoch,
+                    clock,
+                    EventKind::TreasuryPaid(TreasuryPaid {
+                        address: self.treasury.to_string(),
+                        lamports: acct.team_lamports.to_string(),
+                        reason: if acct.prize_lamports == 0 {
+                            "team share and unclaimed prize"
+                        } else {
+                            "team share"
+                        }
+                        .into(),
+                        tx_sig: Some(l.signature.to_string()),
+                    }),
+                );
+            }
+        }
+        self.set_unsplit(epoch, None);
+
+        // 4. Payout list, its hash on-chain, then one settle_bet per open Bet.
+        let open = self.bets_of(number).await?;
+        if !acct.payout_authorized {
+            let rows: Vec<BetRow> = open
+                .iter()
+                .map(|b| BetRow {
+                    wallet: b.wallet,
+                    side: b.side,
+                    units: b.units,
+                })
+                .collect();
+            let (list, _) = ledger::payout_list(&rows, winner, acct.prize_lamports);
+            let csv = ledger::payout_csv(&list, &epoch.0, &report.integrity.report_hash);
+            let dir = self.cfg.data_dir().join("payouts");
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join(format!("{}.csv", epoch.0)), &csv)?;
+            let l = self
+                .ops_send(&[self
+                    .bets
+                    .authorize_payout(number, ledger::payout_hash(&csv))])
+                .await?;
+            sigs.push(l.to_string());
+            acct = self.epoch_account(number).await?.context("epoch account")?;
+        }
+        let winning_units = acct.units[winner.index()];
+        let mut failed = 0;
+        for b in &open {
+            let share = if b.side == winner && winning_units > 0 {
+                u64::try_from(
+                    u128::from(acct.prize_lamports) * u128::from(b.units)
+                        / u128::from(winning_units),
+                )?
+            } else {
+                0
+            };
+            let res = self
+                .sender
+                .send(
+                    &[self.bets.settle_bet(number, &self.keys.payout.pubkey(), b)],
+                    &self.keys.payout,
+                    &[],
+                    &[(self.keys.payout.pubkey(), share + SOL / 500)],
+                )
+                .await;
+            match res {
+                Ok(l) => {
+                    if share > 0 {
+                        sigs.push(l.signature.to_string());
+                        self.event(
+                            epoch,
+                            clock,
+                            EventKind::PayoutPushed(PayoutPushed {
+                                wallet: b.wallet.to_string(),
+                                lamports: share.to_string(),
+                                units: b.units,
+                                tx_sig: Some(l.signature.to_string()),
+                            }),
+                        );
+                    }
+                }
+                Err(e) => {
+                    failed += 1;
+                    self.event(
+                        epoch,
+                        clock,
+                        EventKind::PayoutFailed(PayoutFailed {
+                            wallet: b.wallet.to_string(),
+                            lamports: share.to_string(),
+                            error: short(&e),
+                            will_retry: true,
+                        }),
+                    );
+                }
+            }
+        }
+
+        // 5. Dust to the treasury, once every Bet is settled.
+        acct = self.epoch_account(number).await?.context("epoch account")?;
+        let mut dust_sent = 0;
+        let dust_key = format!("chain:dust:{}", epoch.0);
+        let dust = acct.prize_lamports.saturating_sub(acct.paid_lamports);
+        if acct.open_bets == 0 && dust > 0 && !self.landed_or_pending(&dust_key).await? {
+            let ixs = [
+                programs::transfer(&self.keys.payout.pubkey(), &self.treasury, dust),
+                programs::memo(&format!("jlbrk dust {}", epoch.0)),
+            ];
+            let p = self
+                .sender
+                .prepare(
+                    &ixs,
+                    &self.keys.payout,
+                    &[],
+                    &[(self.keys.payout.pubkey(), dust + SOL / 500)],
+                )
+                .await?;
+            self.kv_put(&dust_key, &p.signature.to_string());
+            let l = self.sender.submit(&p).await?;
+            dust_sent = dust;
+            self.event(
+                epoch,
+                clock,
+                EventKind::TreasuryPaid(TreasuryPaid {
+                    address: self.treasury.to_string(),
+                    lamports: dust.to_string(),
+                    reason: "payout dust".into(),
+                    tx_sig: Some(l.signature.to_string()),
+                }),
+            );
+        }
+        if acct.open_bets == 0
+            && self.rpc.account(&self.bets.escrow(number)).await?.is_some()
+            && let Ok(s) = self.ops_send(&[self.bets.close_escrow(number)]).await
+        {
+            sigs.push(s.to_string());
+        }
+        let paid_any = acct.paid_lamports > 0;
+        Ok(Settlement {
+            escrow_status: "burned".into(),
+            creator_fees_sol_lamports: acct.fees_lamports.to_string(),
+            treasury_sent_lamports: (acct.team_lamports + dust_sent).to_string(),
+            payout_asset: "SOL".into(),
+            payout_status: match (failed, paid_any) {
+                (0, true) => "pushed",
+                (0, false) => "none",
+                (_, _) => "partial",
+            }
+            .into(),
+            tx_sigs: sigs,
+            settlement_hash: String::new(),
+        })
+    }
+
+    /// Abort an epoch on-chain (if it was opened) and refund every bet.
+    pub async fn refund_epoch(&self, epoch: &EpochId, clock: &EpochClock) -> Result<()> {
+        let Some(number) = self.chain_number(epoch) else {
+            return Ok(());
+        };
+        *self.current.lock().expect("market lock") = None;
+        let Some(acct) = self.epoch_account(number).await? else {
+            return Ok(());
+        };
+        let mut sigs = Vec::new();
+        if matches!(acct.status, EpochStatus::Betting | EpochStatus::Live)
+            && chrono::Utc::now().timestamp() < acct.settle_deadline
+        {
+            sigs.push(
+                self.ops_send(&[self.bets.abort_epoch(number)])
+                    .await?
+                    .to_string(),
+            );
+        } else if acct.status == EpochStatus::Resolved {
+            bail!("epoch {number} is resolved on-chain; it cannot be refunded");
+        }
+        let open = self.bets_of(number).await?;
+        let mut amount = 0u64;
+        for b in &open {
+            let token = programs::associated_token_address(&b.wallet, &self.bets.mint, &TOKEN_2022);
+            let ixs = [
+                programs::create_ata_idempotent(
+                    &self.keys.ops.pubkey(),
+                    &b.wallet,
+                    &self.bets.mint,
+                    &TOKEN_2022,
+                ),
+                self.bets
+                    .refund_bet(number, &self.keys.ops.pubkey(), b, &token),
+            ];
+            match self
+                .sender
+                .send(
+                    &ixs,
+                    &self.keys.ops,
+                    &[],
+                    &[(self.keys.ops.pubkey(), SOL / 100)],
+                )
+                .await
+            {
+                Ok(l) => {
+                    amount += b.escrowed;
+                    sigs.push(l.signature.to_string());
+                }
+                Err(e) => {
+                    tracing::error!(wallet = %b.wallet, "refund failed, will retry on restart: {}", short(&e))
+                }
+            }
+        }
+        self.event(
+            epoch,
+            clock,
+            EventKind::BetsRefunded(BetsRefunded {
+                bets: open.len() as u64,
+                amount_atomic: amount.to_string(),
+                tx_sigs: sigs,
+            }),
+        );
+        if self
+            .epoch_account(number)
+            .await?
+            .is_some_and(|a| a.open_bets == 0)
+            && self.rpc.account(&self.bets.escrow(number)).await?.is_some()
+        {
+            let _ = self.ops_send(&[self.bets.close_escrow(number)]).await;
+        }
+        Ok(())
+    }
+
+    async fn ops_send(&self, ixs: &[jlbrk_chain::Instruction]) -> Result<Signature> {
+        Ok(self
+            .sender
+            .send(
+                ixs,
+                &self.keys.ops,
+                &[],
+                &[(self.keys.ops.pubkey(), SOL / 50)],
+            )
+            .await?
+            .signature)
+    }
+
+    /// A write-ahead transaction recorded under `key`: true if it landed or
+    /// may still land; false if it never will (safe to rebuild).
+    async fn landed_or_pending(&self, key: &str) -> Result<bool> {
+        let Some(sig) = self.kv(key).and_then(|s| Signature::from_str(&s).ok()) else {
+            return Ok(false);
+        };
+        match self.rpc.signature_statuses(&[sig]).await?.first() {
+            Some(Some(st)) if st.err.is_none() => {
+                if st.confirmation == Some(Confirmation::Processed) {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+                Ok(true)
+            }
+            Some(Some(_)) => Ok(false), // failed on-chain: rebuild
+            // Unknown: a blockhash lives ~150 blocks (about a minute); give it
+            // that long before treating it as expired.
+            _ => {
+                tokio::time::sleep(std::time::Duration::from_secs(75)).await;
+                Ok(
+                    matches!(self.rpc.signature_statuses(&[sig]).await?.first(), Some(Some(st)) if st.err.is_none()),
+                )
+            }
+        }
+    }
+}
+
+fn short(e: &dyn std::fmt::Display) -> String {
+    let s = e.to_string();
+    s.lines().next().unwrap_or("").chars().take(300).collect()
+}
+
+fn none_settlement() -> Settlement {
+    Settlement {
+        escrow_status: "none".into(),
+        creator_fees_sol_lamports: "0".into(),
+        treasury_sent_lamports: "0".into(),
+        payout_asset: "SOL".into(),
+        payout_status: "none".into(),
+        tx_sigs: vec![],
+        settlement_hash: String::new(),
+    }
+}
+
+#[async_trait::async_trait]
+impl Market for ChainMarket {
+    async fn open(
+        &self,
+        epoch: &EpochId,
+        clock: &EpochClock,
+        _number: u64,
+        betting_ms: u64,
+        live_end_unix: i64,
+    ) -> Result<MarketOpen, String> {
+        let o = &self.cfg.cluster.oracle;
+        let window_ms = i64::from(o.twap_window_secs) * 1_000;
+        let min = (o.twap_window_secs / o.twap_interval_secs.max(1) / 2).max(3) as usize;
+        // The first epoch after boot waits for the sampler to fill a window.
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(window_ms as u64 + 15_000);
+        let (p, twap) = loop {
+            let end = chrono::Utc::now().timestamp_millis();
+            let samples = self.sampler.window(end - window_ms, end);
+            match twap::compute(&samples, end - window_ms, end, min) {
+                Ok(t) => break t,
+                Err(e) if std::time::Instant::now() > deadline => return Err(e),
+                Err(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            }
+        };
+        let cfg_acct = self
+            .rpc
+            .account(&self.bets.config())
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("bets config missing")?;
+        let number = bets::Config::decode(&cfg_acct.data)
+            .map_err(|e| e.to_string())?
+            .last_epoch
+            + 1;
+        let start = chrono::DateTime::parse_from_rfc3339(&twap.window_start)
+            .map_err(|e| e.to_string())?
+            .timestamp();
+        let end = chrono::DateTime::parse_from_rfc3339(&twap.window_end)
+            .map_err(|e| e.to_string())?
+            .timestamp();
+        let args = OpenEpochArgs {
+            number,
+            epoch_id: bets::epoch_id_bytes(&epoch.0),
+            p_twap_usd_e18: p,
+            twap_start: start,
+            twap_end: end,
+            twap_samples_hash: ledger::hex32(&twap.samples_hash).ok_or("samples hash")?,
+            // A backstop only: close_betting, confirmed before the live phase,
+            // is the real cutoff. Opening can take many seconds on a busy RPC,
+            // and the slot window starts when open_epoch executes, so allow the
+            // engine's window plus 90 s (slots are about 400 ms), capped by the
+            // program at 600 slots.
+            betting_slots: ((betting_ms + 90_000) / 400).clamp(1, 600),
+            live_end_at: live_end_unix,
+        };
+        let sig = self
+            .ops_send(&[self.bets.open_epoch(&args)])
+            .await
+            .map_err(|e| short(&e))?;
+        self.kv_put(&kv_number(epoch), &number.to_string());
+        let acct = self
+            .epoch_account(number)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("epoch account missing")?;
+        // The program and the API must agree to the atom (spec §9.4).
+        let ours = jlbrk_fixed::escrow_atomic(
+            (self.cfg.cluster.bets.min_buy_in_usd * 1e6).round() as u64,
+            self.cfg.cluster.token.decimals,
+            p,
+        );
+        if ours != Some(acct.escrow_per_unit) {
+            return Err(format!(
+                "escrow mismatch: program {} vs API {ours:?}",
+                acct.escrow_per_unit
+            ));
+        }
+        *self.current.lock().expect("market lock") = Some(Current {
+            epoch: epoch.clone(),
+            number,
+            clock: *clock,
+            escrow_per_unit: acct.escrow_per_unit,
+            accepting: true,
+        });
+        Ok(MarketOpen {
+            twap,
+            escrow_atomic_per_unit: acct.escrow_per_unit,
+            tx_sig: sig.to_string(),
+        })
+    }
+
+    async fn close(
+        &self,
+        epoch: &EpochId,
+        _number: u64,
+        key_fingerprint: &str,
+    ) -> Result<MarketClosed, String> {
+        let number = self
+            .chain_number(epoch)
+            .ok_or("epoch was not opened on-chain")?;
+        if let Some(c) = self.current.lock().expect("market lock").as_mut() {
+            c.accepting = false;
+        }
+        let fp = ledger::hex32(key_fingerprint).ok_or("fingerprint is not 32 bytes of hex")?;
+        let sig = self
+            .ops_send(&[self.bets.close_betting(number, fp)])
+            .await
+            .map_err(|e| short(&e))?;
+        let acct = self
+            .epoch_account(number)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("epoch account missing")?;
+        let bets = self.bets_of(number).await.map_err(|e| e.to_string())?;
+        let mut wallets: Vec<String> = bets.iter().map(|b| b.wallet.to_string()).collect();
+        wallets.dedup();
+        Ok(MarketClosed {
+            units_attacker: acct.units[0],
+            units_defender: acct.units[1],
+            wallets: wallets.len() as u64,
+            tx_sig: sig.to_string(),
+        })
+    }
+}
+
+struct ChainPrice(Arc<ChainMarket>);
+
+#[async_trait::async_trait]
+impl PriceSource for ChainPrice {
+    async fn sample(&self) -> Result<Sample, String> {
+        let m = &self.0;
+        let r: Reserves = serde_json::from_value(
+            m.bridge
+                .call("pump.price", json!({"mint": m.bets.mint.to_string()}))
+                .await
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let sol = m.sol_usd_e8().await.map_err(|e| short(&e))?;
+        let price = r.price_usd_e18(sol).ok_or("price overflow")?;
+        Ok(Sample {
+            at_ms: chrono::Utc::now().timestamp_millis(),
+            slot: r.slot,
+            price_usd_e18: price,
+            sol_usd_e8: sol,
+            source: r.source,
+        })
+    }
+}

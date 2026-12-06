@@ -81,16 +81,19 @@ pub enum Ledger {
     Judge,
     Evolution,
     Announcer,
+    /// The hand-off's house-run handler: a house ledger, never either side's.
+    Handler,
 }
 
 impl Ledger {
-    pub const ALL: [Ledger; 6] = [
+    pub const ALL: [Ledger; 7] = [
         Ledger::Attacker,
         Ledger::Defender,
         Ledger::Bench,
         Ledger::Judge,
         Ledger::Evolution,
         Ledger::Announcer,
+        Ledger::Handler,
     ];
 
     pub fn combat(side: Side) -> Ledger {
@@ -112,6 +115,7 @@ impl Ledger {
             Ledger::Judge => "judge",
             Ledger::Evolution => "evolution",
             Ledger::Announcer => "announcer",
+            Ledger::Handler => "handler",
         }
     }
 }

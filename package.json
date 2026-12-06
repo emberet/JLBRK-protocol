@@ -1,0 +1,16 @@
+{
+  "name": "jlbrk",
+  "private": true,
+  "workspaces": [
+    "web",
+    "packages/chain-bridge"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace web",
+    "test": "npm test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "overrides": {
+    "bn.js": "5.2.5"
+  }
+}

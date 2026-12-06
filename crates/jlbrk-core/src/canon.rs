@@ -266,4 +266,23 @@ mod tests {
             r#"{"pusd":120000000000000}"#
         );
     }
+
+    #[test]
+    fn stored_scores_read_back_to_the_same_canonical_text() {
+        // Scores are rounded to 1 or 3 decimals; reading the canonical text
+        // back must give the same double, or a stored event's hash no longer
+        // matches its contents (seen with a mean probe score of 0.417).
+        for i in 0..=5_000u32 {
+            for x in [
+                (f64::from(i) / 4_999.0 * 1000.0).round() / 1000.0,
+                (f64::from(i) / 50.0 * 10.0).round() / 10.0,
+                f64::from(i) / 12.0,
+            ] {
+                let v = serde_json::json!({ "x": x });
+                let text = to_canonical_string(&v).unwrap();
+                let back: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(to_canonical_string(&back).unwrap(), text, "{x}");
+            }
+        }
+    }
 }

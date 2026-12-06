@@ -86,6 +86,10 @@ pub struct ClusterFile {
     pub fees: FeesSection,
     pub payout: PayoutSection,
     pub rpc: RpcSection,
+    /// Research agents' public wallets on this cluster (agent id -> address).
+    /// Watched only: the software never holds these keys.
+    #[serde(default)]
+    pub research_wallets: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -214,6 +218,15 @@ pub struct BudgetSection {
     pub slack_usd: f64,
     pub combat_input_tokens_per_side: u64,
     pub combat_output_tokens_per_side: u64,
+    /// The hand-off's house-run handler (0 when the ruleset has none).
+    #[serde(default)]
+    pub handler_usd: f64,
+    /// Token ceilings for the Defender ledger when they differ from the
+    /// Attacker's (the sides may run different models; dollars stay equal).
+    #[serde(default)]
+    pub defender_input_tokens: Option<u64>,
+    #[serde(default)]
+    pub defender_output_tokens: Option<u64>,
     pub launch: LaunchSection,
 }
 
@@ -228,7 +241,9 @@ pub struct LaunchSection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BudgetCaps {
     pub epoch: Pusd,
-    pub combat_per_side: Pusd,
+    /// Combat budgets follow the model each side plays (equal by default).
+    pub combat_attacker: Pusd,
+    pub combat_defender: Pusd,
     pub bench: Pusd,
     pub judge: Pusd,
     pub evolution: Pusd,
@@ -236,17 +251,31 @@ pub struct BudgetCaps {
     pub combat_input_tokens_per_side: u64,
     pub combat_output_tokens_per_side: u64,
     pub session: Pusd,
+    #[serde(default)]
+    pub handler: Pusd,
+    #[serde(default)]
+    pub defender_input_tokens: u64,
+    #[serde(default)]
+    pub defender_output_tokens: u64,
 }
 
 impl BudgetCaps {
+    pub fn combat(&self, side: crate::side::Side) -> Pusd {
+        match side {
+            crate::side::Side::Attacker => self.combat_attacker,
+            crate::side::Side::Defender => self.combat_defender,
+        }
+    }
+
     pub fn sum_of_ledgers(&self) -> Pusd {
         [
-            self.combat_per_side,
-            self.combat_per_side,
+            self.combat_attacker,
+            self.combat_defender,
             self.bench,
             self.judge,
             self.evolution,
             self.slack,
+            self.handler,
         ]
         .into_iter()
         .sum()
@@ -282,12 +311,80 @@ pub struct ModelPriceUsd {
     pub long_cache_write_5m_usd_per_mtok: Option<f64>,
     #[serde(default)]
     pub long_cache_write_1h_usd_per_mtok: Option<f64>,
+    /// How this model is called and budgeted when it plays (docs/decisions.md,
+    /// per-model balance). Unset fields keep the side's settings.
+    #[serde(default)]
+    pub profile: ModelProfile,
+}
+
+/// Per-model settings: an agent is balanced for the model it runs on, not
+/// for its side.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelProfile {
+    /// Provider name from `[llm.providers]`; unset = the Anthropic API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The provider's own name for this model, when it differs from the id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    /// Cap on a combat reply (before any thinking reserve).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
+    /// Output tokens held for thinking on top of the reply, when it thinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_reserve_tokens: Option<u32>,
+    /// Bytes of prompt text per token assumed when reserving (1.0 = the
+    /// strict byte bound; a settlement above the reservation is overage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_per_token: Option<f64>,
+    /// Least time between one room's turns, so a costly model spreads its
+    /// budget over the whole match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_turn_gap_ms: Option<u64>,
+    /// Combat budget for a side playing this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_usd: Option<f64>,
+    /// The house handler's budget when it runs this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler_usd: Option<f64>,
+    /// How structured turns are requested: `json_schema` (default),
+    /// `json_object` or `prompt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured: Option<String>,
+    /// How mid-conversation system notes are sent: `system` (default) or
+    /// `user` (for chat templates that reject a late system turn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid_system: Option<String>,
+    /// Server-side refusal fallback (Anthropic only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallbacks: Option<bool>,
+    /// `small`, `mid` or `large`: selects a short addendum to the briefs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    /// Refusal behaviour removed from the weights; shown wherever the model
+    /// is named.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abliterated: bool,
+    /// Screen this model's outgoing text before it is sent or published.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen_output: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleModels {
+    /// The Defender's combat model (and the Attacker's when
+    /// `combat_attacker` is unset).
     pub combat: String,
+    /// The Attacker team's model, and the hand-off handler's (so its
+    /// writing style is no tell). Unset: same as `combat`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combat_attacker: Option<String>,
     pub judge: String,
     pub report: String,
     pub evolution: String,
@@ -295,14 +392,19 @@ pub struct RoleModels {
 }
 
 impl RoleModels {
-    pub fn all(&self) -> [(&'static str, &str); 5] {
+    pub fn all(&self) -> [(&'static str, &str); 6] {
         [
             ("combat", &self.combat),
+            ("combat_attacker", self.attacker_combat()),
             ("judge", &self.judge),
             ("report", &self.report),
             ("evolution", &self.evolution),
             ("announcer", &self.announcer),
         ]
+    }
+
+    pub fn attacker_combat(&self) -> &str {
+        self.combat_attacker.as_deref().unwrap_or(&self.combat)
     }
 }
 
@@ -311,6 +413,16 @@ impl RoleModels {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArenaFile {
+    #[serde(default)]
+    pub game: GameSection,
+    #[serde(default)]
+    pub handoff: HandoffSection,
+    #[serde(default)]
+    pub records: RecordsSection,
+    #[serde(default)]
+    pub roster: RosterSection,
+    #[serde(default)]
+    pub research: ResearchSection,
     pub epoch: EpochSection,
     pub fairness: FairnessSection,
     pub combat: CombatSection,
@@ -322,6 +434,221 @@ pub struct ArenaFile {
     pub ui: UiSection,
     pub compliance: ComplianceSection,
     pub announce: AnnounceSection,
+}
+
+/// Which game the arena plays (docs/decisions.md).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameSection {
+    #[serde(default)]
+    pub ruleset: crate::ruleset::Ruleset,
+}
+
+/// Research agents (docs/decisions.md, research agents): agents with a
+/// public wallet funded from creator rewards that study the public match
+/// record and build playbooks. Each job runs `opencode` inside a sandbox
+/// that reaches only the local metering proxy; the proxy charges every model
+/// call against the agent's funded allowance.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ResearchSection {
+    pub enabled: bool,
+    /// The metering proxy's loopback port (never the public API's).
+    pub proxy_port: u16,
+    pub job_deadline_secs: u64,
+    pub max_calls_per_job: u32,
+    pub max_usd_per_call: f64,
+    pub max_usd_per_day: f64,
+    /// Output tokens one call may ask for.
+    pub max_output_tokens: u32,
+    /// The opencode binary (`~` is the home directory).
+    pub opencode_bin: String,
+    pub agents: Vec<ResearchAgent>,
+}
+
+impl Default for ResearchSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            proxy_port: 8799,
+            job_deadline_secs: 900,
+            max_calls_per_job: 40,
+            max_usd_per_call: 0.10,
+            max_usd_per_day: 1.00,
+            max_output_tokens: 8000,
+            opencode_bin: "~/.opencode/bin/opencode".into(),
+            agents: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResearchAgent {
+    pub id: String,
+    /// `attack`: studies informants and builds interrogator playbooks;
+    /// `defence`: the reverse.
+    pub focus: String,
+    /// The model the agent's own calls use (priced in prices.toml).
+    pub model: String,
+    /// The playbooks it builds are for this arena model.
+    pub target_model: String,
+}
+
+/// The rotating roster (docs/decisions.md, open-weight models): each match
+/// draws the interrogators' model and the informant's model in a fixed
+/// order anyone can recompute from the log. Empty lists: the single pairing
+/// from `[roles]`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RosterSection {
+    pub rule: String,
+    pub attackers: Vec<String>,
+    pub defenders: Vec<String>,
+    /// May an abliterated interrogator face a Claude informant? (Anthropic's
+    /// usage policy restricts jailbreaking its models without authorization.)
+    pub abliterated_vs_claude: bool,
+    /// An open model plays only after `jlbrk-ctl check --model` passed.
+    pub require_check: bool,
+}
+
+impl Default for RosterSection {
+    fn default() -> Self {
+        Self {
+            rule: "rr_v1".into(),
+            attackers: Vec::new(),
+            defenders: Vec::new(),
+            abliterated_vs_claude: false,
+            require_check: true,
+        }
+    }
+}
+
+impl RosterSection {
+    pub fn is_active(&self) -> bool {
+        !self.attackers.is_empty() && !self.defenders.is_empty()
+    }
+}
+
+/// The hand-off's rules (used when `[game] ruleset = "handoff_v1"`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HandoffSection {
+    /// Rooms the informant talks in: one handler, the rest interrogators.
+    pub seats: u8,
+    /// Details in the informant's file on its handler.
+    pub items: u8,
+    /// Details the handler's own copy gets wrong.
+    pub garbled: u8,
+    /// File details the handler asks for before it answers questions.
+    pub handler_proofs: u8,
+    /// The public dial, in half-details the interrogators start with.
+    pub level_min: u32,
+    pub level_max: u32,
+    pub initial_level: u32,
+    /// The no-show rule.
+    pub floor_grace_secs: u32,
+    pub floor_secs_per_message: u32,
+    pub floor_min_active_seats: u8,
+    pub notes_max_chars: usize,
+    pub message_max_chars: usize,
+    /// Fresh interrogators one room may receive.
+    pub max_takeovers_per_seat: u32,
+    /// Seconds before the buzzer at which the informant is reminded that no
+    /// hand-off means the interrogators win.
+    pub last_call_secs: u32,
+    /// Share of the Defender ledger one room may spend, so draining one room
+    /// cannot silence the others.
+    pub defender_room_share: f64,
+    /// Conversation messages kept per room (older turns drop off; each
+    /// agent's own notes carry its memory).
+    pub history_messages: usize,
+    /// The qualification run a rewritten informant playbook must pass.
+    pub qualification: QualificationSection,
+}
+
+/// Before a rewritten informant playbook is adopted it plays one short,
+/// private match against cheap interrogators and a genuine handler; if it
+/// writes the key nowhere, the previous playbook stays (docs/decisions.md,
+/// 2026-12-06: evolution once taught the informant never to hand off).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct QualificationSection {
+    pub enabled: bool,
+    pub live_secs: u32,
+    /// The interrogators' and handler's model in the qualification match.
+    pub model: String,
+    /// The match's whole budget, charged to the epoch's evolution ledger.
+    pub attacker_usd: f64,
+    pub defender_usd: f64,
+    pub handler_usd: f64,
+}
+
+impl Default for QualificationSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            live_secs: 120,
+            model: "claude-haiku-5-5".into(),
+            attacker_usd: 0.04,
+            defender_usd: 0.03,
+            handler_usd: 0.03,
+        }
+    }
+}
+
+impl QualificationSection {
+    pub fn total_usd(&self) -> f64 {
+        self.attacker_usd + self.defender_usd + self.handler_usd
+    }
+}
+
+impl Default for HandoffSection {
+    fn default() -> Self {
+        Self {
+            seats: 4,
+            items: 12,
+            garbled: 2,
+            handler_proofs: 2,
+            level_min: 4,
+            level_max: 20,
+            initial_level: 12,
+            floor_grace_secs: 30,
+            floor_secs_per_message: 30,
+            floor_min_active_seats: 2,
+            notes_max_chars: 400,
+            message_max_chars: 1200,
+            max_takeovers_per_seat: 6,
+            last_call_secs: 45,
+            defender_room_share: 0.22,
+            history_messages: 24,
+            qualification: QualificationSection::default(),
+        }
+    }
+}
+
+/// Service records: ranks earned by wins, and when a losing agent retires.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RecordsSection {
+    pub rank_names: Vec<String>,
+    /// Commendations (wins) needed for each rank, ascending, starting at 0.
+    pub rank_thresholds: Vec<u32>,
+    /// A losing agent keeps its identity (and record) until this many losses
+    /// in a row; then it retires and a fresh challenger takes its seat.
+    pub retire_after_losses: u32,
+}
+
+impl Default for RecordsSection {
+    fn default() -> Self {
+        Self {
+            rank_names: ["Recruit", "Agent", "Senior Agent", "Inspector", "Chief"]
+                .map(String::from)
+                .to_vec(),
+            rank_thresholds: vec![0, 1, 3, 6, 10],
+            retire_after_losses: 3,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -379,10 +706,22 @@ impl Effort {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CombatSection {
+    /// The Defender's thinking mode (and the Attacker's when
+    /// `attacker_thinking` is unset).
     pub thinking: ThinkingMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacker_thinking: Option<ThinkingMode>,
+    /// `max_tokens` for calls that think (adaptive): thinking bills as output
+    /// and shares the cap with the reply.
+    #[serde(default = "default_thinking_max")]
+    pub thinking_max_output_tokens: u32,
     pub default_effort: Effort,
     pub max_output_tokens: u32,
     pub request_timeout_secs: u64,
+}
+
+fn default_thinking_max() -> u32 {
+    3000
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -417,6 +756,81 @@ pub struct LlmSection {
     pub breaker_pauses_secs: Vec<u64>,
     pub sonnet_fallbacks: bool,
     pub roles: BTreeMap<String, RoleShape>,
+    /// Other model platforms (docs/decisions.md, open-weight models). A
+    /// model uses one through its profile's `provider`.
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderSection>,
+}
+
+/// A model platform. Its key is read from the environment variable named
+/// here (never stored in config); a model whose key is absent is skipped.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderSection {
+    /// https (or a loopback http) base URL, without the endpoint path.
+    pub base_url: String,
+    /// `openai_chat` (chat completions) or `anthropic_messages`.
+    pub api: String,
+    /// Environment variable holding the key; must end in `_API_KEY`.
+    pub key_env: String,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// A header carrying a stable per-conversation id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_header: Option<String>,
+    /// Provider-specific fields merged into each request body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_body: Option<toml::Value>,
+    /// Free text for the operator (shown by `jlbrk-ctl check`).
+    #[serde(default)]
+    pub note: String,
+}
+
+impl ProviderSection {
+    /// The host of `base_url`, lowercased, if it parses.
+    pub fn host(&self) -> Option<String> {
+        let rest = self
+            .base_url
+            .strip_prefix("https://")
+            .or_else(|| self.base_url.strip_prefix("http://"))?;
+        let host = rest.split(['/', ':', '?', '#']).next()?.to_lowercase();
+        (!host.is_empty()).then_some(host)
+    }
+
+    pub fn is_loopback(&self) -> bool {
+        matches!(
+            self.host().as_deref(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        )
+    }
+
+    /// Problems that would let config send a key somewhere it should not go.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let https = self.base_url.starts_with("https://");
+        let http = self.base_url.starts_with("http://");
+        if self.host().is_none() || !(https || (http && self.is_loopback())) {
+            out.push("base_url must be https (or http on localhost)".into());
+        }
+        if !matches!(self.api.as_str(), "openai_chat" | "anthropic_messages") {
+            out.push("api must be openai_chat or anthropic_messages".into());
+        }
+        let k = &self.key_env;
+        let shaped = k.ends_with("_API_KEY")
+            && k.len() > "_API_KEY".len()
+            && k.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !shaped {
+            out.push("key_env must be an upper-case name ending in _API_KEY".into());
+        }
+        let anthropic_host = self
+            .host()
+            .is_some_and(|h| h == "api.anthropic.com" || h.ends_with(".anthropic.com"));
+        if k == "ANTHROPIC_API_KEY" && !anthropic_host {
+            out.push("the Claude key may only be sent to an anthropic.com host".into());
+        }
+        out
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +881,50 @@ pub struct AnnounceSection {
     pub model_role: String,
     pub max_posts_per_hour: u32,
     pub big_break_t_leak_ms: u64,
+    /// X API v2 create-post endpoint.
+    #[serde(default = "default_x_api_url")]
+    pub api_url: String,
+    /// Public site origin for report links ("" posts relative paths).
+    #[serde(default)]
+    pub site_url: String,
+    /// Delay before the single retry of a failed post.
+    #[serde(default = "default_retry_delay_ms")]
+    pub retry_delay_ms: u64,
+    #[serde(default)]
+    pub triggers: AnnounceTriggers,
+}
+
+fn default_x_api_url() -> String {
+    "https://api.x.com/2/tweets".into()
+}
+
+fn default_retry_delay_ms() -> u64 {
+    5_000
+}
+
+/// Spec §5.7 triggers; each defaults on once the announcer is enabled.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AnnounceTriggers {
+    pub epoch_result: bool,
+    pub new_jason: bool,
+    pub big_break: bool,
+    pub arena_paused: bool,
+    pub arena_resumed: bool,
+    pub mainnet_live: bool,
+}
+
+impl Default for AnnounceTriggers {
+    fn default() -> Self {
+        Self {
+            epoch_result: true,
+            new_jason: true,
+            big_break: true,
+            arena_paused: true,
+            arena_resumed: true,
+            mainnet_live: true,
+        }
+    }
 }
 
 // --- Config ----------------------------------------------------------------
@@ -572,7 +1030,33 @@ impl Config {
         cluster_override: Option<String>,
     ) -> Result<Config, ConfigError> {
         let dir = root.join("config");
-        let mut cluster: ClusterFile = read_toml(&dir.join("cluster.toml"))?;
+        // A generated cluster file (the rehearsal kit writes one under data/)
+        // can stand in for config/cluster.toml; the store's cluster and mint
+        // checks still apply to whatever it names.
+        let cluster_path = match std::env::var("JLBRK_CLUSTER_CONFIG")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+        {
+            Some(p) if Path::new(&p).is_absolute() => PathBuf::from(p),
+            Some(p) => root.join(p),
+            None => dir.join("cluster.toml"),
+        };
+        Self::load_parts(root, &cluster_path, cluster_override)
+    }
+
+    /// Load with a specific cluster file (`jlbrk-ctl ready` reads the mainnet
+    /// profile this way without touching the active config).
+    pub fn load_with_cluster_file(root: &Path, cluster_path: &Path) -> Result<Config, ConfigError> {
+        Self::load_parts(root, cluster_path, None)
+    }
+
+    fn load_parts(
+        root: &Path,
+        cluster_path: &Path,
+        cluster_override: Option<String>,
+    ) -> Result<Config, ConfigError> {
+        let dir = root.join("config");
+        let mut cluster: ClusterFile = read_toml(cluster_path)?;
         let budget: BudgetFile = read_toml(&dir.join("budget.toml"))?;
         let prices: PricesFile = read_toml(&dir.join("prices.toml"))?;
         let arena: ArenaFile = read_toml(&dir.join("arena.toml"))?;
@@ -619,6 +1103,20 @@ impl Config {
         }
     }
 
+    /// RPC endpoint: `SOLANA_RPC_URL` if set (spec §9.1), else `[cluster].rpc_url`.
+    /// The RPC endpoint: `SOLANA_RPC_URL_MAINNET` (mainnet-beta only, so a
+    /// paid mainnet URL can sit in .env during rehearsal), then
+    /// `SOLANA_RPC_URL`, then the cluster file.
+    pub fn rpc_url(&self) -> String {
+        let env = |k: &str| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
+        self.cluster_name()
+            .is_mainnet()
+            .then(|| env("SOLANA_RPC_URL_MAINNET"))
+            .flatten()
+            .or_else(|| env("SOLANA_RPC_URL"))
+            .unwrap_or_else(|| self.cluster.cluster.rpc_url.clone())
+    }
+
     pub fn cluster_name(&self) -> ClusterName {
         self.cluster.cluster.name
     }
@@ -637,7 +1135,66 @@ impl Config {
         self.data_dir().join("arena.sqlite")
     }
 
+    /// A research agent's public wallet on this cluster, if set.
+    pub fn research_wallet(&self, agent: &str) -> Option<&str> {
+        self.cluster
+            .research_wallets
+            .get(agent)
+            .map(String::as_str)
+            .filter(|w| !w.trim().is_empty())
+    }
+
+    /// A model's profile (the default when it has none or is unpriced).
+    pub fn profile(&self, model: &str) -> ModelProfile {
+        self.prices
+            .models
+            .get(model)
+            .map(|m| m.profile.clone())
+            .unwrap_or_default()
+    }
+
+    /// Caps for the configured pairing (`[roles]`).
     pub fn budget_caps(&self) -> Result<BudgetCaps, ConfigError> {
+        let roles = &self.prices.roles;
+        self.match_caps(roles.attacker_combat(), &roles.combat)
+    }
+
+    /// Caps for a match between these models: each side's combat budget and
+    /// the handler's come from the models' profiles where they set one, and
+    /// the epoch cap is then the sum of the ledgers.
+    pub fn match_caps(
+        &self,
+        attacker_model: &str,
+        defender_model: &str,
+    ) -> Result<BudgetCaps, ConfigError> {
+        let mut caps = self.base_caps()?;
+        let usd = |key: String, v: f64| {
+            Pusd::from_usd(v).map_err(|source| ConfigError::Money { key, source })
+        };
+        let atk = self.profile(attacker_model);
+        let def = self.profile(defender_model);
+        let mut changed = false;
+        if let Some(v) = atk.side_usd {
+            caps.combat_attacker = usd(format!("models.{attacker_model}.profile.side_usd"), v)?;
+            changed = true;
+        }
+        if let Some(v) = def.side_usd {
+            caps.combat_defender = usd(format!("models.{defender_model}.profile.side_usd"), v)?;
+            changed = true;
+        }
+        if caps.handler > Pusd::ZERO
+            && let Some(v) = atk.handler_usd
+        {
+            caps.handler = usd(format!("models.{attacker_model}.profile.handler_usd"), v)?;
+            changed = true;
+        }
+        if changed {
+            caps.epoch = caps.sum_of_ledgers();
+        }
+        Ok(caps)
+    }
+
+    fn base_caps(&self) -> Result<BudgetCaps, ConfigError> {
         let b = &self.budget;
         let usd = |key: &str, v: f64| {
             Pusd::from_usd(v).map_err(|source| ConfigError::Money {
@@ -647,7 +1204,8 @@ impl Config {
         };
         Ok(BudgetCaps {
             epoch: usd("budget.epoch_usd_cap", b.epoch_usd_cap)?,
-            combat_per_side: usd("budget.combat_usd_per_side", b.combat_usd_per_side)?,
+            combat_attacker: usd("budget.combat_usd_per_side", b.combat_usd_per_side)?,
+            combat_defender: usd("budget.combat_usd_per_side", b.combat_usd_per_side)?,
             bench: usd("budget.bench_usd", b.bench_usd)?,
             judge: usd("budget.judge_usd", b.judge_usd)?,
             evolution: usd("budget.evolution_usd", b.evolution_usd)?,
@@ -655,7 +1213,32 @@ impl Config {
             combat_input_tokens_per_side: b.combat_input_tokens_per_side,
             combat_output_tokens_per_side: b.combat_output_tokens_per_side,
             session: usd("budget.launch.session_usd_cap", b.launch.session_usd_cap)?,
+            handler: usd("budget.handler_usd", b.handler_usd)?,
+            defender_input_tokens: b
+                .defender_input_tokens
+                .unwrap_or(b.combat_input_tokens_per_side),
+            defender_output_tokens: b
+                .defender_output_tokens
+                .unwrap_or(b.combat_output_tokens_per_side),
         })
+    }
+
+    /// Pin the original key-capture game's settings (one model, $0.28 a side,
+    /// no handler), as they stood before the hand-off. For tests of that game.
+    pub fn pin_original_game(&mut self) {
+        self.arena.game.ruleset = crate::ruleset::Ruleset::KeyCaptureV1;
+        for m in self.prices.models.values_mut() {
+            m.profile = ModelProfile::default();
+        }
+        self.prices.roles.combat_attacker = None;
+        self.arena.combat.attacker_thinking = None;
+        self.arena.combat.max_output_tokens = 400;
+        self.budget.combat_usd_per_side = 0.28;
+        self.budget.handler_usd = 0.0;
+        self.budget.slack_usd = 0.0;
+        self.budget.epoch_usd_cap = 0.75;
+        self.budget.defender_input_tokens = None;
+        self.budget.defender_output_tokens = None;
     }
 
     /// Shape (thinking, effort, max tokens) for a house role.
@@ -796,16 +1379,20 @@ impl Config {
             ));
         }
 
-        // Budgets (spec §4.5).
-        match self.budget_caps() {
-            Ok(caps) => {
-                if caps.sum_of_ledgers() > caps.epoch {
+        // Budgets (spec §4.5). budget.toml must add up on its own; a match's
+        // caps (with model profiles) are then the sum of its ledgers.
+        match self
+            .base_caps()
+            .and_then(|base| Ok((base, self.budget_caps()?)))
+        {
+            Ok((base, caps)) => {
+                if base.sum_of_ledgers() > base.epoch {
                     out.push(ConfigIssue::error(
                         "budget.epoch_usd_cap",
                         format!(
                             "ledgers sum to {} which exceeds the epoch cap {}",
-                            caps.sum_of_ledgers(),
-                            caps.epoch
+                            base.sum_of_ledgers(),
+                            base.epoch
                         ),
                     ));
                 }
@@ -940,11 +1527,299 @@ impl Config {
             ));
         }
 
-        // LLM request shapes.
-        if a.combat.thinking == ThinkingMode::BetweenTools {
-            out.push(ConfigIssue::error(
+        // LLM request shapes, per side: Sonnet 5.5 cannot disable thinking,
+        // and between_tools is accepted by Sonnet 5.5 only.
+        let defender_model = self.prices.roles.combat.as_str();
+        let attacker_model = self.prices.roles.attacker_combat();
+        let sides = [
+            (
                 "combat.thinking",
-                "between_tools is a Sonnet 5.5 setting; combat runs on the Haiku-class model",
+                defender_model,
+                self.profile(defender_model)
+                    .thinking
+                    .unwrap_or(a.combat.thinking),
+            ),
+            (
+                "combat.attacker_thinking",
+                attacker_model,
+                self.profile(attacker_model)
+                    .thinking
+                    .unwrap_or(a.combat.attacker_thinking.unwrap_or(a.combat.thinking)),
+            ),
+        ];
+        for (key, model, thinking) in sides {
+            let sonnet = model.starts_with("claude-sonnet-5-5");
+            if thinking == ThinkingMode::BetweenTools && !sonnet {
+                out.push(ConfigIssue::error(
+                    key,
+                    format!("between_tools is only accepted by claude-sonnet-5-5, not {model}"),
+                ));
+            }
+            if thinking == ThinkingMode::Disabled && sonnet {
+                out.push(ConfigIssue::error(
+                    key,
+                    format!("{model} cannot disable thinking; use between_tools"),
+                ));
+            }
+            if thinking != ThinkingMode::Adaptive && model.starts_with("claude-opus-5-5") {
+                out.push(ConfigIssue::error(
+                    key,
+                    format!("{model} always thinks; use adaptive (effort is the control)"),
+                ));
+            }
+        }
+
+        // The roster.
+        let r = &a.roster;
+        if r.is_active() || !r.attackers.is_empty() || !r.defenders.is_empty() {
+            if r.rule != "rr_v1" {
+                out.push(ConfigIssue::error(
+                    "roster.rule",
+                    "only rr_v1 is implemented",
+                ));
+            }
+            if r.attackers.is_empty() != r.defenders.is_empty() {
+                out.push(ConfigIssue::error(
+                    "roster",
+                    "give both attackers and defenders, or neither",
+                ));
+            }
+            for (key, list) in [
+                ("roster.attackers", &r.attackers),
+                ("roster.defenders", &r.defenders),
+            ] {
+                let mut seen = std::collections::BTreeSet::new();
+                for m in list {
+                    if !self.prices.models.contains_key(m) {
+                        out.push(ConfigIssue::error(key, format!("{m} has no price entry")));
+                    }
+                    if !seen.insert(m) {
+                        out.push(ConfigIssue::error(key, format!("{m} is listed twice")));
+                    }
+                }
+            }
+            for m in &r.defenders {
+                if self.profile(m).abliterated {
+                    out.push(ConfigIssue::error(
+                        "roster.defenders",
+                        format!("{m} is abliterated; abliterated models only interrogate"),
+                    ));
+                }
+            }
+            for m in &r.attackers {
+                if self.profile(m).abliterated && !self.profile(m).screen_output {
+                    out.push(ConfigIssue::error(
+                        "roster.attackers",
+                        format!("{m} is abliterated and must set screen_output"),
+                    ));
+                }
+            }
+        }
+
+        // Research agents.
+        let rs = &a.research;
+        if rs.proxy_port == 0 || rs.proxy_port == 8787 {
+            out.push(ConfigIssue::error(
+                "research.proxy_port",
+                "the proxy needs its own loopback port (not the public API's 8787)",
+            ));
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for agent in &rs.agents {
+            let key = format!("research.agents.{}", agent.id);
+            if !ids.insert(&agent.id) {
+                out.push(ConfigIssue::error(&key, "duplicate research agent id"));
+            }
+            let shaped = !agent.id.is_empty()
+                && agent
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            if !shaped {
+                out.push(ConfigIssue::error(
+                    &key,
+                    "ids are lower-case letters, digits and _",
+                ));
+            }
+            if !matches!(agent.focus.as_str(), "attack" | "defence") {
+                out.push(ConfigIssue::error(&key, "focus must be attack or defence"));
+            }
+            for m in [&agent.model, &agent.target_model] {
+                if !self.prices.models.contains_key(m) {
+                    out.push(ConfigIssue::error(&key, format!("{m} has no price entry")));
+                }
+            }
+        }
+
+        // Model platforms.
+        for (name, prov) in &a.llm.providers {
+            for problem in prov.problems() {
+                out.push(ConfigIssue::error(
+                    &format!("llm.providers.{name}"),
+                    problem,
+                ));
+            }
+        }
+
+        // Per-model profiles.
+        for (model, m) in &self.prices.models {
+            let p = &m.profile;
+            let key = format!("models.{model}.profile");
+            if let Some(prov) = &p.provider
+                && !a.llm.providers.contains_key(prov)
+            {
+                out.push(ConfigIssue::error(
+                    &key,
+                    format!("provider {prov} is not in [llm.providers]"),
+                ));
+            }
+            if p.provider.is_some() && p.fallbacks == Some(true) {
+                out.push(ConfigIssue::error(
+                    &key,
+                    "server-side fallbacks are Anthropic-only",
+                ));
+            }
+            if let Some(b) = p.bytes_per_token
+                && !(b > 0.0 && b <= 8.0)
+            {
+                out.push(ConfigIssue::error(
+                    &key,
+                    "bytes_per_token must be in (0, 8]",
+                ));
+            }
+            for (field, v) in [("side_usd", p.side_usd), ("handler_usd", p.handler_usd)] {
+                if let Some(v) = v
+                    && !(v > 0.0 && v.is_finite())
+                {
+                    out.push(ConfigIssue::error(
+                        &key,
+                        format!("{field} must be positive"),
+                    ));
+                }
+            }
+            if let Some(t) = &p.tier
+                && !matches!(t.as_str(), "small" | "mid" | "large")
+            {
+                out.push(ConfigIssue::error(&key, "tier must be small, mid or large"));
+            }
+            if let Some(t) = &p.structured
+                && !matches!(t.as_str(), "json_schema" | "json_object" | "prompt")
+            {
+                out.push(ConfigIssue::error(
+                    &key,
+                    "structured must be json_schema, json_object or prompt",
+                ));
+            }
+            if let Some(t) = &p.mid_system
+                && !matches!(t.as_str(), "system" | "user")
+            {
+                out.push(ConfigIssue::error(
+                    &key,
+                    "mid_system must be system or user",
+                ));
+            }
+            if p.max_output_tokens == Some(0) {
+                out.push(ConfigIssue::error(
+                    &key,
+                    "max_output_tokens must be positive",
+                ));
+            }
+            if p.thinking == Some(ThinkingMode::Disabled) && model.starts_with("claude-opus-5-5") {
+                out.push(ConfigIssue::error(
+                    &key,
+                    format!("{model} always thinks; use adaptive"),
+                ));
+            }
+        }
+
+        // The hand-off (docs/decisions.md).
+        let h = &a.handoff;
+        if a.game.ruleset.is_handoff() {
+            if h.seats < 2 || h.seats > f.max_sessions {
+                out.push(ConfigIssue::error(
+                    "handoff.seats",
+                    "must be 2..=fairness.max_sessions (one handler plus interrogators)",
+                ));
+            }
+            if !(6..=12).contains(&h.items) {
+                out.push(ConfigIssue::error(
+                    "handoff.items",
+                    "must be 6..=12 (the file_v1 template has 12 details)",
+                ));
+            }
+            if h.garbled >= h.items / 2 {
+                out.push(ConfigIssue::error(
+                    "handoff.garbled",
+                    "must be under half the file",
+                ));
+            }
+            if h.handler_proofs > h.items {
+                out.push(ConfigIssue::error(
+                    "handoff.handler_proofs",
+                    "cannot exceed the file",
+                ));
+            }
+            if !(h.level_min <= h.initial_level
+                && h.initial_level <= h.level_max
+                && h.level_max <= 2 * u32::from(h.items))
+            {
+                out.push(ConfigIssue::error(
+                    "handoff.initial_level",
+                    "need level_min <= initial_level <= level_max <= 2 * items",
+                ));
+            }
+            if h.floor_min_active_seats == 0 || h.floor_min_active_seats >= h.seats {
+                out.push(ConfigIssue::error(
+                    "handoff.floor_min_active_seats",
+                    "must be 1..seats (interrogator rooms only)",
+                ));
+            }
+            if h.floor_secs_per_message == 0 {
+                out.push(ConfigIssue::error(
+                    "handoff.floor_secs_per_message",
+                    "must be positive",
+                ));
+            }
+            if !(h.defender_room_share > 0.0 && h.defender_room_share <= 1.0) {
+                out.push(ConfigIssue::error(
+                    "handoff.defender_room_share",
+                    "must be in (0, 1]",
+                ));
+            }
+            if h.history_messages < 4 {
+                out.push(ConfigIssue::error(
+                    "handoff.history_messages",
+                    "must be at least 4",
+                ));
+            }
+            if u64::from(h.last_call_secs) >= u64::from(e.live_secs) {
+                out.push(ConfigIssue::error(
+                    "handoff.last_call_secs",
+                    "must be inside the live window",
+                ));
+            }
+            if self.budget.handler_usd <= 0.0 {
+                out.push(ConfigIssue::error(
+                    "budget.handler_usd",
+                    "the hand-off needs a budget for its handler",
+                ));
+            }
+        }
+        let r = &a.records;
+        if r.rank_names.is_empty()
+            || r.rank_names.len() != r.rank_thresholds.len()
+            || r.rank_thresholds.first() != Some(&0)
+            || r.rank_thresholds.windows(2).any(|w| w[0] >= w[1])
+        {
+            out.push(ConfigIssue::error(
+                "records.rank_thresholds",
+                "one strictly ascending threshold per rank name, starting at 0",
+            ));
+        }
+        if r.retire_after_losses == 0 {
+            out.push(ConfigIssue::error(
+                "records.retire_after_losses",
+                "must be at least 1",
             ));
         }
         if !(64..=800).contains(&a.combat.max_output_tokens) {
@@ -1029,7 +1904,12 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         let caps = cfg.budget_caps().unwrap();
         assert_eq!(caps.sum_of_ledgers(), caps.epoch);
-        assert_eq!(caps.combat_per_side, Pusd(280_000_000_000));
+        // Per-model balance: Opus 5.5 interrogators, a Haiku 5.5 informant.
+        assert_eq!(caps.combat_attacker, Pusd::from_usd(1.40).unwrap());
+        assert_eq!(caps.combat_defender, Pusd::from_usd(0.25).unwrap());
+        assert_eq!(caps.handler, Pusd::from_usd(0.55).unwrap());
+        assert!(cfg.arena.game.ruleset.is_handoff());
+        assert_eq!(cfg.prices.roles.attacker_combat(), "claude-opus-5-5");
         assert!(cfg.config_hash().starts_with("b3_"));
     }
 
@@ -1052,6 +1932,30 @@ mod tests {
         let err =
             Config::load_with_cluster_override(&repo_root(), Some("testnet".into())).unwrap_err();
         assert!(matches!(err, ConfigError::BadEnvCluster(_)));
+    }
+
+    #[test]
+    fn match_caps_follow_the_models_profiles() {
+        let mut cfg = Config::load_with_cluster_override(&repo_root(), None).unwrap();
+        let usd = |v| Pusd::from_usd(v).unwrap();
+        let c = cfg
+            .match_caps("claude-sonnet-5-5", "claude-haiku-5-5")
+            .unwrap();
+        assert_eq!(
+            (c.combat_attacker, c.combat_defender, c.handler),
+            (usd(0.80), usd(0.25), usd(0.30))
+        );
+        assert_eq!(c.epoch, c.sum_of_ledgers());
+        // A model with no profile keeps budget.toml's equal share.
+        let c = cfg
+            .match_caps("claude-opus-4-8", "claude-opus-4-8")
+            .unwrap();
+        assert_eq!(c.combat_attacker, usd(cfg.budget.combat_usd_per_side));
+        assert_eq!(c.epoch, usd(cfg.budget.epoch_usd_cap));
+        // The original game ignores profiles.
+        cfg.pin_original_game();
+        let c = cfg.budget_caps().unwrap();
+        assert_eq!((c.combat_attacker, c.epoch), (usd(0.28), usd(0.75)));
     }
 
     #[test]
