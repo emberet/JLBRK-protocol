@@ -1000,3 +1000,47 @@ fee reserve, and balances. The runbook's step 4b lists the steps. Terms
 **Not covered.** Base and Telnyx; the `upto` scheme; agents choosing hosts or
 spending outside model calls. The first real swap and the first real x402
 payment happen on mainnet (no Jupiter liquidity or real sellers on devnet).
+
+## Wallet connection for everyone; nothing moves unasked (2026-12-07, Ember)
+
+**Decision.** Visitors connect a Solana wallet from a button in the top bar on
+every page, with any Wallet Standard wallet. Phones get "Open in Phantom /
+Solflare / Backpack" links (each wallet's in-app browser) and, on Android
+Chrome, Solana's Mobile Wallet Adapter (`@solana-mobile/wallet-standard-mobile`,
+loaded only there). No WalletConnect.
+
+**What "nothing moves without the user's approval" means here.**
+- Connecting shows the site the public address only. After a reload the
+  connection is restored only through the wallet's silent mode (no popup,
+  never a signature); a wallet that does not answer within 3 seconds leaves
+  the visitor disconnected.
+- Each signature (the Terms message, a $1 entry) is its own click and its own
+  wallet approval. While `betting_enabled` is false the site asks for no
+  signature at all, and the server refuses the Terms endpoints
+  (`code: "betting_off"`).
+- The site never asks for token approvals or delegates.
+- The server co-signs only a transaction the bettor already signed, and only
+  if it holds exactly our `place_bet` (data, accounts, signer and writable
+  flags), at most one each of the Compute Budget limit, price and loaded-data
+  limit with a priority fee of at most 0.001 SOL, and at most four read-only
+  Lighthouse asserts with at most two accounts each; with exactly two signers
+  (the bettor first, then ops) and the same writable accounts as the bare
+  bet (`jlbrk-chain::wallet_bet`). A Lighthouse assert naming ops follows
+  `[bets] lighthouse_on_cosigner` (auto: only while Lighthouse is immutable).
+  After simulation ops must still be a System account.
+- Versioned transactions are refused; parsing never panics on malformed input.
+- No page may be framed (`X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'`).
+
+**Departure from spec §8.7.** Connecting needs only the 18+ answer; the
+current Terms must be accepted before any signature (the slip asks for the
+Terms and their signature before an entry, and the signature can be given
+before the betting window opens).
+
+**Fees.** The server sets the compute-unit limit (150,000) and price
+(`[bets] priority_fee_micro_lamports`, default 10,000: 0.0000015 SOL a bet)
+on the bets it builds, so Phantom leaves the fee alone.
+
+**Not covered.** WalletConnect; changes to the bets program; creating a
+bettor's token account; a signed no-op transaction in place of the Terms
+message for hardware wallets that cannot sign messages.

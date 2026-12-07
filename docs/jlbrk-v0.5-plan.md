@@ -923,7 +923,7 @@ Ship lightweight, versioned hooks. Ember supplies the final legal text; the stub
 
    > Jailbreak is an entertainment arena operated in a sandbox. You must be 18 or older. A $1 buy-in is priced from a published TWAP and **escrowed** in the token. If the epoch **finishes**, those tokens are **burned**. If the epoch is **aborted**, they are **refunded**. Prizes are paid in **SOL** from creator fees for that epoch and **can be zero** when trading is quiet. This is not financial advice. the token is a high-risk token. Read the Terms & Conditions.
 
-Wallet connect and `place_bet` must fail closed if either the age gate or the current T&C version has not been accepted. Footer links to Terms, the disclaimer, and (optional) a privacy stub. v0.5 does not implement geo-blocking unless Ember later adds a jurisdiction list.
+Wallet connect must fail closed until the age gate is answered yes; any signature (the Terms acceptance, `place_bet`) must fail closed until the current T&C version has been accepted (decided 2026-12-07, docs/decisions.md: connecting shows only an address). While betting is off the site asks the wallet for no signature at all. Footer links to Terms, the disclaimer, and (optional) a privacy stub. v0.5 does not implement geo-blocking unless Ember later adds a jurisdiction list.
 
 ---
 

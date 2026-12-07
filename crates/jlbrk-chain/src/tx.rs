@@ -12,6 +12,7 @@ use solana_transaction::Transaction;
 use crate::guard::{Guard, GuardError};
 use crate::keys::RoleKey;
 use crate::rpc::{Confirmation, Rpc, RpcError};
+use crate::wallet_bet::Checked;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TxError {
@@ -29,6 +30,8 @@ pub enum TxError {
     SpendCap { key: Pubkey, spend: u64, cap: u64 },
     #[error("transaction {0} failed on-chain: {1}")]
     Failed(Signature, String),
+    #[error("malformed transaction: {0}")]
+    Malformed(String),
     #[error("transaction {0} expired before confirming; it is safe to rebuild")]
     Expired(Signature),
 }
@@ -161,17 +164,22 @@ impl Sender {
         }
     }
 
-    /// Co-sign a transaction a wallet built and signed (a bet). Checks the
-    /// instructions against the co-signer's role, verifies every signature
-    /// already on it, adds ours, then simulates under `caps`.
+    /// Co-sign a wallet-signed bet that passed [`crate::wallet_bet::check`].
+    /// Checks the instructions against the co-signer's role again, verifies
+    /// every signature already on it, adds ours, then simulates under `caps`.
+    /// The co-signer must still be a plain System account afterwards.
     pub async fn cosign(
         &self,
-        mut tx: Transaction,
+        checked: Checked,
         cosigner: &RoleKey,
         last_valid_block_height: u64,
         caps: &[(Pubkey, u64)],
     ) -> Result<Prepared, TxError> {
-        let ixs = decompile(&tx.message);
+        if checked.cosigner() != cosigner.pubkey() {
+            return Err(TxError::MissingSigner(cosigner.pubkey()));
+        }
+        let mut tx = checked.into_transaction();
+        let ixs = decompile(&tx.message)?;
         self.guard
             .check(&ixs, &[(cosigner.pubkey(), cosigner.role().clone())])?;
         let data = tx.message_data();
@@ -200,7 +208,10 @@ impl Sender {
         tx.try_partial_sign(&[cosigner.keypair()], bh)
             .map_err(|e| TxError::Sign(e.to_string()))?;
         let wire = bincode::serialize(&tx).map_err(|e| TxError::Sign(e.to_string()))?;
-        let watch: Vec<Pubkey> = caps.iter().map(|(k, _)| *k).collect();
+        let mut watch: Vec<Pubkey> = caps.iter().map(|(k, _)| *k).collect();
+        if !watch.contains(&cosigner.pubkey()) {
+            watch.push(cosigner.pubkey());
+        }
         let pre = self.rpc.accounts(&watch).await?;
         let sim = self.rpc.simulate(&wire, &watch).await?;
         if let Some(err) = sim.err {
@@ -220,6 +231,16 @@ impl Sender {
                     cap: *cap,
                 });
             }
+        }
+        // A lamport cap alone would miss the account being reassigned.
+        let at = watch
+            .iter()
+            .position(|k| *k == cosigner.pubkey())
+            .unwrap_or_default();
+        if sim.post_owners.get(at).copied().flatten() != Some(crate::programs::SYSTEM) {
+            return Err(TxError::Sign(
+                "the co-signer would not stay a System account".into(),
+            ));
         }
         Ok(Prepared {
             signature: tx.signatures[0],
@@ -258,9 +279,12 @@ fn sign(ixs: &[Instruction], keys: &[&RoleKey], blockhash: Hash) -> Result<Trans
     Ok(tx)
 }
 
-/// A legacy message's instructions with each account's signer and writable flags.
-pub fn decompile(msg: &Message) -> Vec<Instruction> {
-    msg.instructions
+/// A legacy message's instructions with each account's signer and writable
+/// flags. Refuses a message whose counts or indices are out of range.
+pub fn decompile(msg: &Message) -> Result<Vec<Instruction>, TxError> {
+    crate::wallet_bet::check_message(msg).map_err(TxError::Malformed)?;
+    Ok(msg
+        .instructions
         .iter()
         .map(|ci| Instruction {
             program_id: msg.account_keys[usize::from(ci.program_id_index)],
@@ -278,18 +302,22 @@ pub fn decompile(msg: &Message) -> Vec<Instruction> {
                 .collect(),
             data: ci.data.clone(),
         })
-        .collect()
+        .collect())
 }
 
 /// Writability as the message header encodes it (signed keys first, then
-/// unsigned; read-only ones last within each group).
-fn header_writable(msg: &Message, i: usize) -> bool {
+/// unsigned; read-only ones last within each group). Out-of-range counts read
+/// as read-only rather than panicking.
+pub(crate) fn header_writable(msg: &Message, i: usize) -> bool {
     let h = msg.header;
     let signed = usize::from(h.num_required_signatures);
     if i < signed {
-        i < signed - usize::from(h.num_readonly_signed_accounts)
+        i < signed.saturating_sub(usize::from(h.num_readonly_signed_accounts))
     } else {
-        i < msg.account_keys.len() - usize::from(h.num_readonly_unsigned_accounts)
+        i < msg
+            .account_keys
+            .len()
+            .saturating_sub(usize::from(h.num_readonly_unsigned_accounts))
     }
 }
 
@@ -318,6 +346,7 @@ pub fn parse_transaction(wire: &[u8]) -> Result<Transaction, TxError> {
             "transaction above the 1232-byte packet limit".into(),
         ));
     }
+    crate::wallet_bet::refuse_versioned(wire).map_err(|e| TxError::Malformed(e.to_string()))?;
     bincode::deserialize(wire).map_err(|_| TxError::Sign("not a legacy transaction".into()))
 }
 
@@ -382,7 +411,7 @@ mod tests {
         };
         let wire = unsigned(std::slice::from_ref(&ix), &wallet.pubkey(), Hash::default());
         let tx = parse_transaction(&wire).unwrap();
-        let back = decompile(&tx.message);
+        let back = decompile(&tx.message).unwrap();
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].program_id, ix.program_id);
         assert_eq!(back[0].data, ix.data);

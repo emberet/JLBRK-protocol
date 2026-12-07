@@ -54,6 +54,8 @@ pub struct Simulation {
     pub units_consumed: Option<u64>,
     /// Lamports of the requested accounts after the simulated transaction.
     pub post_lamports: Vec<Option<u64>>,
+    /// Owners of the requested accounts after the simulated transaction.
+    pub post_owners: Vec<Option<Pubkey>>,
 }
 
 #[derive(Clone)]
@@ -279,20 +281,45 @@ impl Rpc {
         Signature::from_str(&str_of(v)?).map_err(|e| RpcError::Decode(e.to_string()))
     }
 
+    /// Simulate a signed transaction (signatures are verified).
     pub async fn simulate(&self, wire: &[u8], watch: &[Pubkey]) -> Result<Simulation, RpcError> {
+        self.simulate_with(wire, watch, true).await
+    }
+
+    /// Simulate a transaction no one has signed yet (signatures are not
+    /// verified), as wallets do before showing it.
+    pub async fn simulate_unsigned(
+        &self,
+        wire: &[u8],
+        watch: &[Pubkey],
+    ) -> Result<Simulation, RpcError> {
+        self.simulate_with(wire, watch, false).await
+    }
+
+    async fn simulate_with(
+        &self,
+        wire: &[u8],
+        watch: &[Pubkey],
+        sig_verify: bool,
+    ) -> Result<Simulation, RpcError> {
         let b64 = base64::engine::general_purpose::STANDARD.encode(wire);
         let addrs: Vec<String> = watch.iter().map(ToString::to_string).collect();
         let v = self
             .call(
                 "simulateTransaction",
-                json!([b64, {"encoding": "base64", "commitment": self.commitment, "sigVerify": true,
+                json!([b64, {"encoding": "base64", "commitment": self.commitment, "sigVerify": sig_verify,
                               "accounts": {"encoding": "base64", "addresses": addrs}}]),
             )
             .await?;
         let r = &v["value"];
-        let post = match r["accounts"].as_array() {
-            Some(a) => a.iter().map(|x| x["lamports"].as_u64()).collect(),
-            None => vec![None; watch.len()],
+        let (post, owners) = match r["accounts"].as_array() {
+            Some(a) => (
+                a.iter().map(|x| x["lamports"].as_u64()).collect(),
+                a.iter()
+                    .map(|x| x["owner"].as_str().and_then(|s| s.parse().ok()))
+                    .collect(),
+            ),
+            None => (vec![None; watch.len()], vec![None; watch.len()]),
         };
         Ok(Simulation {
             err: r.get("err").filter(|e| !e.is_null()).cloned(),
@@ -306,6 +333,7 @@ impl Rpc {
                 .unwrap_or_default(),
             units_consumed: r["unitsConsumed"].as_u64(),
             post_lamports: post,
+            post_owners: owners,
         })
     }
 

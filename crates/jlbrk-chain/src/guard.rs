@@ -131,6 +131,12 @@ impl Guard {
                 p == programs::COMPUTE_BUDGET
                     || p == programs::MEMO
                     || p == self.bets_program
+                    // A wallet's read-only Lighthouse assert in a bet it signed
+                    // (crate::wallet_bet decides when one may name ops).
+                    || (p == programs::LIGHTHOUSE
+                        && ix.data.first().is_some_and(|t| {
+                            crate::wallet_bet::LIGHTHOUSE_ASSERT_TAGS.contains(t)
+                        }))
                     || (p == programs::ATA && matches!(ix.data.as_slice(), [] | [0] | [1]))
                     || (p == programs::PUMP && anchor_is(ix, &["create_v2", "sweep_creator_fee"]))
                     || (p == programs::PUMP_AMM && anchor_is(ix, &["sweep_creator_fee"]))
@@ -254,6 +260,23 @@ mod tests {
             g.check(&[anchor_ix(Pubkey::new_unique(), "create_v2", ops)], &s)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn only_ops_may_co_sign_lighthouse_asserts() {
+        let (g, _, _) = guard();
+        let key = Pubkey::new_unique();
+        let lh = |tag: u8| Instruction {
+            program_id: programs::LIGHTHOUSE,
+            accounts: vec![AccountMeta::new_readonly(key, true)],
+            data: vec![tag, 0, 0],
+        };
+        assert!(g.check(&[lh(5)], &[(key, Role::Ops)]).is_ok());
+        assert!(g.check(&[lh(0)], &[(key, Role::Ops)]).is_err());
+        assert!(g.check(&[lh(16)], &[(key, Role::Ops)]).is_err());
+        for role in [Role::Creator, Role::Payout, Role::Funding] {
+            assert!(g.check(&[lh(5)], &[(key, role)]).is_err());
+        }
     }
 
     #[test]

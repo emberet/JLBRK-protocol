@@ -73,6 +73,14 @@ compliance_cosign = true
 # seconds after its scheduled live end, anyone can crank refunds to the original
 # bettors and post_outcome is rejected.
 settle_timeout_secs = 3600
+# Wallet bets (decisions 2026-12-07): the server sets the fee on the bets it
+# builds (150,000 compute units at this price, paid by the bettor; 10,000 is
+# 0.0000015 SOL), so wallets that add their own fees leave it alone.
+priority_fee_micro_lamports = 10000
+# May a wallet's Lighthouse assert (Phantom's balance checks) name the ops
+# account? "auto": only while Lighthouse's upgrade authority is none on this
+# cluster (checked at start-up); "never"; "always".
+lighthouse_on_cosigner = "auto"
 
 [fees]
 winning_side_bps = 5000

@@ -262,6 +262,17 @@ pub fn router(state: AppState) -> Router {
                 HeaderValue::from_static("no-store"),
             ),
         )
+        // No page of this site may be framed by another (a framed page could
+        // trick a visitor into clicking a wallet prompt; wallets also refuse
+        // to work inside frames). No script rules: the 3D room uses blob workers.
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'"),
+        ))
         .with_state(state)
 }
 

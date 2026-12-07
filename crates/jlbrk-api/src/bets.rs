@@ -28,6 +28,36 @@ fn bad(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({"error": msg.into()}))).into_response()
 }
 
+/// An error with a stable `code` the web client turns into a fix.
+fn coded(status: StatusCode, code: &str, msg: impl Into<String>) -> Response {
+    (status, Json(json!({"error": msg.into(), "code": code}))).into_response()
+}
+
+/// A market error as the client sees it: a bettor's problem keeps its code
+/// and sentence; anything else is the server's.
+fn market_error(e: &anyhow::Error) -> Response {
+    if let Some(b) = e.downcast_ref::<jlbrk_payout::BetError>() {
+        return coded(StatusCode::CONFLICT, b.code, b.message.clone());
+    }
+    tracing::warn!("bet failed: {e:#}");
+    coded(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+        format!("{e:#}").lines().next().unwrap_or("").to_string(),
+    )
+}
+
+/// Nothing to sign while betting is off (the display-only site).
+fn betting_off(s: &AppState) -> Option<Response> {
+    s.market.is_none().then(|| {
+        coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "betting_off",
+            "Betting is off on this site, so there is nothing to sign.",
+        )
+    })
+}
+
 fn wallet(s: &str) -> Result<Pubkey, Response> {
     Pubkey::from_str(s.trim())
         .map_err(|_| bad(StatusCode::BAD_REQUEST, "not a Solana wallet address"))
@@ -63,6 +93,9 @@ pub fn accepted(s: &AppState, w: &Pubkey) -> bool {
 }
 
 pub async fn message(State(s): State<AppState>, Path(w): Path<String>) -> Response {
+    if let Some(r) = betting_off(&s) {
+        return r;
+    }
     let w = match wallet(&w) {
         Ok(w) => w,
         Err(r) => return r,
@@ -90,6 +123,9 @@ pub struct Accept {
 }
 
 pub async fn accept(State(s): State<AppState>, Json(a): Json<Accept>) -> Response {
+    if let Some(r) = betting_off(&s) {
+        return r;
+    }
     let w = match wallet(&a.wallet) {
         Ok(w) => w,
         Err(r) => return r,
@@ -154,14 +190,15 @@ pub struct Build {
 }
 
 fn ready(s: &AppState, w: &Pubkey) -> Result<std::sync::Arc<jlbrk_payout::ChainMarket>, Response> {
-    let m = s
-        .market
-        .clone()
-        .ok_or_else(|| bad(StatusCode::SERVICE_UNAVAILABLE, "betting is not enabled"))?;
+    if let Some(r) = betting_off(s) {
+        return Err(r);
+    }
+    let m = s.market.clone().expect("checked above");
     if !accepted(s, w) {
-        return Err(bad(
+        return Err(coded(
             StatusCode::FORBIDDEN,
-            "accept the current Terms (18+) with this wallet first",
+            "terms_needed",
+            "Accept the current Terms (18+) with this wallet first.",
         ));
     }
     Ok(m)
@@ -183,7 +220,7 @@ pub async fn build(State(s): State<AppState>, Json(b): Json<Build>) -> Response 
     };
     match m.build_bet(&w, side).await {
         Ok(tx) => Json(json!({"transaction": tx})).into_response(),
-        Err(e) => bad(StatusCode::CONFLICT, format!("{e:#}")),
+        Err(e) => market_error(&e),
     }
 }
 
@@ -208,9 +245,6 @@ pub async fn submit(State(s): State<AppState>, Json(b): Json<Submit>) -> Respons
     };
     match m.submit_bet(&w, &wire).await {
         Ok(sig) => Json(json!({"signature": sig.to_string()})).into_response(),
-        Err(e) => bad(
-            StatusCode::CONFLICT,
-            format!("{e:#}").lines().next().unwrap_or("").to_string(),
-        ),
+        Err(e) => market_error(&e),
     }
 }

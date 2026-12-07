@@ -4,6 +4,10 @@ import { Banner } from "./components/ui";
 import { useCompliance } from "./state/compliance";
 import { useArenaFeed, usePublicConfig } from "./state/feed";
 import { useNarrow } from "./components/DebateCards";
+import { WalletButton } from "./components/WalletButton";
+import { chainId } from "./state/wallet";
+import { registerMobileWallet } from "./state/walletMobile";
+import { walletStore } from "./state/walletStore";
 import Live from "./pages/Live";
 import { History, Leaderboard, Rules, StadiumFull, Systems, Terms } from "./pages/Info";
 import { Research } from "./pages/Research";
@@ -62,6 +66,17 @@ export default function App() {
   const [highContrast, setHighContrast] = useState(() => readPref("jlbrk.high_contrast", false));
 
   const narrow = useNarrow();
+  // One wallet connection for the whole site: restored silently once, and
+  // never asked to sign while betting is off.
+  useEffect(() => {
+    walletStore().setSigningAllowed(cfg?.betting_enabled === true);
+  }, [cfg?.betting_enabled]);
+  useEffect(() => {
+    if (!cfg) return;
+    walletStore().setChain(chainId(cfg.cluster));
+    registerMobileWallet(cfg.cluster).catch(() => {});
+    if (c.ageOk === true) walletStore().restore();
+  }, [cfg, c.ageOk]);
   // On a phone the section rail scrolls sideways: keep the current tab in view.
   useEffect(() => {
     if (!narrow) return;
@@ -160,6 +175,7 @@ export default function App() {
             </a>
           ))}
         </div>
+        <WalletButton cfg={cfg} c={c} narrow={narrow} />
         {narrow ? (
           <details className="prefs-menu relative mb-2 shrink-0 self-center">
             <summary aria-label="Display settings" className="prefs-button">
@@ -191,7 +207,7 @@ export default function App() {
             </div>
           </details>
         ) : (
-          <div className="form-strip mb-2 ml-auto self-center">
+          <div className="form-strip mb-2 ml-3 self-center">
             <label>
             <input
               type="checkbox"
