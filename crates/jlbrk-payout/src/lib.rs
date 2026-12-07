@@ -16,4 +16,4 @@ pub mod market;
 pub mod twap;
 
 pub use after::Settled;
-pub use market::{ChainKeys, ChainMarket, Quote};
+pub use market::{BetError, ChainKeys, ChainMarket, Quote};

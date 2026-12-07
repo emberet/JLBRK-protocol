@@ -322,7 +322,7 @@ export default function Live({
 
   const wager = (
     <DrawerFolder kind="wager" epoch={s.epochNumber}>
-      <BetPanel s={s} c={c} cluster={cfg?.cluster} onOpenTerms={onOpenTerms} />
+      <BetPanel s={s} c={c} cfg={cfg} onOpenTerms={onOpenTerms} />
     </DrawerFolder>
   );
   const transcript = (

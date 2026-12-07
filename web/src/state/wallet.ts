@@ -1,28 +1,14 @@
-// Wallet Standard (Phantom, Solflare, Backpack, ...). Transactions cross as raw
-// bytes: the server builds them, the wallet signs, the server co-signs and
-// sends. No web3.js in the bundle.
+// Wallet Standard (Phantom, Solflare, Backpack, Android's Mobile Wallet
+// Adapter, ...). Transactions cross as raw bytes: the server builds them, the
+// wallet signs, the server co-signs and sends. No web3.js in the bundle.
+//
+// The connection itself lives in one store for the whole site
+// (walletStore.ts); this file is the React view of it and the calls to the
+// server that use it.
 
-import { getWallets } from "@wallet-standard/app";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
-import { useCallback, useEffect, useState } from "react";
-
-interface ConnectFeature {
-  connect(): Promise<{ accounts: readonly WalletAccount[] }>;
-}
-interface SignMessageFeature {
-  signMessage(...inputs: { account: WalletAccount; message: Uint8Array }[]): Promise<{ signature: Uint8Array }[]>;
-}
-interface SignTransactionFeature {
-  signTransaction(
-    ...inputs: { account: WalletAccount; transaction: Uint8Array; chain?: string }[]
-  ): Promise<{ signedTransaction: Uint8Array }[]>;
-}
-
-const NEEDS = ["standard:connect", "solana:signMessage", "solana:signTransaction"] as const;
-
-function usable(w: Wallet): boolean {
-  return NEEDS.every((f) => f in w.features) && w.chains.some((c) => c.startsWith("solana:"));
-}
+import { useSyncExternalStore } from "react";
+import { type WalletSnapshot, type WalletStore, walletStore } from "./walletStore";
 
 export function b64encode(bytes: Uint8Array): string {
   let s = "";
@@ -41,69 +27,49 @@ export function chainId(cluster: string | undefined): string {
   return cluster === "mainnet-beta" ? "solana:mainnet" : cluster === "localnet" ? "solana:localnet" : "solana:devnet";
 }
 
-export interface WalletState {
-  wallets: Wallet[];
-  wallet: Wallet | null;
-  account: WalletAccount | null;
+export interface WalletState extends WalletSnapshot {
   connect: (w: Wallet) => Promise<void>;
-  disconnect: () => void;
+  disconnect: () => Promise<void>;
   signMessage: (text: string) => Promise<Uint8Array>;
-  signTransaction: (tx: Uint8Array, chain: string) => Promise<Uint8Array>;
+  signTransaction: (tx: Uint8Array) => Promise<Uint8Array>;
 }
 
-export function useWallet(): WalletState {
-  const [wallets, setWallets] = useState<Wallet[]>([]);
-  const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [account, setAccount] = useState<WalletAccount | null>(null);
-  useEffect(() => {
-    const api = getWallets();
-    const refresh = () => setWallets(api.get().filter(usable));
-    refresh();
-    const offs = [api.on("register", refresh), api.on("unregister", refresh)];
-    return () => offs.forEach((off) => off());
-  }, []);
-  const connect = useCallback(async (w: Wallet) => {
-    const { accounts } = await (w.features["standard:connect"] as ConnectFeature).connect();
-    const a = accounts.find((x) => x.chains.some((c) => c.startsWith("solana:"))) ?? accounts[0];
-    if (!a) throw new Error("the wallet returned no account");
-    setWallet(w);
-    setAccount(a);
-  }, []);
-  const disconnect = useCallback(() => {
-    setWallet(null);
-    setAccount(null);
-  }, []);
-  const signMessage = useCallback(
-    async (text: string) => {
-      if (!wallet || !account) throw new Error("connect a wallet first");
-      const f = wallet.features["solana:signMessage"] as SignMessageFeature;
-      const [r] = await f.signMessage({ account, message: new TextEncoder().encode(text) });
-      return r.signature;
-    },
-    [wallet, account],
-  );
-  const signTransaction = useCallback(
-    async (tx: Uint8Array, chain: string) => {
-      if (!wallet || !account) throw new Error("connect a wallet first");
-      const f = wallet.features["solana:signTransaction"] as SignTransactionFeature;
-      const [r] = await f.signTransaction({ account, transaction: tx, chain });
-      return r.signedTransaction;
-    },
-    [wallet, account],
-  );
-  return { wallets, wallet, account, connect, disconnect, signMessage, signTransaction };
+export function useWallet(store: WalletStore = walletStore()): WalletState {
+  const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  return {
+    ...snap,
+    connect: store.connect,
+    disconnect: store.disconnect,
+    signMessage: store.signMessage,
+    signTransaction: store.signTransaction,
+  };
+}
+
+/** A server refusal: `code` (when given) names the fix, e.g. "insufficient_tokens". */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly code: string | null,
+  ) {
+    super(message);
+  }
 }
 
 async function json<T>(r: Response): Promise<T> {
-  const v = (await r.json().catch(() => ({}))) as T & { error?: string };
-  if (!r.ok) throw new Error(v.error ?? `request failed (${r.status})`);
+  const v = (await r.json().catch(() => ({}))) as T & { error?: string; code?: string };
+  if (!r.ok) throw new ApiError(v.error ?? `request failed (${r.status})`, v.code ?? null);
   return v;
+}
+
+function address(w: { account: WalletAccount | null }): string {
+  const a = w.account?.address;
+  if (!a) throw new Error("Connect a wallet first.");
+  return a;
 }
 
 /** Record a wallet-signed 18+/Terms acceptance server-side (decision 2). */
 export async function acceptTermsOnServer(w: WalletState): Promise<void> {
-  const addr = w.account?.address;
-  if (!addr) throw new Error("connect a wallet first");
+  const addr = address(w);
   const { message } = await json<{ message: string }>(await fetch(`/api/compliance/message/${addr}`));
   const sig = await w.signMessage(message);
   await json(
@@ -121,13 +87,12 @@ export async function serverAccepted(addr: string): Promise<boolean> {
 }
 
 /** One fixed $1 entry: built on the server, signed in the wallet, co-signed and sent on the server. */
-export async function placeBet(w: WalletState, side: "attacker" | "defender", chain: string): Promise<string> {
-  const addr = w.account?.address;
-  if (!addr) throw new Error("connect a wallet first");
+export async function placeBet(w: WalletState, side: "attacker" | "defender"): Promise<string> {
+  const addr = address(w);
   const post = (path: string, body: unknown) =>
     fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const { transaction } = await json<{ transaction: string }>(await post("/api/bets/build", { wallet: addr, side }));
-  const signed = await w.signTransaction(b64decode(transaction), chain);
+  const signed = await w.signTransaction(b64decode(transaction));
   const { signature } = await json<{ signature: string }>(
     await post("/api/bets/submit", { wallet: addr, transaction: b64encode(signed) }),
   );

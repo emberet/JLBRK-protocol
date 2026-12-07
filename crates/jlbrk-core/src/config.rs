@@ -260,6 +260,22 @@ pub struct BetsSection {
     pub settle_action: String,
     pub compliance_cosign: bool,
     pub settle_timeout_secs: u32,
+    /// Priority fee on the bets the server builds, in micro-lamports per
+    /// compute unit (150,000 units). Paid by the bettor's wallet.
+    #[serde(default = "default_bet_priority_fee")]
+    pub priority_fee_micro_lamports: u64,
+    /// May a wallet's Lighthouse assert name the ops account? "auto" (only
+    /// while Lighthouse cannot be upgraded), "never" or "always".
+    #[serde(default = "default_lighthouse_on_cosigner")]
+    pub lighthouse_on_cosigner: String,
+}
+
+fn default_bet_priority_fee() -> u64 {
+    10_000
+}
+
+fn default_lighthouse_on_cosigner() -> String {
+    "auto".into()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1578,6 +1594,19 @@ impl Config {
             out.push(ConfigIssue::error(
                 "bets.round",
                 "only \"ceil\" is implemented (escrow never under $1 at P_twap)",
+            ));
+        }
+        if !["auto", "never", "always"].contains(&c.bets.lighthouse_on_cosigner.as_str()) {
+            out.push(ConfigIssue::error(
+                "bets.lighthouse_on_cosigner",
+                "must be \"auto\", \"never\" or \"always\"",
+            ));
+        }
+        // 150,000 units at this price must stay under the 0.001 SOL cap.
+        if c.bets.priority_fee_micro_lamports > 6_000_000 {
+            out.push(ConfigIssue::error(
+                "bets.priority_fee_micro_lamports",
+                "at most 6000000 (0.0009 SOL on a bet)",
             ));
         }
         if c.bets.min_buy_in_usd <= 0.0 {

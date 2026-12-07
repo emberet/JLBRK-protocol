@@ -17,9 +17,10 @@ use jlbrk_chain::bets::{
 use jlbrk_chain::bridge::{Bridge, Reserves};
 use jlbrk_chain::guard::{Destinations, Guard};
 use jlbrk_chain::keys::RoleKey;
-use jlbrk_chain::programs::{self, TOKEN_2022, anchor_discriminator};
+use jlbrk_chain::programs::{self, TOKEN_2022};
 use jlbrk_chain::rpc::{Confirmation, Rpc};
-use jlbrk_chain::tx::{self, Sender};
+use jlbrk_chain::tx::{self, Sender, TxError};
+use jlbrk_chain::wallet_bet::{self, BetShapeError};
 use jlbrk_chain::{Pubkey, Signature, pyth};
 use jlbrk_core::config::{Config, SolUsdSource};
 use jlbrk_core::event::{
@@ -86,6 +87,66 @@ pub struct ChainMarket {
     /// Wallets whose entry is being submitted, per chain epoch (an entry
     /// already on chain is checked there).
     entering: Mutex<std::collections::HashSet<(u64, Pubkey)>>,
+    /// May a wallet's Lighthouse assert name the ops account (see
+    /// `bets.lighthouse_on_cosigner`)? Resolved once at start-up.
+    lighthouse_on_cosigner: bool,
+}
+
+/// A bet refused for a reason the bettor can act on: a stable `code` for the
+/// web client and a sentence for people.
+#[derive(Debug)]
+pub struct BetError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for BetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for BetError {}
+
+fn refuse(code: &'static str, message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(BetError {
+        code,
+        message: message.into(),
+    })
+}
+
+/// Lamports a bettor needs besides the token: the two signature fees (the
+/// wallet pays both) and the priority fee. The Bet account's rent is ops'.
+fn fee_lamports(micro_lamports: u64) -> u64 {
+    2 * 5_000 + wallet_bet::built_shape(micro_lamports).priority_fee_lamports
+}
+
+/// Resolve `bets.lighthouse_on_cosigner`: "always", "never", or "auto" (only
+/// while Lighthouse's upgrade authority is none on this cluster).
+async fn lighthouse_policy(rpc: &Rpc, setting: &str) -> bool {
+    match setting {
+        "always" => true,
+        "never" => false,
+        _ => {
+            let frozen = async {
+                let program = rpc.account(&programs::LIGHTHOUSE).await.ok()??;
+                if program.owner != programs::BPF_UPGRADEABLE_LOADER {
+                    return None;
+                }
+                let pd = wallet_bet::programdata_address(&program.data)?;
+                let data = rpc.account(&pd).await.ok()??;
+                wallet_bet::upgrade_authority_is_none(&data.data)
+            }
+            .await;
+            let ok = frozen == Some(true);
+            tracing::info!(
+                frozen = ?frozen,
+                "Lighthouse asserts on the ops account are {}",
+                if ok { "accepted (program is immutable)" } else { "refused (program may be upgraded or is absent)" }
+            );
+            ok
+        }
+    }
 }
 
 /// Every wager is one fixed entry: one unit, $1 of the token at the epoch's TWAP,
@@ -204,6 +265,7 @@ impl ChainMarket {
                 "on-chain bets config does not match config/cluster.toml (mint, treasury or payout)"
             );
         }
+        let lighthouse_on_cosigner = lighthouse_policy(&rpc, &c.bets.lighthouse_on_cosigner).await;
         let m = Arc::new(Self {
             sampler: Arc::new(Sampler::new(c.oracle.twap_window_secs)),
             cfg: cfg.clone(),
@@ -217,6 +279,7 @@ impl ChainMarket {
             funding,
             current: Mutex::new(None),
             entering: Mutex::new(Default::default()),
+            lighthouse_on_cosigner,
         });
         m.init_baseline().await?;
         Ok(m)
@@ -353,7 +416,6 @@ impl ChainMarket {
         })
     }
 
-    /// An unsigned `place_bet` for `wallet` to sign (the wallet pays the fee).
     /// Refuse a wallet that already has its entry in this match (either side).
     async fn check_no_entry(&self, number: u64, wallet: &Pubkey) -> Result<()> {
         let pdas = [
@@ -361,22 +423,65 @@ impl ChainMarket {
             self.bets.bet(number, wallet, Side::Defender),
         ];
         if self.rpc.accounts(&pdas).await?.iter().any(Option::is_some) {
-            bail!("this wallet already has its entry in this match");
+            return Err(refuse(
+                "already_entered",
+                "This wallet already has its entry in this match.",
+            ));
         }
         Ok(())
     }
 
-    /// The wallet's one $1 entry on `side`, unsigned, for the wallet to sign.
-    pub async fn build_bet(&self, wallet: &Pubkey, side: Side) -> Result<String> {
-        let cur = self
-            .current
+    fn accepting(&self) -> Result<Current> {
+        self.current
             .lock()
             .expect("market lock")
             .clone()
             .filter(|c| c.accepting)
-            .context("betting is closed")?;
+            .ok_or_else(|| {
+                refuse(
+                    "betting_closed",
+                    "Betting is closed. Entries open for 45 seconds before each match.",
+                )
+            })
+    }
+
+    fn token_account(&self, wallet: &Pubkey) -> Pubkey {
+        programs::associated_token_address(wallet, &self.bets.mint, &TOKEN_2022)
+    }
+
+    /// The wallet's one $1 entry on `side`, unsigned, for the wallet to sign.
+    /// Checks first what would make it fail, so a wallet never shows a
+    /// transaction that cannot succeed (Phantom warns about those), then
+    /// simulates it unsigned as wallets do.
+    pub async fn build_bet(&self, wallet: &Pubkey, side: Side) -> Result<String> {
+        let cur = self.accepting()?;
         self.check_no_entry(cur.number, wallet).await?;
-        let token = programs::associated_token_address(wallet, &self.bets.mint, &TOKEN_2022);
+        let token = self.token_account(wallet);
+        let micro = self.cfg.cluster.bets.priority_fee_micro_lamports;
+        let accts = self.rpc.accounts(&[*wallet, token]).await?;
+        let need_sol = fee_lamports(micro);
+        if accts[0].as_ref().map_or(0, |a| a.lamports) < need_sol {
+            return Err(refuse(
+                "insufficient_sol",
+                format!(
+                    "This wallet needs about {:.5} SOL for the network fee.",
+                    need_sol as f64 / SOL as f64
+                ),
+            ));
+        }
+        let Some(token_acct) = &accts[1] else {
+            return Err(refuse(
+                "no_token_account",
+                "This wallet has no account for the token yet. Buy some of the token first.",
+            ));
+        };
+        let need = ENTRY_UNITS * cur.escrow_per_unit;
+        if jlbrk_chain::rpc::token_amount(&token_acct.data).unwrap_or(0) < need {
+            return Err(refuse(
+                "insufficient_tokens",
+                "This wallet does not hold enough of the token for a $1 entry.",
+            ));
+        }
         let ix = self.bets.place_bet(
             cur.number,
             wallet,
@@ -386,64 +491,54 @@ impl ChainMarket {
             ENTRY_UNITS,
         );
         let (bh, _) = self.rpc.latest_blockhash().await?;
+        let wire = tx::unsigned(&wallet_bet::bet_instructions(ix, micro), wallet, bh);
+        let sim = self.rpc.simulate_unsigned(&wire, &[]).await?;
+        if let Some(err) = &sim.err {
+            let (code, msg) = wallet_bet::explain_simulation(err, &sim.logs);
+            tracing::info!(%wallet, code, "bet refused before signing: {err}");
+            return Err(refuse(code, msg));
+        }
         use base64::Engine;
-        Ok(base64::engine::general_purpose::STANDARD.encode(tx::unsigned(&[ix], wallet, bh)))
+        Ok(base64::engine::general_purpose::STANDARD.encode(wire))
     }
 
     /// Check a wallet-signed `place_bet`, co-sign it and send it. The caller
     /// (the API) has already checked the wallet's 18+/Terms acceptance.
     pub async fn submit_bet(&self, wallet: &Pubkey, wire: &[u8]) -> Result<Signature> {
-        let cur = self
-            .current
-            .lock()
-            .expect("market lock")
-            .clone()
-            .filter(|c| c.accepting)
-            .context("betting is closed")?;
-        let tx = tx::parse_transaction(wire)?;
-        let msg = &tx.message;
-        if msg.account_keys.first() != Some(wallet) || msg.header.num_required_signatures != 2 {
-            bail!("the wallet must pay the fee and only the wallet and the arena may sign");
-        }
-        let ixs = tx::decompile(msg);
-        let mut bet = None;
-        for ix in &ixs {
-            if ix.program_id == programs::COMPUTE_BUDGET {
-                continue;
-            }
-            if ix.program_id != self.bets.program
-                || ix.data.len() != 8 + 1 + 8
-                || ix.data[..8] != anchor_discriminator("place_bet")
-            {
-                bail!("a bet transaction may contain only place_bet");
-            }
-            if bet.replace(ix).is_some() {
-                bail!("one place_bet per transaction");
-            }
-        }
-        let ix = bet.context("no place_bet in the transaction")?;
-        let side = match ix.data[8] {
-            0 => Side::Attacker,
-            1 => Side::Defender,
-            _ => bail!("bad side"),
+        let cur = self.accepting()?;
+        let bad_tx = |e: String| refuse("bad_transaction", e);
+        let tx = tx::parse_transaction(wire).map_err(|e| bad_tx(e.to_string()))?;
+        let token = self.token_account(wallet);
+        let ops = self.keys.ops.pubkey();
+        let sides = [Side::Attacker, Side::Defender];
+        let allowed = sides.map(|s| {
+            self.bets
+                .place_bet(cur.number, wallet, &token, &ops, s, ENTRY_UNITS)
+        });
+        let rules = wallet_bet::Rules {
+            wallet: *wallet,
+            cosigner: ops,
+            bets_program: self.bets.program,
+            allowed: &allowed,
+            lighthouse_may_name_cosigner: self.lighthouse_on_cosigner,
         };
-        let units = u64::from_le_bytes(ix.data[9..17].try_into().expect("8 bytes"));
-        let want = self.bets.place_bet(
-            cur.number,
-            wallet,
-            &programs::associated_token_address(wallet, &self.bets.mint, &TOKEN_2022),
-            &self.keys.ops.pubkey(),
-            side,
-            units,
-        );
-        // Same accounts as a bet we would have built (the bettor's own token account).
-        let keys =
-            |i: &jlbrk_chain::Instruction| i.accounts.iter().map(|m| m.pubkey).collect::<Vec<_>>();
-        if keys(ix) != keys(&want) {
-            bail!("place_bet accounts do not match this epoch's bet for this wallet");
-        }
-        if units != ENTRY_UNITS {
-            bail!("every wager is one $1 entry");
+        let checked = wallet_bet::check(tx, &rules).map_err(|e| {
+            tracing::warn!(%wallet, "wallet bet refused: {e}");
+            match e {
+                BetShapeError::BetMismatch => refuse(
+                    "bad_transaction",
+                    "The signed bet is not this match's $1 entry for this wallet.",
+                ),
+                e => bad_tx(format!(
+                    "Your wallet changed the transaction in a way this site cannot accept: {e}."
+                )),
+            }
+        })?;
+        let side = sides[checked.bet];
+        let built = wallet_bet::built_shape(self.cfg.cluster.bets.priority_fee_micro_lamports);
+        if checked.shape.modified_from(&built) {
+            // What wallets really add, for the runbook (no addresses).
+            tracing::info!(shape = %checked.shape, "wallet modified the bet transaction");
         }
         // One entry per wallet per match: on chain already, or in flight now.
         if !self
@@ -452,20 +547,28 @@ impl ChainMarket {
             .expect("market lock")
             .insert((cur.number, *wallet))
         {
-            bail!("this wallet's entry is already being submitted");
+            return Err(refuse(
+                "already_entered",
+                "This wallet's entry is already being submitted.",
+            ));
         }
         let landed: Result<_> = async {
             self.check_no_entry(cur.number, wallet).await?;
             let height = self.rpc.block_height().await?;
             let p = self
                 .sender
-                .cosign(
-                    tx,
-                    &self.keys.ops,
-                    height + 151,
-                    &[(self.keys.ops.pubkey(), SOL / 200)],
-                )
-                .await?;
+                .cosign(checked, &self.keys.ops, height + 151, &[(ops, SOL / 200)])
+                .await
+                .map_err(|e| match e {
+                    TxError::Simulation { err, logs } => {
+                        let err: serde_json::Value =
+                            serde_json::from_str(&err).unwrap_or(serde_json::Value::String(err));
+                        let logs: Vec<String> = logs.lines().map(String::from).collect();
+                        let (code, msg) = wallet_bet::explain_simulation(&err, &logs);
+                        refuse(code, msg)
+                    }
+                    e => e.into(),
+                })?;
             Ok(self.sender.submit(&p).await?)
         }
         .await;
@@ -485,8 +588,8 @@ impl ChainMarket {
                     Side::Attacker => jlbrk_core::side::Side::Attacker,
                     Side::Defender => jlbrk_core::side::Side::Defender,
                 },
-                units: units as u32,
-                escrow_atomic: (units * cur.escrow_per_unit).to_string(),
+                units: ENTRY_UNITS as u32,
+                escrow_atomic: (ENTRY_UNITS * cur.escrow_per_unit).to_string(),
                 tx_sig: landed.signature.to_string(),
             }),
         );

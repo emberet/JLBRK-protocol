@@ -24,6 +24,14 @@ pub const USDC_MAINNET: Pubkey =
 /// Circle test USDC on Solana devnet.
 pub const USDC_DEVNET: Pubkey =
     Pubkey::from_str_const("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+/// Lighthouse: the assertion program Phantom (and reportedly Solflare) append
+/// to transactions they sign, to make them fail if balances change
+/// unexpectedly. Only its read-only assert instructions are accepted in a bet.
+pub const LIGHTHOUSE: Pubkey =
+    Pubkey::from_str_const("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
+/// The upgradeable BPF loader (owner of upgradeable program accounts).
+pub const BPF_UPGRADEABLE_LOADER: Pubkey =
+    Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
 /// Pyth Solana receiver: owner of the push-oracle price feed accounts.
 pub const PYTH_RECEIVER: Pubkey =
     Pubkey::from_str_const("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
@@ -219,6 +227,17 @@ pub fn create_mint(
             data: init,
         },
     ]
+}
+
+/// The loaded-accounts data size limit instruction (ComputeBudget 4).
+pub fn loaded_accounts_data_size_limit(bytes: u32) -> Instruction {
+    let mut data = vec![4u8];
+    data.extend_from_slice(&bytes.to_le_bytes());
+    Instruction {
+        program_id: COMPUTE_BUDGET,
+        accounts: vec![],
+        data,
+    }
 }
 
 /// The compute-unit limit instruction (ComputeBudget 2).

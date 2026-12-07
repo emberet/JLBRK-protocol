@@ -63,7 +63,7 @@ pub fn check_swap_tx(
     if tx.message.account_keys.first() != Some(funding) {
         return Err("the swap's fee payer is not the funding wallet".into());
     }
-    let ixs = jlbrk_chain::tx::decompile(&tx.message);
+    let ixs = jlbrk_chain::tx::decompile(&tx.message).map_err(|e| e.to_string())?;
     guard
         .check(&ixs, &[(*funding, Role::Funding)])
         .map_err(|e| e.to_string())?;

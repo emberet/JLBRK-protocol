@@ -168,4 +168,43 @@ async fn the_api_serves_state_and_reports_from_the_public_feed() {
     assert_eq!(serde_json::from_str::<Vec<Value>>(&index).unwrap().len(), 1);
     let (code, _) = get(&app, "/api/reports/epo_missing").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
+
+    // No page may be framed (wallet prompts must not be click-jacked).
+    for uri in [
+        "/api/health",
+        "/",
+        &format!("/reports/{epoch}"),
+        "/stadium-full",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let h = resp.headers();
+        assert_eq!(h["x-frame-options"], "DENY", "{uri}");
+        assert_eq!(
+            h["content-security-policy"], "frame-ancestors 'none'",
+            "{uri}"
+        );
+    }
+
+    // Betting is off here (no market): nothing is offered for a wallet to sign.
+    let w = "11111111111111111111111111111112";
+    let (code, body) = get(&app, &format!("/api/compliance/message/{w}")).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("\"betting_off\""), "{body}");
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/bets/build")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"wallet":"{w}","side":"attacker"}}"#
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 }

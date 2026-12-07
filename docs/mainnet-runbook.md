@@ -123,10 +123,9 @@ network checks and is never green.
   faces.
 - **A real wallet bet, by you, on devnet.** The bet flow is tested end to end
   through the API with throwaway keys (`jlbrk-ctl rehearsal bet`, last run
-  2026-12-06), but not yet from a browser wallet extension. Run the devnet
-  rehearsal server, open it in your browser with Phantom (or another Wallet
-  Standard wallet) on devnet, pass the 18+ gate, sign the Terms message, and
-  enter $1 on one side. It should appear on the wager slip and settle with the epoch.
+  2026-12-06) and in the browser with a dev-only mock wallet, but not yet from
+  a real wallet. Follow the checklist in "Wallets: what they warn about" below.
+- **Wallet warnings.** Read the table below and do the parts marked yours.
 - **Live-model balance (the hand-off).** Under the original game the Defender
   won all 12 live matches; the hand-off (docs/decisions.md, 2026-12-06)
   replaced it. Before opening real bets, run the live lab in stages, each with
@@ -140,6 +139,48 @@ network checks and is never green.
   machine's port 8787 (the Cloudflare tunnel). Stop any demo server there
   before step 8, and expect the rehearsal banner to disappear only on the
   mainnet profile.
+
+## 5c. Wallets: what they warn about, and the real-wallet pass
+
+Visitors connect from the top bar (any Wallet Standard wallet: Phantom,
+Solflare, Backpack, MetaMask's Solana, Ledger through a wallet app; Mobile
+Wallet Adapter on Android Chrome; "Open in Phantom / Solflare / Backpack" on
+other phones). Connecting shares the address only; the Terms message and each
+$1 entry are separate clicks and separate wallet approvals; nothing is asked
+while `betting_enabled` is false (docs/decisions.md, 2026-12-07).
+
+| Warning a visitor may see | Cause | What the build does | Yours |
+|---|---|---|---|
+| Phantom: "This dApp could be malicious" | The transaction fails in simulation, or another key signed before the wallet | The wallet signs first; ops co-signs after. `build_bet` checks the entry first (already entered, no token account, too few tokens, too little SOL, betting closed) and simulates unsigned, so a bet that would fail is refused with a sentence before the wallet sees it | Nothing, unless it appears anyway: then note the wallet, the page and the time and check the server log |
+| Phantom: "This domain is new or has not been reviewed yet" | jlbrk.com is new to Phantom's blocklist service | Nothing to do in code | If it still shows a week after launch, file Phantom's review form: https://docs.google.com/forms/d/1JgIxdmolgh_80xMfQKBKx9-QPC7LRdN6LHpFFW8BlKM/viewform |
+| "Unknown program" / unverified program in the transaction view | `jlbrk-bets` has no verified build or published IDL | Nothing to do in code | Publish a verified build and the IDL for the bets program on mainnet |
+| Wallet adds its own fee or "Lighthouse" checks | Phantom (and reportedly Solflare) append Lighthouse asserts and priority fees | The server sets the fee itself (`[bets] priority_fee_micro_lamports`) so wallets leave it; it co-signs only `place_bet` plus Compute Budget settings (fee at most 0.001 SOL) plus at most four read-only Lighthouse asserts, with the same writable accounts (`jlbrk-chain::wallet_bet`). Anything else is refused and nothing moves. Every changed shape is logged (`wallet modified the bet transaction`) | Choose `[bets] lighthouse_on_cosigner` (below) |
+| "Signing a message" for the Terms | The Terms acceptance is a signed text message, not a transaction | The text says what it is; no fee, no transaction. A wallet that signs a different message is refused with a hint | Ledger and other hardware accounts often cannot sign messages: they can connect but not enter (known gap) |
+| Wallet on the wrong network | The wallet is on mainnet while the site is on devnet (or the reverse) | The site says "Switch your wallet to devnet" and does not ask for a signature | Nothing |
+
+**`lighthouse_on_cosigner`.** A Lighthouse assert that names the ops account
+inherits ops' signature. "auto" (default) allows that only while Lighthouse's
+upgrade authority is none on the cluster (checked at start-up and logged);
+"never" refuses such bets; "always" allows them. Before go-live, check
+Lighthouse's program on mainnet (`L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95`)
+and pick one. Wallets normally assert on the bettor's own accounts, which is
+always allowed.
+
+**The real-wallet pass (devnet, yours, before real money).**
+1. Start the devnet rehearsal server with `[betting] enabled = true` and open
+   it in a desktop browser with Phantom set to devnet, holding a little devnet
+   SOL and the devnet token.
+2. Top bar: Connect wallet. Phantom shows only a connection request. Reload:
+   the address comes back without a popup.
+3. Wager slip: Sign Terms acceptance. Phantom shows the text message; no fee.
+4. When the 45-second window opens: Enter $1 on one side. Phantom's preview
+   should show the token leaving and no warning banner. Approve. The entry
+   appears on the slip and in the log (`BetEscrowed`).
+5. Check the API log for `wallet modified the bet transaction` and note the
+   shape (which programs Phantom added).
+6. Repeat 2-4 with Solflare and Backpack, and once on a phone through "Open in
+   Phantom". On Android Chrome, try "Mobile Wallet Adapter".
+7. Disconnect from the top bar; reload: stays disconnected.
 
 ## 6. Create the coin on pump.fun
 
