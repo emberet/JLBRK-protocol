@@ -88,6 +88,27 @@ enum Command {
         /// Skip the typed confirmation.
         #[arg(long)]
         yes: bool,
+        /// Go live with betting off: real matches on mainnet, nothing signed
+        /// or sent. Keys, balances and the bets program are needed only for
+        /// `open-betting`.
+        #[arg(long)]
+        display_only: bool,
+    },
+    /// Turn betting on for a display-only mainnet launch: the full checklist,
+    /// then the bets config on chain (ops signs). Restart with --chain after.
+    OpenBetting {
+        /// Check everything and print the plan; send nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the typed confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Read-only: the creator wallet and unclaimed creator fees of the
+    /// mainnet coin, against the launch cost.
+    Fees {
+        #[arg(long)]
+        json: bool,
     },
     /// Measured USD per epoch by ledger, against the caps, with a 12 h projection.
     Cost {
@@ -292,9 +313,14 @@ fn main() -> ExitCode {
             offline,
             json,
         } => ready::run_ready(&root, cluster, offline, json),
-        Command::SetMainnetCa { ca, dry_run, yes } => {
-            ready::run_set_mainnet_ca(&root, &ca, dry_run, yes)
-        }
+        Command::SetMainnetCa {
+            ca,
+            dry_run,
+            yes,
+            display_only,
+        } => ready::run_set_mainnet_ca(&root, &ca, dry_run, display_only, yes),
+        Command::OpenBetting { dry_run, yes } => ready::run_open_betting(&root, dry_run, yes),
+        Command::Fees { json } => ready::run_fees(&root, json),
         Command::Cost { epochs, json } => cost::run(&root, epochs, json),
         Command::VerifyLog { epoch, json, .. } => verify_log::run(&root, epoch, json),
         Command::Lab {

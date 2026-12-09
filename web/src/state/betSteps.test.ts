@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type BetInputs, STEP_TEXT, betStep, fixFor } from "./betSteps";
+import { BETTING_OFF_NOTICE } from "./bettingCopy";
 
 const ready: BetInputs = {
   bettingEnabled: true,
@@ -17,8 +18,12 @@ describe("betStep", () => {
     expect(betStep({ ...ready, bettingEnabled: false })).toBe("display_only");
     expect(betStep({ ...ready, bettingEnabled: undefined })).toBe("display_only");
     expect(STEP_TEXT.display_only).toBe(
-      "Display-only: you can connect to show your address. This site will not ask your wallet to sign anything.",
+      "Betting isn't open yet. Matches are live now; entries open once the arena's betting goes live. " +
+        "You can connect a wallet to show your address; this site will not ask it to sign anything.",
     );
+    expect(STEP_TEXT.display_only.startsWith(BETTING_OFF_NOTICE)).toBe(true);
+    // Nothing in the notice reads as if an entry could be made now.
+    expect(STEP_TEXT.display_only).not.toMatch(/\$1|TWAP|refund|burn|prize|Display-only/i);
   });
 
   it("walks the gates in order", () => {

@@ -2,12 +2,13 @@
 // full text is the HTML here (the screen shows the same slide).
 
 import { CabinetHeading, Folder, Sheet } from "../components/caseFile";
+import { RULES_BETTING_LATER } from "../state/bettingCopy";
 import { SLIDES, clampSlide } from "../state/slides";
 
 type Go = (path: string) => void;
 
 /** The house rules as slides, with next and previous; the full text is the HTML here. */
-export function RulesSlides({ slide, go }: { slide: number; go: Go }) {
+export function RulesSlides({ slide, go, bettingOpen }: { slide: number; go: Go; bettingOpen: boolean }) {
   const n = clampSlide(slide);
   const sl = SLIDES[n - 1];
   const to = (k: number) => go(k <= 1 ? "/rules" : `/rules/${clampSlide(k)}`);
@@ -19,6 +20,7 @@ export function RulesSlides({ slide, go }: { slide: number; go: Go }) {
           <h2 className="text-[13px] uppercase tracking-[0.14em] text-oxblood" aria-live="polite">
             {sl.title}
           </h2>
+          {sl.betting && !bettingOpen && <p className="mt-2 text-[12px] italic text-type/75">{RULES_BETTING_LATER}</p>}
           <p className="mt-3 text-[15px] leading-relaxed">{sl.lines.join(" ")}</p>
           <div className="mt-6 flex items-center justify-between">
             <button className="btn-ghost rounded-sm px-3 py-1.5 text-xs" disabled={n <= 1} onClick={() => to(n - 1)}>

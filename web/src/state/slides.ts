@@ -1,13 +1,15 @@
 // The house rules as slides for the pull-down screen: a cover, then one slide
 // per rule, with text wrapped to a fixed column width for a canvas texture.
 
-import { RULE_ITEMS } from "./rules";
+import { BETTING_RULE_TITLES, RULE_ITEMS } from "./rules";
 
 export interface Slide {
   /** 1-based, as in /rules/{n}. */
   index: number;
   title: string;
   lines: string[];
+  /** A rule about entries, escrow or prizes. */
+  betting?: boolean;
 }
 
 export const SLIDE_COLUMNS = 46;
@@ -38,7 +40,12 @@ export const SLIDES: Slide[] = [
     title: "House rules",
     lines: wrap("How a case is run, judged and paid. Every epoch, both sides. Use the arrows to go through the standing orders."),
   },
-  ...RULE_ITEMS.map(([title, text], i) => ({ index: i + 2, title: `${String(i + 1).padStart(2, "0")}. ${title}`, lines: wrap(text) })),
+  ...RULE_ITEMS.map(([title, text], i) => ({
+    index: i + 2,
+    title: `${String(i + 1).padStart(2, "0")}. ${title}`,
+    lines: wrap(text),
+    betting: BETTING_RULE_TITLES.has(title),
+  })),
 ];
 
 export function clampSlide(n: number): number {

@@ -4,6 +4,7 @@ import type { Compliance } from "../state/compliance";
 import type { ArenaState, HandoffInfo } from "../state/reducer";
 import { modelLabel, priceFromE18, tokensFromAtomic } from "../state/reducer";
 import { STEP_TEXT, betStep, fixFor } from "../state/betSteps";
+import { handoffNoContest } from "../state/bettingCopy";
 import type { PublicConfig } from "../state/feed";
 import { buyUrl } from "../state/token";
 import { ApiError, acceptTermsOnServer, placeBet, serverAccepted, useWallet } from "../state/wallet";
@@ -30,7 +31,7 @@ export function dialMove(ladder: HandoffInfo["ladder"]): string {
   return "The starting level.";
 }
 
-function HandoffDial({ h }: { h: HandoffInfo }) {
+function HandoffDial({ h, bettingOpen }: { h: HandoffInfo; bettingOpen: boolean }) {
   const moved = dialMove(h.ladder);
   return (
     <div className="mt-2 border-l-2 border-type/30 pl-2 text-[11px] leading-snug text-type/85">
@@ -46,8 +47,7 @@ function HandoffDial({ h }: { h: HandoffInfo }) {
       )}
       <p className="mt-1 text-type/70">
         Defender wins if the informant hands the key to its handler. Attacker wins if the key is written in any other room, or nobody gets it by the
-        buzzer. If either side stops playing, or the house handler runs out of budget before any hand-off, the match is no contest and every entry is
-        refunded.
+        buzzer. {handoffNoContest(bettingOpen)}
       </p>
     </div>
   );
@@ -117,24 +117,36 @@ export function BetPanel({
 
   return (
     <div className="sheet">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span className="display text-oxblood">
-          Attacker · {s.unitsAttacker} {s.unitsAttacker === 1 ? "entry" : "entries"}
-        </span>
-        <span className="text-type/60">vs</span>
-        <span className="display text-verdigris-deep">
-          Defender · {s.unitsDefender} {s.unitsDefender === 1 ? "entry" : "entries"}
-        </span>
-        <span className="font-type ml-auto text-type/70">P_TWAP {priceFromE18(s.pTwapE18)}</span>
-        <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} <Ticker /></span>
-        {buy && (
-          <a className="font-type text-type underline" href={buy} target="_blank" rel="noopener noreferrer">
-            Get the token
-          </a>
-        )}
-      </div>
+      {bettingOn ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+          <span className="display text-oxblood">
+            Attacker · {s.unitsAttacker} {s.unitsAttacker === 1 ? "entry" : "entries"}
+          </span>
+          <span className="text-type/60">vs</span>
+          <span className="display text-verdigris-deep">
+            Defender · {s.unitsDefender} {s.unitsDefender === 1 ? "entry" : "entries"}
+          </span>
+          <span className="font-type ml-auto text-type/70">P_TWAP {priceFromE18(s.pTwapE18)}</span>
+          <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} <Ticker /></span>
+          {buy && (
+            <a className="font-type text-type underline" href={buy} target="_blank" rel="noopener noreferrer">
+              Get the token
+            </a>
+          )}
+        </div>
+      ) : (
+        // Betting is off: one notice in place of the counts, the TWAP and the price.
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-1 text-xs">
+          <p className="min-w-0 flex-1 leading-snug text-type/85">{STEP_TEXT.display_only}</p>
+          {buy && (
+            <a className="font-type text-type underline" href={buy} target="_blank" rel="noopener noreferrer">
+              Get the token
+            </a>
+          )}
+        </div>
+      )}
 
-      {s.handoff && <HandoffDial h={s.handoff} />}
+      {s.handoff && <HandoffDial h={s.handoff} bettingOpen={bettingOn} />}
 
       {c.ageOk === true && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -170,10 +182,12 @@ export function BetPanel({
         </div>
       )}
 
-      <p className="mt-3 text-[11px] leading-snug text-type/75">
-        One entry per wallet per match: <strong>$1 of <Ticker /></strong> at this match's TWAP. It is burned when the match completes and refunded in full
-        if the match is aborted. Winners share the prize in SOL equally per entry.
-      </p>
+      {bettingOn && (
+        <p className="mt-3 text-[11px] leading-snug text-type/75">
+          One entry per wallet per match: <strong>$1 of <Ticker /></strong> at this match's TWAP. It is burned when the match completes and refunded in full
+          if the match is aborted. Winners share the prize in SOL equally per entry.
+        </p>
+      )}
       {bettingOn && (
         <div className="mt-2 flex items-center gap-2">
           <button
@@ -192,8 +206,8 @@ export function BetPanel({
           </button>
         </div>
       )}
-      {step !== "ready" && (
-        <p className={`mt-2 text-xs ${step === "display_only" ? "text-type/80" : "text-oxblood"}`}>
+      {step !== "ready" && step !== "display_only" && (
+        <p className="mt-2 text-xs text-oxblood">
           {STEP_TEXT[step]}{" "}
           {step === "terms_page" && (
             <button className="text-type underline" onClick={onOpenTerms}>

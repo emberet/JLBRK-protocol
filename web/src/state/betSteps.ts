@@ -1,5 +1,7 @@
 // What the wager slip asks of the visitor next. Pure, so every state is tested.
 
+import { BETTING_OFF_NOTICE } from "./bettingCopy";
+
 export type BetStep =
   /** Betting is off on this site: connect only, never a signature. */
   | "display_only"
@@ -41,7 +43,7 @@ export function betStep(i: BetInputs): BetStep {
 }
 
 export const STEP_TEXT: Record<BetStep, string> = {
-  display_only: "Display-only: you can connect to show your address. This site will not ask your wallet to sign anything.",
+  display_only: `${BETTING_OFF_NOTICE} You can connect a wallet to show your address; this site will not ask it to sign anything.`,
   age: "Wallets and entries are for adults (18+).",
   terms_page: "Read and accept the current Terms first.",
   connect: "Connect a wallet to enter.",

@@ -104,11 +104,11 @@ export default function App() {
     }
     switch (focus.kind) {
       case "history":
-        return <History />;
+        return <History bettingOpen={cfg?.betting_enabled === true} />;
       case "records":
         return <Leaderboard />;
       case "rules":
-        return <Rules />;
+        return <Rules bettingOpen={cfg?.betting_enabled === true} />;
       case "terms":
         return <Terms cfg={cfg} c={c} />;
       case "systems":

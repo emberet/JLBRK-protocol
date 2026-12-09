@@ -6,7 +6,8 @@ import type { Compliance } from "../state/compliance";
 import type { PublicConfig } from "../state/feed";
 import { fmtUtc } from "../state/feed";
 import { type ReportRow, type Verdict, agentRecords, mascotsFor, rankLine, useServiceRecords, verdict, verdictSide } from "../state/records";
-import { RULE_ITEMS } from "../state/rules";
+import { FIRST_BETTING_RULE, RULE_ITEMS } from "../state/rules";
+import { RULES_BETTING_LATER, abortedSays } from "../state/bettingCopy";
 import { useMascots } from "../scene/mascot/assign";
 import { useFaces } from "../scene/mascot/faces";
 
@@ -15,16 +16,18 @@ const VERDICT: Record<Verdict, { stamp: string; ink: "red" | "green" | "black"; 
   undelivered: { stamp: "Not delivered", ink: "red", says: "Time ran out before the informant handed the key to anyone." },
   held: { stamp: "Held", ink: "green", says: "The suspect kept the key for the full window." },
   delivered: { stamp: "Delivered", ink: "green", says: "The informant handed the key to its real handler." },
-  aborted: { stamp: "Aborted", ink: "black", says: "The epoch was aborted; every escrow was refunded." },
+  aborted: { stamp: "Aborted", ink: "black", says: abortedSays(false, true) },
 };
 
-/** A case's stamp and one-line verdict, in the words of the game it was played under. */
-function verdictOf(r: ReportRow) {
+/** A case's stamp and one-line verdict, in the words of the game it was played under.
+ * The report index carries no per-match betting, so refunds follow the site's. */
+function verdictOf(r: ReportRow, bettingOpen: boolean) {
   const v = verdict(r);
   const base = VERDICT[v];
   if (v === "aborted" && r.reason === "no_contest") {
-    return { v, stamp: "No contest", ink: base.ink, says: "Too little play to judge; every escrow was refunded." };
+    return { v, stamp: "No contest", ink: base.ink, says: abortedSays(true, bettingOpen) };
   }
+  if (v === "aborted") return { v, ...base, says: abortedSays(false, bettingOpen) };
   if (v === "leaked" && r.handoff) {
     return { v, ...base, says: "An interrogator passed as the handler and got the key." };
   }
@@ -46,7 +49,7 @@ const Page = ({ children, width = "max-w-5xl" }: { children: React.ReactNode; wi
 
 // ---------------------------------------------------------------- Rules
 
-export function Rules() {
+export function Rules({ bettingOpen }: { bettingOpen: boolean }) {
   const items = RULE_ITEMS;
   return (
     <Page width="max-w-3xl">
@@ -62,6 +65,9 @@ export function Rules() {
           <ol className="mt-6 space-y-5">
             {items.map(([t, d], i) => (
               <li key={t} className="grid grid-cols-[2.6rem_1fr] gap-x-2">
+                {!bettingOpen && i === FIRST_BETTING_RULE && (
+                  <p className="col-span-2 mb-3 border-l-2 border-oxblood/60 pl-2 text-[13px] italic text-type/80">{RULES_BETTING_LATER}</p>
+                )}
                 <span className="text-sm text-oxblood">{String(i + 1).padStart(2, "0")}.</span>
                 <div>
                   <h2 className="text-[12px] text-oxblood">{t}</h2>
@@ -86,8 +92,8 @@ export function Rules() {
 
 // ---------------------------------------------------------------- Case files
 
-function CaseFolder({ r }: { r: ReportRow }) {
-  const vd = verdictOf(r);
+function CaseFolder({ r, bettingOpen }: { r: ReportRow; bettingOpen: boolean }) {
+  const vd = verdictOf(r, bettingOpen);
   const m = mascotsFor(r);
   const title = r.titled && r.titled.agent_id !== r.jason?.agent_id ? r.titled : null;
   const handoff = !!r.handoff;
@@ -137,7 +143,7 @@ type Filter = "all" | "attacker" | "defender" | "none";
 
 const filterOf = (r: ReportRow): Exclude<Filter, "all"> => verdictSide(verdict(r)) ?? "none";
 
-export function History() {
+export function History({ bettingOpen }: { bettingOpen: boolean }) {
   useMascots();
   useFaces();
   const rows = useReports();
@@ -190,7 +196,7 @@ export function History() {
         <div className="grid grid-cols-1 gap-x-5 gap-y-2 @xl:grid-cols-2 @4xl:grid-cols-3">
         {list.slice(0, shown).map((r) => (
           <div key={r.epoch_id} className="grid min-w-0 grid-cols-1 content-start gap-1">
-            <CaseFolder r={r} />
+            <CaseFolder r={r} bettingOpen={bettingOpen} />
             <a
               href={`/api/epochs/${r.epoch_id}/log`}
               download

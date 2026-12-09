@@ -200,6 +200,46 @@ always allowed.
    Phantom". On Android Chrome, try "Mobile Wallet Adapter".
 7. Disconnect from the top bar; reload: stays disconnected.
 
+## 5d. The self-funded launch (watch-only first)
+
+Chosen 2026-12-09: the coin goes live before any wallet is funded or the bets
+program is deployed. jlbrk.com runs real matches on mainnet with betting off
+while creator fees build up in the creator wallet; once they cover the launch
+cost (2.95 SOL: about 2.45 for the program deposit and deploy, 0.35 ops, 0.1
+payout, 0.01 treasury, the rest left in the creator wallet) they pay for it,
+and betting opens.
+
+1. Fund only the creator wallet (about 0.05 SOL) and create the coin from it
+   (step 6).
+2. `tools/set-mainnet-ca.sh --display-only --dry-run <CA>`, then without
+   `--dry-run`. The checklist needs what the matches and the site need; keys,
+   balances, the bets program and the price oracle only warn ("needed before
+   betting"). Nothing is signed or sent.
+3. `tools/mac/install-service.sh mainnet-watch` (runs `--launch`, no `--chain`).
+   The site shows mainnet, the contract address, and says betting is not open.
+4. `jlbrk-ctl fees` (read-only, no keys) shows the creator wallet plus unclaimed
+   creator fees against the 2.95 SOL target.
+5. When it is reached: claim the creator fees on pump.fun (so they land in the
+   creator wallet), send the launch funding from the creator wallet, deploy the
+   bets program (step 3), set `[bets].program_id`.
+6. `jlbrk-ctl open-betting --dry-run`, then `jlbrk-ctl open-betting`: the full
+   checklist on the active mainnet config, the coin checked again, a warning
+   if creator fees are still unclaimed, then the bets config on chain (ops
+   signs, about 0.003 SOL).
+7. `tools/mac/install-service.sh mainnet`. The creator wallet's balance at this
+   first `--chain` start becomes the fee baseline: from now on never move SOL
+   out of the creator wallet (later fees would silently refill the gap instead
+   of paying winners) and never send SOL into it (it would be split as fees).
+
+Creator fees earned before betting first opens are kept by the team for these
+costs (Terms, version 2026-12-09-2). Fees earned between the claim in step 5
+and the restart in step 7 go to the first betting match's prize: keep that
+gap short.
+
+After the coin graduates, pump.fun pays creator fees as wrapped SOL; each
+settlement unwraps them into the creator wallet and hands ops back the token
+account's rent, so the creator wallet grows by exactly the fees.
+
 ## 6. Create the coin on pump.fun
 
 From the **creator** wallet, on the pump.fun UI or the SDK: name Jailbreak,

@@ -63,6 +63,38 @@ pub fn transfer(from: &Pubkey, to: &Pubkey, lamports: u64) -> Instruction {
     }
 }
 
+/// SPL Token `CloseAccount` (instruction 9): close `account` and send its
+/// lamports (for wrapped SOL, the whole balance as SOL) to `dest`,
+/// authorised by `owner`.
+pub fn close_account(
+    token_program: &Pubkey,
+    account: &Pubkey,
+    dest: &Pubkey,
+    owner: &Pubkey,
+) -> Instruction {
+    Instruction {
+        program_id: *token_program,
+        accounts: vec![
+            AccountMeta::new(*account, false),
+            AccountMeta::new(*dest, false),
+            AccountMeta::new_readonly(*owner, true),
+        ],
+        data: vec![9],
+    }
+}
+
+/// `(account, dest, owner)` if `ix` is a classic SPL Token `CloseAccount`.
+pub fn as_close_account(ix: &Instruction) -> Option<(Pubkey, Pubkey, Pubkey)> {
+    if ix.program_id != TOKEN || ix.data.as_slice() != [9] || ix.accounts.len() != 3 {
+        return None;
+    }
+    Some((
+        ix.accounts[0].pubkey,
+        ix.accounts[1].pubkey,
+        ix.accounts[2].pubkey,
+    ))
+}
+
 /// `(from, to, lamports)` if `ix` is a System transfer.
 pub fn as_transfer(ix: &Instruction) -> Option<(Pubkey, Pubkey, u64)> {
     if ix.program_id != SYSTEM
