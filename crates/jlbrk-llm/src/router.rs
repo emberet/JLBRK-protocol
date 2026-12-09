@@ -242,7 +242,7 @@ mod tests {
 
     fn cfg() -> Config {
         let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let mut c = Config::load_with_cluster_override(&root, None).unwrap();
+        let mut c = Config::load_shipped(&root, None).unwrap();
         c.arena.llm.providers.insert(
             "nowhere".into(),
             ProviderSection {

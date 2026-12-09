@@ -30,7 +30,7 @@ fn config() -> Config {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     // These are the original game's acceptance tests (tests/handoff.rs covers
     // the hand-off).
-    let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
+    let mut cfg = Config::load_shipped(&root, None).unwrap();
     cfg.pin_original_game();
     cfg
 }

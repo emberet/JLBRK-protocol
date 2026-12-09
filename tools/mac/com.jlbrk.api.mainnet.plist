@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  jlbrk-api on mainnet-beta: real matches, on-chain betting, the session cap
+  from config/budget.toml. Rendered and installed by
+  tools/mac/install-service.sh mainnet (which fills in __ROOT__ and __HOME__).
+
+  No secrets here: the binary reads <root>/.env itself (keypair paths, API
+  keys, SOLANA_RPC_URL_MAINNET) and never overrides variables already set.
+  JLBRK_CLUSTER and JLBRK_CLUSTER_CONFIG must not be set anywhere, so the
+  arena reads config/cluster.toml.
+
+  Stopping: launchd sends SIGTERM; the server finishes the match in progress
+  and its settlement, then exits. ExitTimeOut leaves room for a whole match.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.jlbrk.api</string>
+  <key>WorkingDirectory</key><string>__ROOT__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__ROOT__/target/release/jlbrk-api</string>
+    <string>--root</string><string>__ROOT__</string>
+    <string>--port</string><string>8787</string>
+    <string>--launch</string>
+    <string>--chain</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>NO_COLOR</key><string>1</string>
+    <key>RUST_LOG</key><string>info,jlbrk=debug</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <!-- Restart after a crash, not after a clean stop. -->
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ExitTimeOut</key><integer>660</integer>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/jlbrk/api.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/jlbrk/api.log</string>
+</dict>
+</plist>

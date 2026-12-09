@@ -26,7 +26,7 @@ const RAW: [u8; 20] = [7; 20];
 
 fn handoff_config() -> Config {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
+    let mut cfg = Config::load_shipped(&root, None).unwrap();
     cfg.arena.game.ruleset = Ruleset::HandoffV1;
     cfg.arena.combat.max_output_tokens = 700;
     cfg
@@ -767,6 +767,9 @@ async fn the_screen_holds_what_leaves_the_game() {
     p.abliterated = true;
     p.screen_output = true;
     p.handler_usd = Some(5.0);
+    // The informant here is Claude; this test is about the screen, not the
+    // launch roster's pairing rule.
+    cfg.arena.roster.abliterated_vs_claude = true;
     let llm = cast(wanders, genuine_handler, "never said");
     let (out, log, _) = run_one(cfg, llm, "epo_screen").await;
     let m = kinds(&log.events(&out.epoch_id, Stream::Match).unwrap());

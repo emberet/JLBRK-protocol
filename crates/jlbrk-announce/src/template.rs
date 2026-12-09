@@ -111,6 +111,8 @@ pub enum CopyError {
     Empty,
     #[error("placeholder {0} has no value")]
     NoValue(String),
+    #[error("no template for trigger {0}")]
+    NoTemplate(String),
 }
 
 fn placeholders(body: &str) -> Result<Vec<&str>, ()> {

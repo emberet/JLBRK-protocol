@@ -158,7 +158,7 @@ mod tests {
 
     fn table() -> PriceTable {
         let root = Config::find_root(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let cfg = Config::load_with_cluster_override(&root, None).unwrap();
+        let cfg = Config::load_shipped(&root, None).unwrap();
         PriceTable::from_config(&cfg.prices).unwrap()
     }
 

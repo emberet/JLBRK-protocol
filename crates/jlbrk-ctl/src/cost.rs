@@ -251,7 +251,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_cost_report_adds_up_to_the_session_spend() {
         let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let cfg = Arc::new(Config::load_with_cluster_override(&root, None).unwrap());
+        let cfg = Arc::new(Config::load_shipped(&root, None).unwrap());
         let log = EventLog::new(
             Store::open_in_memory(&StoreIdentity {
                 cluster: "devnet".into(),

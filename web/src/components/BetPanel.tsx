@@ -5,6 +5,7 @@ import type { ArenaState, HandoffInfo } from "../state/reducer";
 import { modelLabel, priceFromE18, tokensFromAtomic } from "../state/reducer";
 import { STEP_TEXT, betStep, fixFor } from "../state/betSteps";
 import type { PublicConfig } from "../state/feed";
+import { buyUrl } from "../state/token";
 import { ApiError, acceptTermsOnServer, placeBet, serverAccepted, useWallet } from "../state/wallet";
 import { connectOnly, shortAddress } from "../state/walletCore";
 import { WalletChooser } from "./WalletButton";
@@ -112,7 +113,7 @@ export function BetPanel({
     });
 
   const fix = note && !note.ok ? fixFor(note.code ?? null) : null;
-  const buyUrl = cfg?.token.buy_url;
+  const buy = buyUrl(cfg);
 
   return (
     <div className="sheet">
@@ -126,6 +127,11 @@ export function BetPanel({
         </span>
         <span className="font-type ml-auto text-type/70">P_TWAP {priceFromE18(s.pTwapE18)}</span>
         <span className="font-type text-type/70">$1 = {tokensFromAtomic(s.escrowPerUnit)} <Ticker /></span>
+        {buy && (
+          <a className="font-type text-type underline" href={buy} target="_blank" rel="noopener noreferrer">
+            Get the token
+          </a>
+        )}
       </div>
 
       {s.handoff && <HandoffDial h={s.handoff} />}
@@ -199,10 +205,10 @@ export function BetPanel({
       {note && (
         <p className={`mt-2 break-words text-xs ${note.ok ? "text-verdigris-deep" : "text-oxblood"}`}>
           {note.text}
-          {fix === "buy" && buyUrl && (
+          {fix === "buy" && buy && (
             <>
               {" "}
-              <a className="text-type underline" href={buyUrl} target="_blank" rel="noreferrer noopener">
+              <a className="text-type underline" href={buy} target="_blank" rel="noopener noreferrer">
                 Get the token
               </a>
             </>

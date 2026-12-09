@@ -22,7 +22,17 @@ fn main() {
     if let Some(sha) = git(&["rev-parse", "HEAD"]).filter(|s| s.len() == 40) {
         println!("cargo:rustc-env=JLBRK_GIT_SHA={sha}");
         let dirty =
-            git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+            // The live machine's switched config/cluster.toml is never
+            // committed (AGENTS.md), so it does not mark the build dirty.
+            git(&[
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+                "--",
+                ":/",
+                ":(top,exclude)config/cluster.toml",
+            ])
+            .is_some_and(|s| !s.is_empty());
         println!("cargo:rustc-env=JLBRK_GIT_DIRTY={dirty}");
     }
 }

@@ -228,7 +228,7 @@ function Overview({ info, go }: { info: SourceInfo; go: (p: string) => void }) {
                 ) : (
                   <span className="font-type">{info.commit.sha.slice(0, 10)}</span>
                 )}
-                {info.commit.uncommitted_changes && " plus changes not yet committed (a rehearsal build)"}
+                {info.commit.uncommitted_changes && " plus changes not yet committed"}
               </>
             ) : (
               `version ${info.version} (commit not recorded)`

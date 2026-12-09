@@ -4,7 +4,9 @@ import { Banner } from "./components/ui";
 import { useCompliance } from "./state/compliance";
 import { useArenaFeed, usePublicConfig } from "./state/feed";
 import { useNarrow } from "./components/DebateCards";
+import { TokenAddress } from "./components/TokenAddress";
 import { WalletButton } from "./components/WalletButton";
+import { tokenMint } from "./state/token";
 import { chainId } from "./state/wallet";
 import { registerMobileWallet } from "./state/walletMobile";
 import { walletStore } from "./state/walletStore";
@@ -138,7 +140,7 @@ export default function App() {
 
   return (
     <div className={`flex min-h-svh flex-col ${highContrast ? "hc" : ""} ${reduceMotion ? "reduce-motion" : ""}`}>
-      <Banner show={cfg?.rehearsal_banner ?? true} />
+      <Banner show={cfg?.rehearsal_banner === true} />
       {/* The filing cabinet: each section is a folder tab on the rail. On a
           phone the rail is one row that swipes sideways, and the two
           preferences sit behind a small menu. */}
@@ -252,6 +254,12 @@ export default function App() {
             <a className="underline" href={cfg.x_url} target="_blank" rel="noreferrer noopener">
               X @{cfg.x_url.replace(/\/+$/, "").split("/").pop()}
             </a>
+          </>
+        )}
+        {tokenMint(cfg) && (
+          <>
+            {" "}
+            · <TokenAddress cfg={cfg} short />
           </>
         )}{" "}
         · Official times are UTC. Original noir

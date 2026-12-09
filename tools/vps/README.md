@@ -21,6 +21,7 @@ trigger stays `jlbrk-ctl set-mainnet-ca`.
    in the payout wallet, and `jlbrk-ctl ready --cluster mainnet-beta` green on
    the VPS itself.
 
-Stopping with `systemctl stop jlbrk` sends SIGINT: the current epoch finishes
-(up to about 7 minutes) and the process exits. A crash mid-match is recovered
+Stopping with `systemctl stop jlbrk` sends SIGINT: the current match finishes
+and settles (up to about 11 minutes; SIGTERM does the same), then the process
+exits. A crash mid-match is recovered
 on restart as an aborted epoch, with every escrow refunded.

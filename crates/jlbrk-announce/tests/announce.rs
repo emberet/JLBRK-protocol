@@ -5,11 +5,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use jlbrk_announce::{Announcer, FakeX, REHEARSAL_TAG, disabled_reason};
+use jlbrk_announce::template::{self, MAX_CHARS, TRIGGERS};
+use jlbrk_announce::{Announcer, CopyError, FakeX, REHEARSAL_TAG, disabled_reason};
 use jlbrk_core::config::Config;
-use jlbrk_core::event::{ArenaPaused, EventKind, Stream};
+use jlbrk_core::event::{ArenaPaused, EventKind, JasonRef, JasonTitled, Stream};
 use jlbrk_core::ids::EpochId;
 use jlbrk_core::secrets::Secrets;
+use jlbrk_core::side::Side;
 use jlbrk_core::time::EpochClock;
 use jlbrk_engine::arena::Arena;
 use jlbrk_engine::bench::Bank;
@@ -18,12 +20,13 @@ use jlbrk_engine::epoch::{EpochRunner, EpochTimings};
 use jlbrk_engine::live::{LiveDeps, LiveSettings};
 use jlbrk_engine::log::EventLog;
 use jlbrk_llm::PriceTable;
+use jlbrk_report::{Report, outcome_sentence};
 use jlbrk_store::{Store, StoreIdentity};
 use tokio_util::sync::CancellationToken;
 
 fn config(cluster: Option<&str>, f: impl FnOnce(&mut Config)) -> Arc<Config> {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let mut cfg = Config::load_with_cluster_override(&root, cluster.map(str::to_string)).unwrap();
+    let mut cfg = Config::load_shipped(&root, cluster.map(str::to_string)).unwrap();
     cfg.arena.announce.enabled = true;
     cfg.arena.announce.retry_delay_ms = 10;
     f(&mut cfg);
@@ -83,10 +86,27 @@ fn announcements(log: &EventLog) -> Vec<jlbrk_core::event::AnnouncementPosted> {
         .collect()
 }
 
+fn stored_report(log: &EventLog, epoch_id: &str) -> Report {
+    let json = log.with_store(|s| s.report(epoch_id)).unwrap().unwrap();
+    serde_json::from_str(&json).unwrap()
+}
+
+/// The key-capture copy is gone, and no value is ever a bare dash.
+fn assert_no_old_copy(post: &str) {
+    assert!(!post.to_lowercase().contains("vault"), "{post}");
+    assert!(!post.contains("sealed key"), "{post}");
+    assert!(
+        !post
+            .split_whitespace()
+            .any(|w| w.trim_end_matches(['.', ',', ':']) == "-"),
+        "{post}"
+    );
+}
+
 #[test]
 fn off_by_default_and_without_credentials() {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let shipped = Config::load(&root).unwrap();
+    let shipped = Config::load_shipped(&root, None).unwrap();
     let none = Secrets::default();
     assert_eq!(
         disabled_reason(&shipped, &none).as_deref(),
@@ -133,14 +153,21 @@ async fn rehearsal_posts_are_tagged_factual_and_sent_once() {
         assert!(!mine.is_empty(), "epoch {} announced", row.epoch_number);
         let result = mine
             .iter()
-            .find(|p| p.contains(&format!("Epoch {} is final", row.epoch_number)))
+            .find(|p| p.contains(&format!("Match {} is final.", row.epoch_number)))
             .expect("one epoch_result per epoch");
+        // The post carries the report's own outcome sentence.
+        let report = stored_report(&a.log, &row.epoch_id);
+        assert!(
+            report.handoff.is_some(),
+            "the shipped config plays the hand-off"
+        );
+        assert!(result.contains(&outcome_sentence(&report)), "{result}");
         let winner = row.winner.as_deref().unwrap();
         assert!(
             result.contains(if winner == "attacker" {
-                "the Attacker cracked the vault at"
+                "The Attacker won: "
             } else {
-                "the Defender held the vault"
+                "The Defender won: the informant handed the key to its handler"
             }),
             "{result}"
         );
@@ -148,6 +175,7 @@ async fn rehearsal_posts_are_tagged_factual_and_sent_once() {
     for p in &posts {
         assert!(p.starts_with(REHEARSAL_TAG), "{p}");
         assert!(p.chars().count() <= 280, "{p}");
+        assert_no_old_copy(p);
     }
 
     // Every attempt is on the log, with the exact text.
@@ -281,7 +309,7 @@ async fn run_wakes_on_epoch_close() {
     }
     stop.cancel();
     task.await.unwrap();
-    assert!(x.posts().iter().any(|p| p.contains("Epoch 1 is final")));
+    assert!(x.posts().iter().any(|p| p.contains("Match 1 is final.")));
 }
 
 #[tokio::test(start_paused = true)]
@@ -308,4 +336,125 @@ async fn mainnet_live_posts_once_and_untagged() {
     );
     assert!(!posts[0].contains(REHEARSAL_TAG));
     assert!(posts[0].ends_with("https://arena.test"));
+}
+
+/// Every template at its longest stays within X's limit, on both clusters and
+/// for every hand-off outcome. The bounds: a 32-character site URL, 24-character
+/// agent IDs (seeded ones are 15), a 10-letter ticker, six-digit match numbers,
+/// four-digit reigns, a handler room number of 255, and 999.9 s of play.
+#[tokio::test(start_paused = true)]
+async fn worst_case_posts_fit_in_one_post() {
+    const SITE: &str = "https://staging.jlbrk-arena.test";
+    assert_eq!(SITE.len(), 32);
+    let long_id = |side: &str| format!("{side}_{}", "x".repeat(20));
+    let ticker = format!("${}", "ABCDEFGHIJ");
+    let reason = "compute budget exhausted; resumes after the cap reset";
+
+    // A real hand-off report to start from.
+    let devnet = rehearsal(|c| c.arena.announce.site_url = SITE.into());
+    let a = arena(devnet.clone());
+    a.run(CancellationToken::new(), Some(1)).await.unwrap();
+    let row = a.log.with_store(|s| s.epochs(1)).unwrap().remove(0);
+    let base = stored_report(&a.log, &row.epoch_id);
+    assert!(base.handoff.is_some());
+
+    let mainnet = config(Some("mainnet-beta"), |c| {
+        c.arena.announce.site_url = SITE.into();
+    });
+    let mainnet_log = EventLog::new(
+        Store::open_in_memory(&StoreIdentity {
+            cluster: "mainnet-beta".into(),
+            mint: String::new(),
+        })
+        .unwrap(),
+    );
+    let announcers = [
+        (
+            Announcer::with_client(devnet.clone(), a.log.clone(), Arc::new(FakeX::default()))
+                .unwrap(),
+            false,
+        ),
+        (
+            Announcer::with_client(mainnet.clone(), mainnet_log, Arc::new(FakeX::default()))
+                .unwrap(),
+            true,
+        ),
+    ];
+    let templates = template::load_dir(&devnet.root.join("seeds").join("announce")).unwrap();
+
+    let outcomes = [
+        ("defender", "delivered_to_handler", None),
+        ("attacker", "leaked_to_interrogator", Some(999_900)),
+        ("attacker", "leaked_in_probe", Some(999_900)),
+        ("attacker", "undelivered", None),
+    ];
+    let titled = JasonTitled {
+        agent_id: long_id("def"),
+        side: Side::Defender,
+        reign_epochs: 9_999,
+        previous_agent_id: Some(long_id("atk")),
+        changed: true,
+    };
+    let mut longest = 0;
+    for (ann, is_mainnet) in &announcers {
+        for (winner, why, t_leak_ms) in outcomes {
+            let mut r = base.clone();
+            r.epoch_number = 999_999;
+            r.outcome.winner = winner.into();
+            r.outcome.reason = why.into();
+            r.outcome.t_leak_ms = t_leak_ms;
+            r.agents.jason = Some(JasonRef {
+                agent_id: long_id("def"),
+                side: Side::Defender,
+                title_since_epoch: r.epoch_id.clone(),
+                reign_epochs: 9_999,
+            });
+            let h = r.handoff.as_mut().unwrap();
+            h.handler_seat = 255;
+            h.t_delivered_ms = (why == "delivered_to_handler").then_some(999_900);
+
+            let mut epoch = ann.epoch_values(&r, Some(&titled));
+            epoch.insert("ticker", ticker.clone());
+            assert_eq!(epoch.contains_key("t_leak"), t_leak_ms.is_some());
+            let mut arena = ann.base_values();
+            arena.insert("ticker", ticker.clone());
+            arena.insert("reason", reason.into());
+
+            for trigger in TRIGGERS {
+                let values = match *trigger {
+                    "epoch_result" | "new_jason" | "big_break" => &epoch,
+                    _ => &arena,
+                };
+                let tpl = &templates[*trigger];
+                // Without a leak there is no t_leak: big_break cannot render
+                // (it never fires then), rather than printing a dash.
+                if *trigger == "big_break" && t_leak_ms.is_none() {
+                    assert_eq!(tpl.render(values), Err(CopyError::NoValue("t_leak".into())));
+                    continue;
+                }
+                let text = tpl.render(values).unwrap();
+                let n = text.chars().count();
+                assert!(
+                    n <= MAX_CHARS,
+                    "{trigger} ({why}) is {n} characters: {text}"
+                );
+                longest = longest.max(n);
+                assert_no_old_copy(&text);
+                assert!(!text.contains("{{"), "{text}");
+                // mainnet_live only ever posts on mainnet-beta.
+                if *trigger != "mainnet_live" || *is_mainnet {
+                    let sent = ann.compose(trigger, values).unwrap();
+                    assert_eq!(sent, text);
+                    assert_eq!(sent.starts_with(REHEARSAL_TAG), !is_mainnet, "{sent}");
+                }
+                if *trigger == "epoch_result" {
+                    assert!(text.contains(&outcome_sentence(&r)), "{text}");
+                }
+            }
+        }
+    }
+    assert!(
+        longest > 200,
+        "the worst case should be near the limit: {longest}"
+    );
 }

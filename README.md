@@ -98,7 +98,7 @@ python3 -I tools/fetch-avatars.py
 | `crates/jlbrk-pay` | Agent wallets: x402 payments, funding wallet swaps and top-ups |
 | `crates/jlbrk-research` | Research agents' metering proxy and sandbox |
 | `crates/jlbrk-api` | HTTP + WebSocket API, serves the web app |
-| `crates/jlbrk-ctl` | Operator CLI: `check`, `ready`, `run`, `verify-log`, `cost`, `set-mainnet-ca` |
+| `crates/jlbrk-ctl` | Operator CLI: `check`, `ready`, `set-mainnet-ca`, `budget`, `cost`, `lab`, `pay`, `research`, `rehearsal`, `verify-log` |
 | `programs/jlbrk-bets` | Anchor program: bets, outcomes, burns, refunds, payouts |
 | `packages/chain-bridge` | TypeScript sidecar for pump.fun and Pyth (holds no keys) |
 | `web/` | The site (Vite, React, Three.js) |

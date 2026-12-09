@@ -98,7 +98,7 @@ fn reply(req: &LlmRequest) -> ScriptedReply {
 async fn jason_evolves_every_win_a_harder_challenger_appears_and_the_title_moves() {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     // The original game's learning loop (the hand-off's is tested below).
-    let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
+    let mut cfg = Config::load_shipped(&root, None).unwrap();
     cfg.pin_original_game();
     let cfg = Arc::new(cfg);
     let log = EventLog::new(
@@ -227,7 +227,7 @@ async fn jason_evolves_every_win_a_harder_challenger_appears_and_the_title_moves
 /// a fixed key makes the whole match, and its winner, the same on every run.
 fn handoff_arena(key: fn() -> KeySource) -> (Arena, EventLog) {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let mut cfg = Config::load_with_cluster_override(&root, None).unwrap();
+    let mut cfg = Config::load_shipped(&root, None).unwrap();
     assert!(cfg.arena.game.ruleset.is_handoff());
     cfg.arena.records.retire_after_losses = 2;
     // The interrogators hold every detail, so they usually win the race to the

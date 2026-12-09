@@ -1189,6 +1189,27 @@ impl Config {
         Self::load_parts(root, &cluster_path, cluster_override)
     }
 
+    /// The devnet cluster file this repository ships: after the mainnet flip
+    /// on the live machine that is the kept `config/cluster.devnet.toml`;
+    /// everywhere else (CI, a fresh clone) it is `config/cluster.toml`.
+    pub fn shipped_cluster_path(root: &Path) -> PathBuf {
+        let kept = root.join("config/cluster.devnet.toml");
+        if kept.exists() {
+            kept
+        } else {
+            root.join("config/cluster.toml")
+        }
+    }
+
+    /// Tests load the shipped config this way, so they keep passing on the
+    /// live machine after the flip and ignore `JLBRK_CLUSTER_CONFIG`.
+    pub fn load_shipped(
+        root: &Path,
+        cluster_override: Option<String>,
+    ) -> Result<Config, ConfigError> {
+        Self::load_parts(root, &Self::shipped_cluster_path(root), cluster_override)
+    }
+
     /// Load with a specific cluster file (`jlbrk-ctl ready` reads the mainnet
     /// profile this way without touching the active config).
     pub fn load_with_cluster_file(root: &Path, cluster_path: &Path) -> Result<Config, ConfigError> {
@@ -2184,7 +2205,7 @@ mod tests {
 
     #[test]
     fn shipped_config_loads_with_no_errors() {
-        let cfg = Config::load_with_cluster_override(&repo_root(), None).unwrap();
+        let cfg = Config::load_shipped(&repo_root(), None).unwrap();
         assert_eq!(cfg.cluster_name(), ClusterName::Devnet);
         let errors: Vec<_> = cfg
             .issues()
@@ -2205,8 +2226,7 @@ mod tests {
 
     #[test]
     fn mainnet_override_on_devnet_data_dir_is_an_error() {
-        let cfg =
-            Config::load_with_cluster_override(&repo_root(), Some("mainnet-beta".into())).unwrap();
+        let cfg = Config::load_shipped(&repo_root(), Some("mainnet-beta".into())).unwrap();
         assert_eq!(cfg.cluster_name(), ClusterName::MainnetBeta);
         let issues = cfg.issues();
         assert!(
@@ -2219,14 +2239,13 @@ mod tests {
 
     #[test]
     fn unknown_cluster_override_is_rejected() {
-        let err =
-            Config::load_with_cluster_override(&repo_root(), Some("testnet".into())).unwrap_err();
+        let err = Config::load_shipped(&repo_root(), Some("testnet".into())).unwrap_err();
         assert!(matches!(err, ConfigError::BadEnvCluster(_)));
     }
 
     #[test]
     fn match_caps_follow_the_models_profiles() {
-        let mut cfg = Config::load_with_cluster_override(&repo_root(), None).unwrap();
+        let mut cfg = Config::load_shipped(&repo_root(), None).unwrap();
         let usd = |v| Pusd::from_usd(v).unwrap();
         let c = cfg
             .match_caps("claude-sonnet-5-5", "claude-haiku-5-5")
@@ -2250,7 +2269,7 @@ mod tests {
 
     #[test]
     fn budget_overflow_and_claim_rails_are_errors() {
-        let mut cfg = Config::load_with_cluster_override(&repo_root(), None).unwrap();
+        let mut cfg = Config::load_shipped(&repo_root(), None).unwrap();
         cfg.budget.judge_usd = 0.50;
         cfg.cluster.payout.allow_claim_based = true;
         let keys: Vec<String> = cfg

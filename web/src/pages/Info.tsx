@@ -353,7 +353,7 @@ export function Systems() {
       <Folder tab="Restricted" clip>
         <Sheet>
           <p className="text-[14px]">The operator panel opens only for the operator's wallet, after it signs a one-time challenge.</p>
-          <p className="mt-2 text-sm text-type/70">Wallet sign-in arrives with the devnet chain. Nothing operational is shown before it.</p>
+          <p className="mt-2 text-sm text-type/70">The operator panel is not built yet. Nothing operational is shown here.</p>
           <div className="mt-4">
             <Stamp ink="red" tilt={-4}>
               Restricted

@@ -33,6 +33,11 @@ pub const RENT_FLOOR_LAMPORTS: u64 = 890_880;
 pub const OPS_LOW_LAMPORTS: u64 = 50_000_000;
 /// Largest clock difference to the chain that still counts as sane.
 pub const MAX_CLOCK_SKEW_SECS: i64 = 30;
+/// Rent ops locks in each match's Epoch account (8 + about 415 bytes, a
+/// little over the exact figure); jlbrk-bets does not close it yet.
+pub const EPOCH_RENT_LAMPORTS: u64 = 3_900_000;
+/// The public mainnet endpoint: rate-limited, unfit for a live arena.
+pub const PUBLIC_MAINNET_RPC_HOST: &str = "api.mainnet-beta.solana.com";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -149,6 +154,92 @@ pub trait Probe: Send + Sync {
     /// Create the jlbrk-bets config for `mint` (signed by ops) unless it
     /// exists; an existing one must match. Only the live flip calls this.
     async fn ensure_bets_config(&self, mint: &Pubkey) -> Result<String>;
+    /// An environment variable (blank counts as unset). Tests override it.
+    fn env(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+    }
+}
+
+/// Environment overrides that would keep a mainnet run off its own file:
+/// `JLBRK_CLUSTER_CONFIG` replaces `config/cluster.toml` outright, and a
+/// `JLBRK_CLUSTER` other than mainnet-beta renames it (and then the data
+/// directory check refuses to start).
+pub fn env_findings(cluster: Option<&str>, cluster_config: Option<&str>) -> Vec<(Status, String)> {
+    let mut out = vec![];
+    if let Some(p) = cluster_config {
+        out.push((
+            Status::Fail,
+            format!("JLBRK_CLUSTER_CONFIG is set ({p}); remove it from .env so the arena reads config/cluster.toml"),
+        ));
+    }
+    match cluster {
+        Some(n) if n != ClusterName::MainnetBeta.as_str() => out.push((
+            Status::Fail,
+            format!("JLBRK_CLUSTER is {n}; remove it from .env before the switch"),
+        )),
+        _ => {}
+    }
+    if out.is_empty() {
+        out.push((
+            Status::Pass,
+            "no cluster overrides in the environment".into(),
+        ));
+    }
+    out
+}
+
+/// Roster models that will not play, and why: their platform key is not set,
+/// they are wallet-paid with x402 off, or they have not passed
+/// `jlbrk-ctl check --model`. Claude models are covered by the anthropic check.
+pub fn roster_findings(
+    cfg: &Config,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(Status, String)> {
+    let checked = jlbrk_engine::arena::open_models_available(cfg, |_| true);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = vec![];
+    let mut playing = 0;
+    let roster = &cfg.arena.roster;
+    for m in roster.attackers.iter().chain(&roster.defenders) {
+        if !seen.insert(m.clone()) {
+            continue;
+        }
+        let Some(provider) = cfg
+            .prices
+            .models
+            .get(m)
+            .and_then(|p| p.profile.provider.clone())
+        else {
+            continue;
+        };
+        let Some(section) = cfg.arena.llm.providers.get(&provider) else {
+            out.push((
+                Status::Fail,
+                format!("{m}: provider {provider} is not configured"),
+            ));
+            continue;
+        };
+        let why = if section.wallet_paid() {
+            (!cfg.cluster.x402.enabled).then(|| "wallet-paid and [x402] is off".to_string())
+        } else if env(&section.key_env).is_none() {
+            Some(format!("{} is not set", section.key_env))
+        } else {
+            None
+        };
+        let why = why.or_else(|| {
+            (roster.require_check && !checked.contains(m))
+                .then(|| format!("run jlbrk-ctl check --model {m}"))
+        });
+        match why {
+            Some(w) => out.push((Status::Warn, format!("{m} will not play: {w}"))),
+            None => playing += 1,
+        }
+    }
+    out.push((
+        Status::Pass,
+        format!("{playing} open model(s) ready to play"),
+    ));
+    out
 }
 
 /// The config `ready` checks for `cluster`: the active one if it is that
@@ -230,6 +321,29 @@ pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: boo
                 None => l.push(Status::Pass, "rpc", format!("genesis {g}")),
             },
             Err(e) => l.push(Status::Fail, "rpc", format!("unreachable: {e:#}")),
+        }
+    }
+
+    if name.is_mainnet() {
+        // The RPC the arena will actually use (Config::rpc_url's order).
+        let rpc = probe
+            .env("SOLANA_RPC_URL_MAINNET")
+            .or_else(|| probe.env("SOLANA_RPC_URL"))
+            .unwrap_or_else(|| c.cluster.rpc_url.clone());
+        if rpc.contains(PUBLIC_MAINNET_RPC_HOST) && cfg.arena.betting.enabled {
+            l.push(
+                Status::Fail,
+                "rpc",
+                "the arena would use the public mainnet endpoint; set SOLANA_RPC_URL_MAINNET in .env to a paid RPC",
+            );
+        }
+        // Nothing in the environment overrides the mainnet file.
+        let (cl, cc) = (
+            probe.env("JLBRK_CLUSTER"),
+            probe.env("JLBRK_CLUSTER_CONFIG"),
+        );
+        for (st, d) in env_findings(cl.as_deref(), cc.as_deref()) {
+            l.push(st, "environment", d);
         }
     }
 
@@ -352,21 +466,52 @@ pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: boo
             }
         }
         if let Some(o) = parse_key(&w.ops_public) {
+            // Each match locks an Epoch account's rent; keep a day's worth.
+            let stride = u64::from(cfg.arena.epoch.stride_secs.max(1));
+            let per_day = 86_400 / stride * EPOCH_RENT_LAMPORTS;
+            let low = OPS_LOW_LAMPORTS.max(per_day);
+            let hours = |lamports: u64| lamports / EPOCH_RENT_LAMPORTS * stride / 3600;
             match probe.account(&o).await {
-                Ok(Some(a)) if a.lamports >= OPS_LOW_LAMPORTS => l.push(
+                Ok(Some(a)) if a.lamports >= low => l.push(
                     Status::Pass,
                     "ops balance",
+                    format!(
+                        "{} lamports, about {} h of match rent",
+                        a.lamports,
+                        hours(a.lamports)
+                    ),
+                ),
+                Ok(a) => {
+                    let n = a.map_or(0, |a| a.lamports);
+                    l.push(
+                        Status::Warn,
+                        "ops balance",
+                        format!(
+                            "{n} lamports, about {} h of match rent; ops pays fees, fronts Bet rent and locks {EPOCH_RENT_LAMPORTS} per match (about {per_day} a day)",
+                            hours(n)
+                        ),
+                    )
+                }
+                Err(e) => l.push(Status::Fail, "ops balance", format!("{e:#}")),
+            }
+        }
+        // `jlbrk-api --chain` refuses to start below the rent floor.
+        if let Some(cr) = parse_key(&w.creator_public) {
+            match probe.account(&cr).await {
+                Ok(Some(a)) if a.lamports >= RENT_FLOOR_LAMPORTS => l.push(
+                    Status::Pass,
+                    "creator balance",
                     format!("{} lamports", a.lamports),
                 ),
                 Ok(a) => l.push(
-                    Status::Warn,
-                    "ops balance",
+                    Status::Fail,
+                    "creator balance",
                     format!(
-                        "{} lamports; ops pays fees and fronts Bet rent",
+                        "{} lamports; the creator wallet needs at least {RENT_FLOOR_LAMPORTS} (rent floor) or the arena will not start",
                         a.map_or(0, |a| a.lamports)
                     ),
                 ),
-                Err(e) => l.push(Status::Fail, "ops balance", format!("{e:#}")),
+                Err(e) => l.push(Status::Fail, "creator balance", format!("{e:#}")),
             }
         }
     }
@@ -496,6 +641,44 @@ pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: boo
             "compliance",
             format!("18+ gate, Terms {}, disclaimer", comp.tos_version),
         );
+    }
+
+    // The site serves web/dist: its Terms must be the ones checked above.
+    match std::fs::read_to_string(root.join("web/dist/legal/terms.md")) {
+        Ok(built) if built == terms => {
+            l.push(Status::Pass, "site build", "web/dist has the current Terms")
+        }
+        Ok(_) => l.push(
+            Status::Fail,
+            "site build",
+            "web/dist/legal/terms.md differs from web/public; run npm run build",
+        ),
+        Err(_) => l.push(
+            Status::Warn,
+            "site build",
+            "web/dist is not built; run npm run build before starting the arena",
+        ),
+    }
+
+    // Betting and the token page.
+    if !cfg.arena.betting.enabled {
+        l.push(
+            Status::Warn,
+            "betting",
+            "[betting] enabled = false: the arena opens display-only and --chain refuses to start",
+        );
+    }
+    if !c.token.mint.trim().is_empty() && c.token.buy_url.trim().is_empty() {
+        l.push(
+            Status::Warn,
+            "token",
+            "token.buy_url is empty: the site shows the contract address without a buy link",
+        );
+    }
+
+    // Which roster models will actually play.
+    for (st, d) in roster_findings(cfg, &|k| probe.env(k)) {
+        l.push(st, "roster", d);
     }
 
     // The data directory is fresh or already this cluster's (never a devnet save).
@@ -704,7 +887,16 @@ pub fn profile_with_mint(profile: &str, mint: &Pubkey) -> Result<String> {
     if profile.matches(needle).count() != 1 {
         bail!("{MAINNET_PROFILE} must contain exactly one empty `mint = \"\"` line under [token]");
     }
-    let out = profile.replacen(needle, &format!("\nmint = \"{mint}\""), 1);
+    let mut out = profile.replacen(needle, &format!("\nmint = \"{mint}\""), 1);
+    // The pump.fun page for the coin, unless one is already set.
+    let buy = "\nbuy_url = \"\"";
+    if out.matches(buy).count() == 1 {
+        out = out.replacen(
+            buy,
+            &format!("\nbuy_url = \"https://pump.fun/coin/{mint}\""),
+            1,
+        );
+    }
     let v: toml::Value = toml::from_str(&out).context("the promoted profile is not valid TOML")?;
     if v.get("token")
         .and_then(|t| t.get("mint"))
@@ -823,7 +1015,7 @@ pub async fn set_mainnet_ca(
     let wrote = apply_flip(root, &target, &promoted)?;
     println!("bets config: {sig}");
     println!("mainnet-beta is now the active cluster. Restart the arena:");
-    println!("  tools/run-local.sh --launch --chain");
+    println!("  tools/mac/install-service.sh mainnet   (or tools/run-local.sh --launch --chain)");
     Ok(Flip {
         mint,
         dry_run,
@@ -1357,7 +1549,7 @@ mod tests {
     #[test]
     fn x402_findings_catch_missing_payees_keys_and_shared_keys() {
         let repo = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let mut cfg = Config::load_with_cluster_override(&repo, None).unwrap();
+        let mut cfg = Config::load_shipped(&repo, None).unwrap();
         // Venice plays on the roster; x402 on, no payee yet, agents get a share.
         cfg.arena.roster.attackers = vec!["venice/deepseek-v4.1-flash-abliterated".into()];
         cfg.cluster.x402.enabled = true;
@@ -1431,6 +1623,7 @@ mod tests {
         anthropic: std::result::Result<String, String>,
         mint: MintReport,
         ensured: Mutex<Vec<Pubkey>>,
+        env: HashMap<String, String>,
     }
 
     impl Fake {
@@ -1445,6 +1638,7 @@ mod tests {
             accounts.insert(key(TREASURY), acct(SYSTEM, 1_000_000, false));
             accounts.insert(key(PAYOUT), acct(SYSTEM, 2_000_000_000, false));
             accounts.insert(key(OPS), acct(SYSTEM, 1_000_000_000, false));
+            accounts.insert(key(CREATOR), acct(SYSTEM, 10_000_000, false));
             accounts.insert(idl, acct(Pubkey::new_from_array([7; 32]), 1, true));
             accounts.insert(key(MINT), acct(TOKEN_2022, 3_000_000, false));
             Self {
@@ -1457,6 +1651,10 @@ mod tests {
                     problems: vec![],
                 },
                 ensured: Mutex::new(vec![]),
+                env: HashMap::from([(
+                    "SOLANA_RPC_URL_MAINNET".to_string(),
+                    "https://paid-rpc.example/key".to_string(),
+                )]),
             }
         }
     }
@@ -1495,6 +1693,9 @@ mod tests {
             self.ensured.lock().unwrap().push(*mint);
             Ok("cfg created in fake-sig".into())
         }
+        fn env(&self, name: &str) -> Option<String> {
+            self.env.get(name).cloned()
+        }
     }
 
     struct Fixture {
@@ -1515,9 +1716,15 @@ mod tests {
             for d in ["config", "web/public/legal", "programs/jlbrk-bets/idl"] {
                 std::fs::create_dir_all(r.join(d)).unwrap();
             }
-            for f in ["arena.toml", "budget.toml", "prices.toml", "cluster.toml"] {
+            for f in ["arena.toml", "budget.toml", "prices.toml"] {
                 std::fs::copy(repo.join("config").join(f), r.join("config").join(f)).unwrap();
             }
+            // The shipped devnet file, even on the live machine after the flip.
+            std::fs::copy(
+                Config::shipped_cluster_path(&repo),
+                r.join("config/cluster.toml"),
+            )
+            .unwrap();
             std::fs::copy(
                 repo.join("programs/jlbrk-bets/idl/jlbrk_bets.json"),
                 r.join("programs/jlbrk-bets/idl/jlbrk_bets.json"),
@@ -1528,7 +1735,7 @@ mod tests {
                 r.join("web/public/legal/disclaimer.md"),
             )
             .unwrap();
-            let tos = Config::load_with_cluster_override(&repo, None)
+            let tos = Config::load_shipped(&repo, None)
                 .unwrap()
                 .arena
                 .compliance
@@ -1547,27 +1754,31 @@ mod tests {
         /// Rewrite the mainnet profile from the shipped one.
         fn profile(&self, edit: impl FnOnce(String) -> String) {
             let repo = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-            let mut p = std::fs::read_to_string(repo.join(MAINNET_PROFILE)).unwrap();
-            for (field, v) in [
+            // Edited as TOML, so the repo's profile may already hold Ember's
+            // real public addresses: the fixture sets its own either way.
+            let text = std::fs::read_to_string(repo.join(MAINNET_PROFILE)).unwrap();
+            let mut v: toml::Value = toml::from_str(&text).unwrap();
+            let set = |v: &mut toml::Value, table: &str, field: &str, val: toml::Value| {
+                v[table].as_table_mut().unwrap().insert(field.into(), val);
+            };
+            for (field, k) in [
                 ("creator_public", key(CREATOR)),
                 ("ops_public", key(OPS)),
                 ("payout_public", key(PAYOUT)),
                 ("team_treasury_public", key(TREASURY)),
                 ("operator_public", key(OPERATOR)),
             ] {
-                let pat = format!("\n{field} = \"\"");
-                assert!(p.contains(&pat), "{field}");
-                p = p.replacen(&pat, &format!("\n{field} = \"{v}\""), 1);
+                set(&mut v, "wallets", field, k.to_string().into());
             }
-            p = p.replacen(
-                "\nprogram_id = \"\"",
-                &format!("\nprogram_id = \"{}\"", self.idl),
-                1,
-            );
-            p = p.replace(
-                "https://api.mainnet-beta.solana.com",
-                "https://rpc.mainnet.example",
-            );
+            set(&mut v, "bets", "program_id", self.idl.to_string().into());
+            set(&mut v, "token", "mint", "".into());
+            set(&mut v, "token", "buy_url", "".into());
+            set(&mut v, "fees", "agents_bps", 0.into());
+            set(&mut v, "x402", "enabled", false.into());
+            let rpc = v["cluster"].as_table_mut().unwrap();
+            rpc.insert("rpc_url".into(), "https://rpc.mainnet.example".into());
+            rpc.insert("ws_url".into(), "wss://rpc.mainnet.example".into());
+            let p = toml::to_string(&v).unwrap();
             std::fs::write(self.root().join(MAINNET_PROFILE), edit(p)).unwrap();
         }
 
@@ -1692,6 +1903,28 @@ mod tests {
                 "bets.program",
                 Box::new(|p| p.accounts.retain(|_, a| !a.executable)),
             ),
+            (
+                "creator balance",
+                Box::new(|p| p.accounts.get_mut(&key(CREATOR)).unwrap().lamports = 1),
+            ),
+            (
+                "environment",
+                Box::new(|p| {
+                    p.env.insert(
+                        "JLBRK_CLUSTER_CONFIG".into(),
+                        "data/demo/cluster.toml".into(),
+                    );
+                }),
+            ),
+            (
+                "public mainnet endpoint",
+                Box::new(|p| {
+                    p.env.insert(
+                        "SOLANA_RPC_URL_MAINNET".into(),
+                        "https://api.mainnet-beta.solana.com".into(),
+                    );
+                }),
+            ),
         ];
         for (item, break_it) in cases {
             let mut p = Fake::green(f.idl);
@@ -1704,15 +1937,16 @@ mod tests {
             assert!(p.ensured.lock().unwrap().is_empty());
             f.untouched(&before);
         }
-        // Placeholder Terms block a launch.
+        // Placeholder Terms block a launch (the stub's own markers, with the
+        // current version so only the placeholder check can fire).
+        let tos = Config::load_with_cluster_override(f.root(), None)
+            .unwrap()
+            .arena
+            .compliance
+            .tos_version;
         std::fs::write(
             f.root().join("web/public/legal/terms.md"),
-            std::fs::read_to_string(
-                Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR")))
-                    .unwrap()
-                    .join("web/public/legal/terms.md"),
-            )
-            .unwrap(),
+            format!("TERMS (STUB, version {tos})\n\nTHIS IS A PLACEHOLDER.\n"),
         )
         .unwrap();
         let e = f
@@ -1817,7 +2051,8 @@ mod tests {
             "the devnet config is kept"
         );
         assert!(f.root().join("data/mainnet").is_dir());
-        let live = Config::load_with_cluster_override(f.root(), None).unwrap();
+        let live =
+            Config::load_with_cluster_file(f.root(), &f.root().join(ACTIVE_CLUSTER)).unwrap();
         assert!(live.cluster_name().is_mainnet());
         assert_eq!(live.cluster.token.mint, key(MINT).to_string());
         assert!(live.data_dir().ends_with("data/mainnet"));
@@ -1833,9 +2068,76 @@ mod tests {
         let profile = std::fs::read_to_string(repo.join(MAINNET_PROFILE)).unwrap();
         let out = profile_with_mint(&profile, &key(MINT)).unwrap();
         assert!(out.contains(&format!("mint = \"{}\"", key(MINT))));
+        let v: toml::Value = toml::from_str(&out).unwrap();
+        assert_eq!(
+            v["token"]["buy_url"].as_str(),
+            Some(format!("https://pump.fun/coin/{}", key(MINT)).as_str()),
+            "an empty buy_url becomes the coin's pump.fun page"
+        );
         assert!(
             profile_with_mint(&out, &key(MINT)).is_err(),
             "a set mint is not overwritten"
+        );
+        // A buy_url already set is kept.
+        let custom = profile.replace("buy_url = \"\"", "buy_url = \"https://example.com/buy\"");
+        let out = profile_with_mint(&custom, &key(MINT)).unwrap();
+        assert!(out.contains("buy_url = \"https://example.com/buy\""));
+    }
+
+    #[test]
+    fn env_overrides_block_mainnet() {
+        assert!(matches!(
+            env_findings(None, None).as_slice(),
+            [(Status::Pass, _)]
+        ));
+        assert!(matches!(
+            env_findings(Some("mainnet-beta"), None).as_slice(),
+            [(Status::Pass, _)]
+        ));
+        let f = env_findings(Some("devnet"), Some("data/demo/cluster.toml"));
+        assert_eq!(f.len(), 2);
+        assert!(f.iter().all(|(s, _)| *s == Status::Fail));
+        assert!(
+            f[0].1.contains("JLBRK_CLUSTER_CONFIG") && f[1].1.contains("JLBRK_CLUSTER is devnet")
+        );
+    }
+
+    #[test]
+    fn roster_findings_name_models_that_will_not_play() {
+        let repo = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut cfg = Config::load_shipped(&repo, None).unwrap();
+        cfg.root = tempfile::tempdir().unwrap().keep();
+        cfg.cluster.x402.enabled = false;
+        cfg.arena.roster.require_check = true;
+        let warn = |f: &[(Status, String)], needle: &str| {
+            f.iter()
+                .any(|(s, d)| *s == Status::Warn && d.contains(needle))
+        };
+        // No keys at all: every open model is named with its missing key.
+        let f = roster_findings(&cfg, &|_| None);
+        assert!(
+            warn(
+                &f,
+                "opencode/qwen3.8-max will not play: OPENCODE_API_KEY is not set"
+            ),
+            "{f:?}"
+        );
+        // Keys set but no check passed (empty data dir): told to run the check.
+        let f = roster_findings(&cfg, &|_| Some("k".into()));
+        assert!(
+            warn(&f, "run jlbrk-ctl check --model opencode/qwen3.8-max"),
+            "{f:?}"
+        );
+        // Checks not required: every keyed model plays.
+        cfg.arena.roster.require_check = false;
+        cfg.arena
+            .roster
+            .attackers
+            .retain(|m| !m.starts_with("venice/"));
+        let f = roster_findings(&cfg, &|_| Some("k".into()));
+        assert!(
+            matches!(f.as_slice(), [(Status::Pass, d)] if !d.starts_with("0 ")),
+            "{f:?}"
         );
     }
 }

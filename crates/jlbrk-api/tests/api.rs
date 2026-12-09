@@ -33,7 +33,7 @@ async fn get(app: &axum::Router, uri: &str) -> (StatusCode, String) {
 #[tokio::test(start_paused = true)]
 async fn the_api_serves_state_and_reports_from_the_public_feed() {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let cfg = Arc::new(Config::load_with_cluster_override(&root, None).unwrap());
+    let cfg = Arc::new(Config::load_shipped(&root, None).unwrap());
     let log = EventLog::new(
         Store::open_in_memory(&StoreIdentity {
             cluster: "devnet".into(),
