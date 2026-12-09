@@ -213,7 +213,7 @@ x_url = "https://x.com/jlbrkai"
 
 [compliance]
 age_gate_min_years = 18
-tos_version = "2026-12-09-1"
+tos_version = "2026-12-09-2"
 disclaimer_path = "web/public/legal/disclaimer.md"
 
 [announce]

@@ -237,6 +237,9 @@ impl ChainMarket {
         d.ops.insert(keys.payout.pubkey());
         d.creator.extend([treasury, keys.payout.pubkey()]);
         d.creator.extend(funding);
+        // Only to hand back the rent ops paid for the creator's wrapped-SOL
+        // account (see `unwrap_creator_wsol`).
+        d.creator.insert(keys.ops.pubkey());
         d.payout.insert(treasury);
         let guard = Guard {
             bets_program: program,
@@ -288,6 +291,41 @@ impl ChainMarket {
     /// The creator's balance floor: everything above it is fees not yet split.
     /// Also checks the treasury exists: a small team share cannot create a new
     /// account below the rent floor, so the split would fail.
+    /// pump.fun pays AMM creator fees (after the coin graduates) as wrapped
+    /// SOL into the creator's WSOL account, which the collect creates with
+    /// ops paying its rent. Only SOL in the creator wallet counts as fees, so
+    /// unwrap it into the creator wallet and hand ops its rent back: the
+    /// creator wallet then grows by exactly the fees. Nothing to do while the
+    /// account is missing or empty.
+    async fn unwrap_creator_wsol(&self) -> Result<Option<String>> {
+        let creator = self.keys.creator.pubkey();
+        let ops = self.keys.ops.pubkey();
+        let ata = programs::associated_token_address(&creator, &programs::WSOL, &programs::TOKEN);
+        let Some(a) = self.rpc.account(&ata).await? else {
+            return Ok(None);
+        };
+        let amount = jlbrk_chain::rpc::token_amount(&a.data).unwrap_or(0);
+        if amount == 0 {
+            return Ok(None);
+        }
+        let rent = a.lamports.saturating_sub(amount);
+        let ixs = [
+            programs::close_account(&programs::TOKEN, &ata, &creator, &creator),
+            programs::transfer(&creator, &ops, rent),
+        ];
+        let l = self
+            .sender
+            .send(
+                &ixs,
+                &self.keys.ops,
+                &[&self.keys.creator],
+                &[(ops, SOL / 100), (creator, rent)],
+            )
+            .await?;
+        tracing::info!("unwrapped {amount} lamports of creator fees paid as WSOL");
+        Ok(Some(l.signature.to_string()))
+    }
+
     async fn init_baseline(&self) -> Result<()> {
         let floor = self.rpc.minimum_balance_for_rent_exemption(0).await?;
         if self.rpc.balance(&self.treasury).await? < floor {
@@ -677,6 +715,9 @@ impl ChainMarket {
                 )
                 .await?;
             sigs.push(l.signature.to_string());
+            if let Some(sig) = self.unwrap_creator_wsol().await? {
+                sigs.push(sig);
+            }
             let baseline: u64 = self
                 .kv(KV_BASELINE)
                 .and_then(|v| v.parse().ok())

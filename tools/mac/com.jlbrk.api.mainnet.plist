@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  jlbrk-api on mainnet-beta: real matches, on-chain betting, the session cap
-  from config/budget.toml. Rendered and installed by
-  tools/mac/install-service.sh mainnet (which fills in __ROOT__ and __HOME__).
+  jlbrk-api on mainnet-beta: real matches and the session cap from
+  config/budget.toml, with on-chain betting (`mainnet`, adds chain) or without
+  it (`mainnet-watch`). Rendered and installed by tools/mac/install-service.sh,
+  which fills in the root, home and chain placeholders.
 
   No secrets here: the binary reads <root>/.env itself (keypair paths, API
   keys, SOLANA_RPC_URL_MAINNET) and never overrides variables already set.
@@ -23,7 +24,7 @@
     <string>--root</string><string>__ROOT__</string>
     <string>--port</string><string>8787</string>
     <string>--launch</string>
-    <string>--chain</string>
+    __CHAIN_ARG__
   </array>
   <key>EnvironmentVariables</key>
   <dict>

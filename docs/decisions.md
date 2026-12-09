@@ -1087,3 +1087,37 @@ switch when the CA arrives.
   `Config::load_shipped` (the kept `config/cluster.devnet.toml` when present),
   so the workspace still tests on the live machine; the switched
   `config/cluster.toml` is never committed and no longer marks the build dirty.
+
+## Self-funded launch: watch-only first (2026-12-09, Ember)
+
+Ember chose to fund the launch from the coin's own creator fees: the coin goes
+live with jlbrk.com running real matches on mainnet and betting off, and once
+the creator wallet plus unclaimed fees reach 2.95 SOL, that SOL funds the bets
+program deploy and the ops, payout and treasury wallets, and betting opens.
+Transfers stay Ember's (the assistant prepares the commands and checks the
+balances). Creator fees earned before betting first opens are kept by the team
+for these costs; the Terms say so (`tos_version` 2026-12-09-2).
+
+- **`set-mainnet-ca --display-only`** validates the CA as before and promotes
+  the profile, but runs the checklist in display-only mode (signing keys,
+  balances, the bets program and the oracle only warn) and creates no bets
+  config. Nothing is signed or sent.
+- **`jlbrk-ctl open-betting`** turns betting on later: it needs mainnet active
+  with a mint, runs the full checklist, checks the coin again, warns about
+  unclaimed creator fees (the first settled match would count them), and
+  creates the bets config. The restart with `--chain` stays the operator's.
+- **`jlbrk-ctl fees`**: read-only, keyless; the creator wallet and unclaimed
+  fees (`pump.pending_fees`) against the launch cost.
+- **Watch-only to betting on one data directory is safe**: display-only epochs
+  have no `chain:number:<epoch>` row, so recovery and settlement never touch
+  them on chain; the program numbers chain epochs from its own counter.
+- **Wrapped-SOL creator fees.** After graduation, `collectCoinCreatorFee` pays
+  the creator in WSOL (the SDK unwraps only when the creator pays the
+  transaction, and ops pays ours), which the creator-balance attribution never
+  counted. Settlement now closes the creator's WSOL account into the creator
+  wallet and transfers that account's rent back to ops (the collect recreates
+  it with ops paying). The guard allows the creator exactly that close (its own
+  WSOL account, into itself) and SOL to ops; nothing else new.
+- **Site with betting off**: no "Wagers open", no betting countdown, a notice in
+  the wager slip, a note above the betting rules, and no refund wording for
+  matches without betting.

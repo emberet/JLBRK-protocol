@@ -2,8 +2,9 @@
 # Swap the Mac's jlbrk.com server (launchd agent com.jlbrk.api) between the
 # devnet demo and mainnet. The tunnel (com.jlbrk.tunnel) is not touched.
 #
-#   tools/mac/install-service.sh mainnet   # real matches, --launch --chain
-#   tools/mac/install-service.sh demo      # put the saved demo agent back
+#   tools/mac/install-service.sh mainnet         # real matches, betting on (--launch --chain)
+#   tools/mac/install-service.sh mainnet-watch   # real matches, betting off (--launch)
+#   tools/mac/install-service.sh demo            # put the saved demo agent back
 #
 # The running server is stopped gracefully first (SIGTERM: it finishes the
 # match in progress and its settlement), which can take up to 11 minutes.
@@ -28,13 +29,21 @@ stop() {
 }
 
 case "${1:-}" in
-  mainnet)
+  mainnet|mainnet-watch)
+    if [ "$1" = mainnet ]; then
+      CHAIN_ARG='<string>--chain</string>'
+      WHAT="mainnet-beta with betting on"
+    else
+      CHAIN_ARG=''
+      WHAT="mainnet-beta, watch-only (betting off)"
+    fi
     [ -x target/release/jlbrk-api ] || { echo "build first: cargo build --release -p jlbrk-api" >&2; exit 1; }
     [ -f web/dist/index.html ] || { echo "build the site first: npm run build" >&2; exit 1; }
     grep -q '^name = "mainnet-beta"' config/cluster.toml \
       || { echo "config/cluster.toml is not mainnet-beta: run tools/set-mainnet-ca.sh first" >&2; exit 1; }
     tmp="$(mktemp)"
-    sed -e "s#__ROOT__#$ROOT#g" -e "s#__HOME__#$HOME#g" tools/mac/com.jlbrk.api.mainnet.plist > "$tmp"
+    sed -e "s#__ROOT__#$ROOT#g" -e "s#__HOME__#$HOME#g" -e "s#__CHAIN_ARG__#$CHAIN_ARG#" \
+      tools/mac/com.jlbrk.api.mainnet.plist > "$tmp"
     plutil -lint "$tmp" >/dev/null
     mkdir -p "$HOME/Library/Logs/jlbrk"
     stop
@@ -44,7 +53,7 @@ case "${1:-}" in
     fi
     mv "$tmp" "$PLIST"
     launchctl bootstrap "$DOMAIN" "$PLIST"
-    echo "started $LABEL on mainnet-beta; log: $HOME/Library/Logs/jlbrk/api.log"
+    echo "started $LABEL on $WHAT; log: $HOME/Library/Logs/jlbrk/api.log"
     ;;
   demo)
     [ -f "$DEMO_SAVED" ] || { echo "no saved demo agent at $DEMO_SAVED" >&2; exit 1; }
@@ -54,7 +63,7 @@ case "${1:-}" in
     echo "started the demo agent again"
     ;;
   *)
-    echo "usage: $0 mainnet|demo" >&2
+    echo "usage: $0 mainnet|mainnet-watch|demo" >&2
     exit 2
     ;;
 esac

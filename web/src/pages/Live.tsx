@@ -17,21 +17,9 @@ import type { RoomControl } from "../scene/TableScene";
 import { agentRecords, useReportRows } from "../state/records";
 import { History, Leaderboard, Terms } from "./Info";
 import { RulesSlides } from "./Rules";
+import { abortCaption, bettingCaption, noContestSub, phaseLabel, wagerCountdown } from "../state/bettingCopy";
 
 const TableScene = lazy(() => import("../scene/TableScene"));
-
-const PHASE_LABEL: Record<string, string> = {
-  idle: "Waiting for the next epoch",
-  scheduled: "Scheduled",
-  betting: "Wagers open",
-  lock_in: "Lock-in",
-  live: "Live",
-  adjudication: "Adjudication",
-  settling: "Scoring & settlement",
-  closed: "Closed",
-  aborted: "Aborted — escrow refunded",
-  paused: "Arena paused",
-};
 
 type Drawer = "wager" | "transcript" | "ledger" | null;
 
@@ -81,7 +69,7 @@ function Nameplate({ side, s, mascot, demo }: { side: Side; s: ArenaState; masco
 }
 
 /** The big centred card for the moments that matter. */
-function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
+function Caption({ s, remaining, bettingOpen }: { s: ArenaState; remaining: number; bettingOpen: boolean }) {
   let title: string | null = null;
   let sub: string | null = null;
   let ink: Ink = "black";
@@ -89,14 +77,10 @@ function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
     title = "The arena is paused";
     sub = s.pausedReason ?? null;
   } else if (s.phase === "aborted") {
-    title = "Epoch aborted";
-    sub = "Every escrow is refunded in full.";
+    ({ title, sub } = abortCaption(s.bettingEnabled));
   } else if (s.noContest) {
     title = "No contest";
-    sub =
-      s.noContest.cause === "handler_inactive"
-        ? "The handler stopped answering. Every escrow is refunded in full."
-        : "The interrogators stopped playing. Every escrow is refunded in full.";
+    sub = noContestSub(s.noContest.cause, s.bettingEnabled);
   } else if (s.winner && ["settling", "closed"].includes(s.phase) && s.ruleset === "handoff_v1") {
     const at = s.detection ? `${(s.detection.t_ms / 1000).toFixed(1)} s` : "";
     if (s.endReason === "delivered") {
@@ -130,9 +114,8 @@ function Caption({ s, remaining }: { s: ArenaState; remaining: number }) {
   } else if (s.phase === "idle" || s.phase === "scheduled") {
     title = "The next match is being arranged";
   } else if (s.phase === "betting") {
-    title = "Wagers open";
+    ({ title, sub } = bettingCaption(bettingOpen, fmtClock(remaining)));
     ink = "blue";
-    sub = `Betting closes in ${fmtClock(remaining)}`;
   }
   if (!title) return null;
   const leaked = s.endReason === "key_leak" && (s.phase === "adjudication" || s.phase === "settling");
@@ -260,6 +243,9 @@ export default function Live({
         : 0;
   const nowMono = s.liveStartedMono == null ? 0 : s.liveStartedMono + Math.min(elapsed, s.liveSecs) * 1000;
   const showHouse = cfg?.official_probes_visible ?? true;
+  const bettingOpen = cfg?.betting_enabled === true;
+  const phaseName = phaseLabel(s.phase, bettingOpen, s.bettingEnabled);
+  const countdown = wagerCountdown(s.phase, bettingOpen);
   const v = useMemo(() => visual(s, nowMono, { showHouse }), [s, Math.floor(nowMono / 500), showHouse]); // eslint-disable-line react-hooks/exhaustive-deps
   const mascots = useMascots();
   const faceOf = useFaces(s.lastReportEpoch);
@@ -339,11 +325,11 @@ export default function Live({
   const panelBody = (() => {
     switch (focus.kind) {
       case "history":
-        return <History />;
+        return <History bettingOpen={bettingOpen} />;
       case "records":
         return <Leaderboard />;
       case "rules":
-        return <RulesSlides slide={focus.slide} go={go} />;
+        return <RulesSlides slide={focus.slide} go={go} bettingOpen={bettingOpen} />;
       case "terms":
         return <Terms cfg={cfg} c={c} />;
       default:
@@ -395,7 +381,7 @@ export default function Live({
 
   return (
     <div className={`flex flex-1 flex-col ${narrow && !landing ? "phone-live" : ""}`}>
-      {narrow && !landing && <PhoneStatus s={s} remaining={remaining} now={now} jason={jason} />}
+      {narrow && !landing && <PhoneStatus s={s} phaseName={phaseName} remaining={remaining} now={now} jason={jason} />}
       <div className={`grain relative overflow-hidden bg-soot ${narrow ? (landing ? "h-[38svh] min-h-[240px]" : "h-[46svh] min-h-[280px]") : "min-h-[560px] flex-1"}`}>
         <Suspense fallback={<div className="font-type flex h-full items-center justify-center text-sm text-ash">Lighting the bulb…</div>}>
           <div className="absolute inset-0">
@@ -423,7 +409,7 @@ export default function Live({
             <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4">
               {/* Top: clock plate and the champion */}
               <div className="flex items-start justify-between gap-3">
-                <Slip tab={`Case ${caseNo(s.epochNumber)} · ${PHASE_LABEL[s.phase] ?? s.phase}`} tilt={-1} className="pointer-events-auto">
+                <Slip tab={`Case ${caseNo(s.epochNumber)} · ${phaseName}`} tilt={-1} className="pointer-events-auto">
                   <div className={`text-3xl leading-tight ${s.phase === "live" ? "text-oxblood" : "text-type"}`}>{fmtClock(remaining)}</div>
                   <div className="text-[10px] text-type/65">
                     {fmtUtc(new Date(now).toISOString()).slice(11)}
@@ -456,7 +442,7 @@ export default function Live({
               {/* Title cards sit low, under the table: the bulb and the speech cards keep the top. */}
               {!drawer && !narrow && (
                 <div className="absolute inset-x-0 bottom-28 px-2">
-                  <Caption s={s} remaining={remaining} />
+                  <Caption s={s} remaining={remaining} bettingOpen={bettingOpen} />
                 </div>
               )}
               <div className="flex-1" />
@@ -474,7 +460,7 @@ export default function Live({
                     <div className="flex gap-2">
                       {(
                         [
-                          ["wager", s.phase === "betting" ? `Wager · ${fmtClock(remaining)}` : "Wager"],
+                          ["wager", countdown ? `Wager · ${fmtClock(remaining)}` : "Wager"],
                           ["transcript", `Transcript · ${s.lines.length}`],
                           ["ledger", "Ledger"],
                         ] as [Exclude<Drawer, null>, string][]
@@ -483,7 +469,7 @@ export default function Live({
                           key={k}
                           aria-expanded={drawer === k}
                           onClick={() => go(drawer === k ? "/live" : pathFor({ kind: k }))}
-                          className={`stage-tab ${k === "wager" && s.phase === "betting" && drawer !== k ? "pulse-brass" : ""}`}
+                          className={`stage-tab ${k === "wager" && countdown && drawer !== k ? "pulse-brass" : ""}`}
                         >
                           {label}
                         </button>
@@ -543,7 +529,7 @@ export default function Live({
             <Nameplate side="defender" s={s} mascot={mascotName("defender")} demo={!!cfg?.demo} />
           </div>
           <div className="empty:hidden">
-            <Caption s={s} remaining={remaining} />
+            <Caption s={s} remaining={remaining} bettingOpen={bettingOpen} />
           </div>
           {drawer === null && <DockedCards attacker={v.recent.attacker} defender={v.recent.defender} house={v.recent.house} instant={reduceMotion} />}
           {drawer === "wager" && wager}
@@ -551,19 +537,31 @@ export default function Live({
           {drawer === "ledger" && ledger}
         </div>
       )}
-      {!landing && narrow && <PhoneTabs s={s} drawer={drawer} remaining={remaining} go={go} />}
+      {!landing && narrow && <PhoneTabs s={s} drawer={drawer} remaining={remaining} countdown={countdown} bettingOpen={bettingOpen} go={go} />}
     </div>
   );
 }
 
 /** Phones: the case, the phase and the clock, and the title holder, in one
  * slim strip above the room so nothing is drawn over the table. */
-function PhoneStatus({ s, remaining, now, jason }: { s: ArenaState; remaining: number; now: number; jason: ArenaState["jason"] }) {
+function PhoneStatus({
+  s,
+  phaseName,
+  remaining,
+  now,
+  jason,
+}: {
+  s: ArenaState;
+  phaseName: string;
+  remaining: number;
+  now: number;
+  jason: ArenaState["jason"];
+}) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-[#2a241b] bg-soot px-3 py-2">
       <div className="min-w-0">
         <div className="font-type truncate text-[10px] uppercase tracking-[0.14em] text-ash">
-          Case {caseNo(s.epochNumber)} · {PHASE_LABEL[s.phase] ?? s.phase}
+          Case {caseNo(s.epochNumber)} · {phaseName}
         </div>
         <div className={`font-type text-[26px] leading-none tabular-nums ${s.phase === "live" ? "text-[#ff8a6e]" : "text-paper"}`} aria-live="off">
           {fmtClock(remaining)}
@@ -587,11 +585,29 @@ function PhoneStatus({ s, remaining, now, jason }: { s: ArenaState; remaining: n
 }
 
 /** Phones: the live page's panels, in thumb reach. */
-function PhoneTabs({ s, drawer, remaining, go }: { s: ArenaState; drawer: Drawer; remaining: number; go: (p: string) => void }) {
-  const betting = s.phase === "betting";
+function PhoneTabs({
+  s,
+  drawer,
+  remaining,
+  countdown,
+  bettingOpen,
+  go,
+}: {
+  s: ArenaState;
+  drawer: Drawer;
+  remaining: number;
+  countdown: boolean;
+  bettingOpen: boolean;
+  go: (p: string) => void;
+}) {
   const tabs: [string, string, Drawer, React.ReactNode][] = [
     ["/live", "Table", null, <span className="count">{s.lines.length ? "●" : "○"}</span>],
-    ["/live/wager", "Wager", "wager", <span className={`count ${betting ? "urgent" : ""}`}>{betting ? fmtClock(remaining) : "$1"}</span>],
+    [
+      "/live/wager",
+      "Wager",
+      "wager",
+      <span className={`count ${countdown ? "urgent" : ""}`}>{countdown ? fmtClock(remaining) : bettingOpen ? "$1" : "Soon"}</span>,
+    ],
     ["/live/transcript", "Transcript", "transcript", <span className="count">{s.lines.length}</span>],
     ["/live/ledger", "Ledger", "ledger", <span className="count">{s.attempts}</span>],
   ];

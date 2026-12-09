@@ -125,6 +125,20 @@ impl Guard {
                 Err(self.refuse(index, ix, role, " (token transfer not allowed)"))
             };
         }
+        // The creator may unwrap its own wrapped-SOL account into itself:
+        // pump.fun pays AMM creator fees as WSOL, and only SOL in the creator
+        // wallet counts toward an epoch's fees.
+        if let Some((account, dest, owner)) = programs::as_close_account(ix)
+            && matches!(role, Role::Creator)
+        {
+            let own_wsol =
+                programs::associated_token_address(key, &programs::WSOL, &programs::TOKEN);
+            return if owner == *key && dest == *key && account == own_wsol {
+                Ok(())
+            } else {
+                Err(self.refuse(index, ix, role, " (close account not allowed)"))
+            };
+        }
         let p = ix.program_id;
         let ok = match role {
             Role::Ops => {
@@ -227,6 +241,27 @@ mod tests {
             payout,
             treasury,
         )
+    }
+
+    #[test]
+    fn the_creator_may_only_unwrap_its_own_wsol_into_itself() {
+        let (g, _, treasury) = guard();
+        let creator = Pubkey::new_unique();
+        let own = programs::associated_token_address(&creator, &programs::WSOL, &programs::TOKEN);
+        let close = |acct: Pubkey, dest: Pubkey| {
+            programs::close_account(&programs::TOKEN, &acct, &dest, &creator)
+        };
+        let signers = [(creator, Role::Creator)];
+        assert!(g.check(&[close(own, creator)], &signers).is_ok());
+        // Not to anyone else, and not some other token account.
+        assert!(g.check(&[close(own, treasury)], &signers).is_err());
+        let other = Pubkey::new_unique();
+        assert!(g.check(&[close(other, creator)], &signers).is_err());
+        // No other role gets this rule.
+        let ops = Pubkey::new_unique();
+        let own_ops = programs::associated_token_address(&ops, &programs::WSOL, &programs::TOKEN);
+        let ix = programs::close_account(&programs::TOKEN, &own_ops, &ops, &ops);
+        assert!(g.check(&[ix], &[(ops, Role::Ops)]).is_err());
     }
 
     fn anchor_ix(program: Pubkey, name: &str, signer: Pubkey) -> Instruction {

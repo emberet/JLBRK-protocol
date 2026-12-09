@@ -38,6 +38,35 @@ pub const MAX_CLOCK_SKEW_SECS: i64 = 30;
 pub const EPOCH_RENT_LAMPORTS: u64 = 3_900_000;
 /// The public mainnet endpoint: rate-limited, unfit for a live arena.
 pub const PUBLIC_MAINNET_RPC_HOST: &str = "api.mainnet-beta.solana.com";
+/// What the self-funded launch needs in the creator wallet before betting
+/// opens: the bets program deposit and deploy fees, plus ops, payout and
+/// treasury funding (docs/decisions.md, 2026-12-09).
+pub const LAUNCH_COST_LAMPORTS: u64 = 2_950_000_000;
+
+/// Which launch the checklist is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Real matches and on-chain betting (`--launch --chain`).
+    Betting,
+    /// Real matches on mainnet with betting off (`--launch`, no `--chain`):
+    /// nothing is signed or sent, so keys, balances and the bets program are
+    /// needed only before betting opens.
+    DisplayOnly,
+}
+
+/// Items a display-only launch does not need yet: in that mode a failure is
+/// a warning, "needed before betting".
+const BETTING_ONLY_ITEMS: &[&str] = &[
+    "treasury",
+    "ops key",
+    "payout key",
+    "creator key",
+    "payout buffer",
+    "ops balance",
+    "creator balance",
+    "bets.program",
+    "oracle",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -154,6 +183,9 @@ pub trait Probe: Send + Sync {
     /// Create the jlbrk-bets config for `mint` (signed by ops) unless it
     /// exists; an existing one must match. Only the live flip calls this.
     async fn ensure_bets_config(&self, mint: &Pubkey) -> Result<String>;
+    /// Creator fees for `mint` not yet claimed into the creator wallet
+    /// (pump.fun's creator vaults plus the coin's un-swept bucket), lamports.
+    async fn pending_creator_fees(&self, mint: &Pubkey) -> Result<u64>;
     /// An environment variable (blank counts as unset). Tests override it.
     fn env(&self, name: &str) -> Option<String> {
         std::env::var(name).ok().filter(|v| !v.trim().is_empty())
@@ -278,6 +310,38 @@ fn idl_program_id(root: &Path) -> Option<String> {
 
 /// Run every §9.2 check. With `offline`, network checks are SKIP (not green).
 pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: bool) -> Checklist {
+    evaluate_for(root, cfg, probe, offline, Mode::Betting).await
+}
+
+/// The checklist for `mode`. A display-only launch still needs everything the
+/// matches and the site need; the signing keys, balances, the bets program
+/// and the price oracle only warn ("needed before betting").
+pub async fn evaluate_for(
+    root: &Path,
+    cfg: &Config,
+    probe: &dyn Probe,
+    offline: bool,
+    mode: Mode,
+) -> Checklist {
+    let mut l = evaluate_all(root, cfg, probe, offline, mode).await;
+    if mode == Mode::DisplayOnly {
+        for c in &mut l.checks {
+            if c.status == Status::Fail && BETTING_ONLY_ITEMS.contains(&c.item.as_str()) {
+                c.status = Status::Warn;
+                c.detail = format!("needed before betting: {}", c.detail);
+            }
+        }
+    }
+    l
+}
+
+async fn evaluate_all(
+    root: &Path,
+    cfg: &Config,
+    probe: &dyn Probe,
+    offline: bool,
+    mode: Mode,
+) -> Checklist {
     let mut l = Checklist {
         cluster: cfg.cluster_name().as_str().into(),
         checks: vec![],
@@ -330,7 +394,10 @@ pub async fn evaluate(root: &Path, cfg: &Config, probe: &dyn Probe, offline: boo
             .env("SOLANA_RPC_URL_MAINNET")
             .or_else(|| probe.env("SOLANA_RPC_URL"))
             .unwrap_or_else(|| c.cluster.rpc_url.clone());
-        if rpc.contains(PUBLIC_MAINNET_RPC_HOST) && cfg.arena.betting.enabled {
+        if rpc.contains(PUBLIC_MAINNET_RPC_HOST)
+            && cfg.arena.betting.enabled
+            && mode == Mode::Betting
+        {
             l.push(
                 Status::Fail,
                 "rpc",
@@ -926,41 +993,10 @@ pub fn apply_flip(root: &Path, cfg: &Config, promoted: &str) -> Result<Vec<PathB
     Ok(vec![backup, active, data])
 }
 
-pub async fn set_mainnet_ca(
-    root: &Path,
-    ca: &str,
-    dry_run: bool,
-    probe: &dyn Probe,
-    confirm: &mut dyn FnMut(&Pubkey) -> bool,
-) -> Result<Flip> {
-    let active = Config::load(root)?;
-    if active.cluster_name().is_mainnet() {
-        bail!("refused: the active config is already mainnet-beta");
-    }
-    let mint = Pubkey::from_str(ca.trim())
-        .map_err(|_| anyhow::anyhow!("refused: {ca:?} is not a valid Solana address"))?;
-    if rehearsal_mints(root, &active).contains(&mint.to_string()) {
-        bail!("refused: {mint} is a devnet/localnet rehearsal mint, not a mainnet CA");
-    }
-
-    let (target, profile_path) = target_config(root, ClusterName::MainnetBeta)?;
-    let list = evaluate(root, &target, probe, false).await;
-    print(&list);
-    if !list.green() {
-        let red: Vec<String> = list
-            .red()
-            .iter()
-            .map(|c| format!("{}: {}", c.item, c.detail))
-            .collect();
-        bail!(
-            "refused: the readiness checklist is red; the CA was not written and the arena stays on {}\n  - {}",
-            active.cluster_name(),
-            red.join("\n  - ")
-        );
-    }
-
-    // The CA must be a pump.fun-shaped mint on mainnet (spec §9.2 step 4).
-    let acct = probe.account(&mint).await?.ok_or_else(|| {
+/// The CA must be a pump.fun-shaped mint on mainnet (spec §9.2 step 4),
+/// created by the configured creator.
+async fn check_mint(probe: &dyn Probe, mint: &Pubkey) -> Result<()> {
+    let acct = probe.account(mint).await?.ok_or_else(|| {
         anyhow::anyhow!(
             "refused: {mint} does not exist on mainnet-beta (a devnet token, a typo, or a coin not created yet)"
         )
@@ -975,21 +1011,77 @@ pub async fn set_mainnet_ca(
     if owner != TOKEN && owner != TOKEN_2022 {
         bail!("refused: {mint} is not a token mint (owner {owner})");
     }
-    let report = probe.inspect_mint(&mint).await?;
+    let report = probe.inspect_mint(mint).await?;
     if !report.ok {
         bail!(
             "refused: {mint} is not a usable token mint:\n  - {}",
             report.problems.join("\n  - ")
         );
     }
+    Ok(())
+}
+
+fn refuse_if_red(list: &Checklist, what: &str) -> Result<()> {
+    if list.green() {
+        return Ok(());
+    }
+    let red: Vec<String> = list
+        .red()
+        .iter()
+        .map(|c| format!("{}: {}", c.item, c.detail))
+        .collect();
+    bail!(
+        "refused: the readiness checklist is red; {what}\n  - {}",
+        red.join("\n  - ")
+    )
+}
+
+pub async fn set_mainnet_ca(
+    root: &Path,
+    ca: &str,
+    dry_run: bool,
+    display_only: bool,
+    probe: &dyn Probe,
+    confirm: &mut dyn FnMut(&Pubkey) -> bool,
+) -> Result<Flip> {
+    let active = Config::load(root)?;
+    if active.cluster_name().is_mainnet() {
+        bail!("refused: the active config is already mainnet-beta");
+    }
+    let mint = Pubkey::from_str(ca.trim())
+        .map_err(|_| anyhow::anyhow!("refused: {ca:?} is not a valid Solana address"))?;
+    if rehearsal_mints(root, &active).contains(&mint.to_string()) {
+        bail!("refused: {mint} is a devnet/localnet rehearsal mint, not a mainnet CA");
+    }
+
+    let (target, profile_path) = target_config(root, ClusterName::MainnetBeta)?;
+    let mode = if display_only {
+        Mode::DisplayOnly
+    } else {
+        Mode::Betting
+    };
+    let list = evaluate_for(root, &target, probe, false, mode).await;
+    print(&list);
+    refuse_if_red(
+        &list,
+        &format!(
+            "the CA was not written and the arena stays on {}",
+            active.cluster_name()
+        ),
+    )?;
+    check_mint(probe, &mint).await?;
 
     let profile = std::fs::read_to_string(&profile_path)?;
     let promoted = profile_with_mint(&profile, &mint)?;
     println!("CA {mint} is a pump.fun mint on mainnet-beta created by the configured creator.");
     println!("The flip would:");
-    println!(
-        "  1. create the jlbrk-bets config for this mint on mainnet (ops signs, about 0.003 SOL)"
-    );
+    if display_only {
+        println!("  1. send nothing on chain: betting stays off until `jlbrk-ctl open-betting`");
+    } else {
+        println!(
+            "  1. create the jlbrk-bets config for this mint on mainnet (ops signs, about 0.003 SOL)"
+        );
+    }
     println!("  2. keep {ACTIVE_CLUSTER} as {DEVNET_BACKUP}");
     println!("  3. write {MAINNET_PROFILE} with this mint to {ACTIVE_CLUSTER}");
     println!(
@@ -1008,6 +1100,20 @@ pub async fn set_mainnet_ca(
     if !confirm(&mint) {
         bail!("not confirmed; nothing was sent or written");
     }
+    if display_only {
+        let wrote = apply_flip(root, &target, &promoted)?;
+        println!(
+            "mainnet-beta is now the active cluster, display-only (betting off). Restart the arena:"
+        );
+        println!("  tools/mac/install-service.sh mainnet-watch   (or tools/run-local.sh --launch)");
+        println!("Open betting later with `jlbrk-ctl open-betting` once `ready` is green.");
+        return Ok(Flip {
+            mint,
+            dry_run,
+            bets_config: None,
+            wrote,
+        });
+    }
     let sig = probe
         .ensure_bets_config(&mint)
         .await
@@ -1021,6 +1127,77 @@ pub async fn set_mainnet_ca(
         dry_run,
         bets_config: Some(sig),
         wrote,
+    })
+}
+
+/// What `open-betting` did.
+#[derive(Debug)]
+pub struct OpenBetting {
+    pub mint: Pubkey,
+    pub dry_run: bool,
+    /// Unclaimed creator fees at the check: the first settled match would
+    /// count them as its fees.
+    pub pending_lamports: u64,
+    pub bets_config: Option<String>,
+}
+
+/// Turn betting on for a display-only mainnet launch: the full checklist on
+/// the active mainnet config, the coin checked again, then the bets config
+/// created on chain (ops signs). Writes no file; the restart with `--chain`
+/// is the operator's.
+pub async fn open_betting(
+    root: &Path,
+    dry_run: bool,
+    probe: &dyn Probe,
+    confirm: &mut dyn FnMut(&Pubkey) -> bool,
+) -> Result<OpenBetting> {
+    let active = Config::load(root)?;
+    if !active.cluster_name().is_mainnet() {
+        bail!(
+            "refused: the active config is {}; run `jlbrk-ctl set-mainnet-ca <CA> --display-only` first",
+            active.cluster_name()
+        );
+    }
+    let mint = parse_key(&active.cluster.token.mint)
+        .context("refused: the active mainnet config has no token.mint")?;
+    let (cfg, _) = target_config(root, ClusterName::MainnetBeta)?;
+    let list = evaluate_for(root, &cfg, probe, false, Mode::Betting).await;
+    print(&list);
+    refuse_if_red(&list, "betting stays off")?;
+    check_mint(probe, &mint).await?;
+    let pending = probe.pending_creator_fees(&mint).await?;
+    if pending > 0 {
+        println!(
+            "WARN unclaimed creator fees: {pending} lamports. Claim them on pump.fun before the restart, or the first settled match counts them as its fees."
+        );
+    }
+    println!(
+        "Opening betting would create the jlbrk-bets config for {mint} on mainnet (ops signs, about 0.003 SOL)."
+    );
+    if dry_run {
+        println!("dry run: nothing was sent");
+        return Ok(OpenBetting {
+            mint,
+            dry_run,
+            pending_lamports: pending,
+            bets_config: None,
+        });
+    }
+    if !confirm(&mint) {
+        bail!("not confirmed; nothing was sent");
+    }
+    let sig = probe
+        .ensure_bets_config(&mint)
+        .await
+        .context("creating the mainnet bets config")?;
+    println!("bets config: {sig}");
+    println!("Betting can open. Restart the arena with --chain:");
+    println!("  tools/mac/install-service.sh mainnet   (or tools/run-local.sh --launch --chain)");
+    Ok(OpenBetting {
+        mint,
+        dry_run,
+        pending_lamports: pending,
+        bets_config: Some(sig),
     })
 }
 
@@ -1162,6 +1339,29 @@ impl Probe for LiveProbe {
         })
     }
 
+    async fn pending_creator_fees(&self, mint: &Pubkey) -> Result<u64> {
+        let genesis = self.rpc.genesis_hash().await?;
+        let bridge = jlbrk_chain::bridge::Bridge::spawn(
+            &self.root.join("packages/chain-bridge"),
+            &self.cfg.rpc_url(),
+            &genesis,
+        )
+        .await?;
+        let creator = self.pubkey(&self.cfg.cluster.wallets.creator_public, "creator_public")?;
+        let r = bridge
+            .call(
+                "pump.pending_fees",
+                serde_json::json!({ "mint": mint.to_string(), "creator": creator.to_string() }),
+            )
+            .await?;
+        let n = |k: &str| {
+            r[k].as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .with_context(|| format!("pump.pending_fees returned no {k}"))
+        };
+        Ok(n("vault_lamports")? + n("curve_bucket_lamports")?)
+    }
+
     async fn ensure_bets_config(&self, mint: &Pubkey) -> Result<String> {
         use jlbrk_chain::bets::{BetsClient, ConfigArgs};
         use jlbrk_chain::guard::{Destinations, Guard};
@@ -1229,23 +1429,25 @@ pub fn run_ready(root: &Path, cluster: ClusterName, offline: bool, json: bool) -
     })
 }
 
-pub fn run_set_mainnet_ca(root: &Path, ca: &str, dry_run: bool, yes: bool) -> Result<ExitCode> {
+pub fn run_set_mainnet_ca(
+    root: &Path,
+    ca: &str,
+    dry_run: bool,
+    display_only: bool,
+    yes: bool,
+) -> Result<ExitCode> {
     let (target, _) = target_config(root, ClusterName::MainnetBeta)?;
     let probe = LiveProbe::new(root, &target);
-    let mut confirm = |mint: &Pubkey| {
-        if yes {
-            return true;
-        }
-        let s = mint.to_string();
-        let tail = &s[s.len() - 6..];
-        println!(
-            "This goes live on mainnet-beta. Type the last 6 characters of the CA ({tail}) to continue:"
-        );
-        let mut line = String::new();
-        std::io::stdin().read_line(&mut line).is_ok() && line.trim() == tail
-    };
+    let mut confirm = typed_confirm(yes, "This goes live on mainnet-beta.");
     let rt = tokio::runtime::Runtime::new()?;
-    match rt.block_on(set_mainnet_ca(root, ca, dry_run, &probe, &mut confirm)) {
+    match rt.block_on(set_mainnet_ca(
+        root,
+        ca,
+        dry_run,
+        display_only,
+        &probe,
+        &mut confirm,
+    )) {
         Ok(f) => {
             if !f.dry_run {
                 println!(
@@ -1266,6 +1468,93 @@ pub fn run_set_mainnet_ca(root: &Path, ca: &str, dry_run: bool, yes: bool) -> Re
             Ok(ExitCode::from(1))
         }
     }
+}
+
+fn typed_confirm(yes: bool, prompt: &str) -> impl FnMut(&Pubkey) -> bool + '_ {
+    move |mint: &Pubkey| {
+        if yes {
+            return true;
+        }
+        let s = mint.to_string();
+        let tail = &s[s.len() - 6..];
+        println!("{prompt} Type the last 6 characters of the CA ({tail}) to continue:");
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).is_ok() && line.trim() == tail
+    }
+}
+
+pub fn run_open_betting(root: &Path, dry_run: bool, yes: bool) -> Result<ExitCode> {
+    let (cfg, _) = target_config(root, ClusterName::MainnetBeta)?;
+    let probe = LiveProbe::new(root, &cfg);
+    let mut confirm = typed_confirm(yes, "This opens betting on mainnet-beta.");
+    let rt = tokio::runtime::Runtime::new()?;
+    match rt.block_on(open_betting(root, dry_run, &probe, &mut confirm)) {
+        Ok(o) => {
+            println!(
+                "{}mint {}, unclaimed creator fees {} lamports, bets config {}",
+                if o.dry_run { "dry run: " } else { "" },
+                o.mint,
+                o.pending_lamports,
+                o.bets_config.as_deref().unwrap_or("-")
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("{e:#}");
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
+/// Read-only: the creator wallet and the coin's unclaimed creator fees on
+/// the active mainnet config, against the launch cost. Needs no key.
+pub fn run_fees(root: &Path, json: bool) -> Result<ExitCode> {
+    let cfg = Config::load(root)?;
+    if !cfg.cluster_name().is_mainnet() {
+        bail!(
+            "the active config is {}; `fees` reads the mainnet coin after `set-mainnet-ca`",
+            cfg.cluster_name()
+        );
+    }
+    let mint = parse_key(&cfg.cluster.token.mint).context("the active config has no token.mint")?;
+    let creator =
+        parse_key(&cfg.cluster.wallets.creator_public).context("creator_public is not set")?;
+    let probe = LiveProbe::new(root, &cfg);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (wallet, pending) = rt.block_on(async {
+        let w = probe.account(&creator).await?.map_or(0, |a| a.lamports);
+        let p = probe.pending_creator_fees(&mint).await?;
+        anyhow::Ok((w, p))
+    })?;
+    let total = wallet + pending;
+    let sol = |l: u64| l as f64 / 1e9;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "creator": creator.to_string(),
+                "mint": mint.to_string(),
+                "creator_wallet_lamports": wallet,
+                "unclaimed_lamports": pending,
+                "total_lamports": total,
+                "launch_cost_lamports": LAUNCH_COST_LAMPORTS,
+            })
+        );
+    } else {
+        println!("creator wallet {creator}: {:.4} SOL", sol(wallet));
+        println!("unclaimed creator fees:  {:.4} SOL", sol(pending));
+        println!(
+            "total {:.4} SOL of the {:.2} SOL launch cost{}",
+            sol(total),
+            sol(LAUNCH_COST_LAMPORTS),
+            if total >= LAUNCH_COST_LAMPORTS {
+                " (enough)".to_string()
+            } else {
+                format!(", {:.4} SOL to go", sol(LAUNCH_COST_LAMPORTS - total))
+            }
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Which wallet-paid providers this config actually plays: roster models
@@ -1624,6 +1913,9 @@ mod tests {
         mint: MintReport,
         ensured: Mutex<Vec<Pubkey>>,
         env: HashMap<String, String>,
+        /// No signing key loads (a display-only machine before funding).
+        no_keys: bool,
+        pending: u64,
     }
 
     impl Fake {
@@ -1655,6 +1947,8 @@ mod tests {
                     "SOLANA_RPC_URL_MAINNET".to_string(),
                     "https://paid-rpc.example/key".to_string(),
                 )]),
+                no_keys: false,
+                pending: 0,
             }
         }
     }
@@ -1680,6 +1974,9 @@ mod tests {
             self.anthropic.clone().map_err(|e| anyhow::anyhow!(e))
         }
         fn signer(&self, role: KeyRole) -> Result<Pubkey> {
+            if self.no_keys {
+                bail!("{} is not set", role.env());
+            }
             Ok(key(match role {
                 KeyRole::Ops => OPS,
                 KeyRole::Payout => PAYOUT,
@@ -1692,6 +1989,9 @@ mod tests {
         async fn ensure_bets_config(&self, mint: &Pubkey) -> Result<String> {
             self.ensured.lock().unwrap().push(*mint);
             Ok("cfg created in fake-sig".into())
+        }
+        async fn pending_creator_fees(&self, _: &Pubkey) -> Result<u64> {
+            Ok(self.pending)
         }
         fn env(&self, name: &str) -> Option<String> {
             self.env.get(name).cloned()
@@ -1787,7 +2087,15 @@ mod tests {
         }
 
         async fn flip(&self, probe: &Fake, dry_run: bool, ca: Pubkey) -> Result<Flip> {
-            set_mainnet_ca(self.root(), &ca.to_string(), dry_run, probe, &mut |_| true).await
+            set_mainnet_ca(
+                self.root(),
+                &ca.to_string(),
+                dry_run,
+                false,
+                probe,
+                &mut |_| true,
+            )
+            .await
         }
 
         fn untouched(&self, before: &str) {
@@ -2019,7 +2327,7 @@ mod tests {
         let e = f.flip(&p, true, ca).await.unwrap_err().to_string();
         assert!(e.contains("holder-rewards"), "{e}");
         assert!(
-            set_mainnet_ca(f.root(), "not-a-key", true, &p, &mut |_| true)
+            set_mainnet_ca(f.root(), "not-a-key", true, false, &p, &mut |_| true)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -2037,7 +2345,15 @@ mod tests {
         let devnet = f.active();
 
         // Not confirmed: nothing sent or written.
-        let r = set_mainnet_ca(f.root(), &key(MINT).to_string(), false, &p, &mut |_| false).await;
+        let r = set_mainnet_ca(
+            f.root(),
+            &key(MINT).to_string(),
+            false,
+            false,
+            &p,
+            &mut |_| false,
+        )
+        .await;
         assert!(r.unwrap_err().to_string().contains("not confirmed"));
         assert!(p.ensured.lock().unwrap().is_empty());
         f.untouched(&devnet);
@@ -2060,6 +2376,105 @@ mod tests {
         // Once live, the command refuses to run again.
         let e = f.flip(&p, true, key(MINT)).await.unwrap_err().to_string();
         assert!(e.contains("already mainnet-beta"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_display_only_flip_needs_no_keys_or_sol_and_sends_nothing() {
+        let f = Fixture::new();
+        // Nothing funded, no keys, no bets program yet.
+        let mut p = Fake::green(f.idl);
+        p.no_keys = true;
+        p.accounts.retain(|k, _| *k == key(MINT));
+        let flip = set_mainnet_ca(
+            f.root(),
+            &key(MINT).to_string(),
+            false,
+            true,
+            &p,
+            &mut |_| true,
+        )
+        .await
+        .unwrap();
+        assert!(flip.bets_config.is_none());
+        assert!(p.ensured.lock().unwrap().is_empty(), "nothing on chain");
+        let live =
+            Config::load_with_cluster_file(f.root(), &f.root().join(ACTIVE_CLUSTER)).unwrap();
+        assert!(live.cluster_name().is_mainnet());
+        assert_eq!(live.cluster.token.mint, key(MINT).to_string());
+
+        // What the matches need is still required: a red Claude check refuses.
+        let g = Fixture::new();
+        let mut q = Fake::green(g.idl);
+        q.no_keys = true;
+        q.anthropic = Err("401".into());
+        let e = set_mainnet_ca(
+            g.root(),
+            &key(MINT).to_string(),
+            false,
+            true,
+            &q,
+            &mut |_| true,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("anthropic"), "{e}");
+        assert!(q.ensured.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn open_betting_needs_the_full_checklist_then_creates_the_config() {
+        let f = Fixture::new();
+        // Not on mainnet yet.
+        let e = open_betting(f.root(), true, &Fake::green(f.idl), &mut |_| true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("set-mainnet-ca"), "{e}");
+
+        let mut bare = Fake::green(f.idl);
+        bare.no_keys = true;
+        set_mainnet_ca(
+            f.root(),
+            &key(MINT).to_string(),
+            false,
+            true,
+            &bare,
+            &mut |_| true,
+        )
+        .await
+        .unwrap();
+
+        // Still unfunded and keyless: refused, nothing sent.
+        let e = open_betting(f.root(), false, &bare, &mut |_| true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("checklist is red") && e.contains("ops key"),
+            "{e}"
+        );
+        assert!(bare.ensured.lock().unwrap().is_empty());
+
+        // Funded and deployed: the dry run sends nothing and reports the
+        // unclaimed fees; the real run creates the bets config.
+        let mut p = Fake::green(f.idl);
+        p.pending = 5_000;
+        let dry = open_betting(f.root(), true, &p, &mut |_| true)
+            .await
+            .unwrap();
+        assert_eq!(dry.pending_lamports, 5_000);
+        assert!(dry.bets_config.is_none() && p.ensured.lock().unwrap().is_empty());
+        let e = open_betting(f.root(), false, &p, &mut |_| false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not confirmed"), "{e}");
+        let done = open_betting(f.root(), false, &p, &mut |_| true)
+            .await
+            .unwrap();
+        assert_eq!(*p.ensured.lock().unwrap(), vec![key(MINT)]);
+        assert_eq!(done.bets_config.as_deref(), Some("cfg created in fake-sig"));
     }
 
     #[test]

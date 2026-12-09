@@ -53,11 +53,11 @@ twap_interval_secs = 5
 
 [wallets]
 # Public addresses only. Secrets are paths in environment variables.
-creator_public = ""          # pump.fun creator / fee recipient
-ops_public = ""              # signs epoch ops, fee collect, bet co-signatures
-payout_public = ""           # pre-funded SOL payout wallet (may equal ops)
-team_treasury_public = ""    # RECEIVE ONLY. Its secret never enters this app.
-operator_public = ""         # Ember's own wallet (the operator panel is not built yet)
+creator_public = "M7SnT9kQDEPVgjKz6SBa2fDYpQsLD5XdaBz6kWtYZ1y"          # pump.fun creator / fee recipient
+ops_public = "BYA3xJJkChMx8x7RtWBGQMf7MZ4kE4KSikYA9BhFmdMi"              # signs epoch ops, fee collect, bet co-signatures
+payout_public = "CGeZQ2KnXHSS9hJCyb9rtqUoPpub1b9ukVVZpMdcoeUm"           # pre-funded SOL payout wallet (may equal ops)
+team_treasury_public = "4fGpUKKExB8KtCtYZ7vhHT6twLtZwaM1f8H3Gwv3djx9"    # RECEIVE ONLY. Its secret never enters this app.
+operator_public = "54xu4xHRY12P8msjQnbeSZZd9LDjnTTYPsFPNnx5TP6Z"         # Ember's own wallet (the operator panel is not built yet)
 ops_via_squads = false       # recommended on mainnet, not a blocker (spec §9.2)
 squads_vault_public = ""
 
