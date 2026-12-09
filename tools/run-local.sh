@@ -8,7 +8,11 @@ cd "$(dirname "$0")/.."
 
 PORT="${PORT:-8787}"
 mkdir -p data/logs
-npm install --no-audit --no-fund >/dev/null
+# Install packages only when they are missing or the lock file changed, so a
+# restart never depends on the npm registry.
+if [ ! -d node_modules ] || [ package-lock.json -nt node_modules ]; then
+  npm ci --no-audit --no-fund >/dev/null
+fi
 npm run build >/dev/null
 cargo build --release -q -p jlbrk-api -p jlbrk-ctl
 

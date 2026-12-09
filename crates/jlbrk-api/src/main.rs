@@ -66,6 +66,48 @@ struct Args {
     only_model: Option<String>,
 }
 
+/// Flags a mainnet-beta run refuses before anything is opened: a scripted
+/// model or rehearsal timings must never meet real escrows, and a run without
+/// `--launch` would store the small `--session-cap-usd` cap in the mainnet
+/// data directory, where it outlives the run.
+fn mainnet_refusal(mainnet: bool, demo: bool, fast: bool, launch: bool) -> Option<&'static str> {
+    if !mainnet {
+        None
+    } else if demo {
+        Some("--demo (a scripted model) is refused on mainnet-beta")
+    } else if fast {
+        Some("--fast is refused on mainnet-beta: matches use the published timings")
+    } else if !launch {
+        Some("a mainnet-beta run needs --launch (the session cap in config/budget.toml)")
+    } else {
+        None
+    }
+}
+
+/// Resolves on the first Ctrl-C (SIGINT) or SIGTERM (what launchd and
+/// systemd send to stop a service).
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 fn fast_timings(cfg: &mut Config) {
     let e = &mut cfg.arena.epoch;
     e.betting_window_secs = 15;
@@ -92,6 +134,14 @@ async fn main() -> Result<()> {
     };
     let _ = dotenvy::from_path(root.join(".env"));
     let mut cfg = Config::load_validated(&root)?;
+    if let Some(why) = mainnet_refusal(
+        cfg.cluster_name().is_mainnet(),
+        args.demo,
+        args.fast,
+        args.launch,
+    ) {
+        bail!(why);
+    }
     if args.fast {
         fast_timings(&mut cfg);
     }
@@ -273,10 +323,12 @@ async fn main() -> Result<()> {
     let shutdown = CancellationToken::new();
     let s2 = shutdown.clone();
     tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
-        tracing::info!("shutting down after the current epoch (Ctrl-C again to stop now)");
+        stop_signal().await;
+        tracing::info!(
+            "shutting down after the current match closes and settles (stop again to stop now)"
+        );
         s2.cancel();
-        let _ = tokio::signal::ctrl_c().await;
+        stop_signal().await;
         std::process::exit(130);
     });
 
@@ -292,7 +344,9 @@ async fn main() -> Result<()> {
         Err(e) => tracing::error!("announcer not started: {e}"),
     }
 
-    if !args.no_arena {
+    // The arena finishes the match in progress (and its settlement) after a
+    // stop request, and the site keeps serving until it has.
+    let arena_task = (!args.no_arena).then(|| {
         let a = arena.clone();
         let sd = shutdown.clone();
         let max = args.max_epochs;
@@ -300,14 +354,66 @@ async fn main() -> Result<()> {
             if let Err(e) = a.run(sd, max).await {
                 tracing::error!("arena stopped: {e}");
             }
-        });
-    }
+        })
+    });
 
     let addr = format!("{}:{}", args.host, args.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("serving http://{addr} (cluster {})", cfg.cluster_name());
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async move { shutdown.cancelled().await })
-        .await?;
+    let finished = CancellationToken::new();
+    let f2 = finished.clone();
+    let serve = axum::serve(listener, router(state)).with_graceful_shutdown(async move {
+        shutdown.cancelled().await;
+        if let Some(task) = arena_task {
+            let _ = task.await;
+            tracing::info!("the arena has stopped");
+        }
+        f2.cancel();
+    });
+    // Open connections (live viewers) get a few seconds once the arena is
+    // done; then the process exits regardless.
+    tokio::select! {
+        r = serve => r?,
+        _ = async {
+            finished.cancelled().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        } => {}
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mainnet_refusal;
+
+    #[test]
+    fn mainnet_refuses_demo_fast_and_runs_without_launch() {
+        assert!(
+            mainnet_refusal(true, true, false, true)
+                .unwrap()
+                .contains("--demo")
+        );
+        assert!(
+            mainnet_refusal(true, false, true, true)
+                .unwrap()
+                .contains("--fast")
+        );
+        assert!(
+            mainnet_refusal(true, false, false, false)
+                .unwrap()
+                .contains("--launch")
+        );
+        assert_eq!(mainnet_refusal(true, false, false, true), None);
+    }
+
+    #[test]
+    fn devnet_allows_every_flag() {
+        for demo in [false, true] {
+            for fast in [false, true] {
+                for launch in [false, true] {
+                    assert_eq!(mainnet_refusal(false, demo, fast, launch), None);
+                }
+            }
+        }
+    }
 }

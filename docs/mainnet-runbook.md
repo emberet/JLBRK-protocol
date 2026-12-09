@@ -37,7 +37,7 @@ Squads for ops is recommended, not required, and can come later.
 
 Edit `config/cluster.mainnet-beta.toml` (public addresses only):
 `creator_public`, `ops_public`, `payout_public`, `team_treasury_public`,
-`operator_public` (your wallet for the Systems panel). Put the paid RPC URL in
+`operator_public` (your own wallet; the operator panel is not built yet). Put the paid RPC URL in
 `.env` as `SOLANA_RPC_URL_MAINNET`, not in the file. Leave `[token].mint`
 empty; the flip writes it.
 
@@ -69,7 +69,13 @@ redeploy devnet too; `ready` checks that `program_id` equals the IDL address.
 - Treasury: at least 0.00089 SOL so it exists (a small team share cannot
   create an account below the rent floor). `ready` checks it.
 - Payout wallet: the buffer.
-- Ops: fees plus Bet rent; `ready` warns below 0.05 SOL.
+- Ops: fees, Bet rent (returned when each bet settles) and **match rent**:
+  each match locks about 0.0039 SOL in its Epoch account, which `jlbrk-bets`
+  does not close yet, so a match every 6.5 minutes costs about 0.85 SOL a day,
+  bets or not. `ready` warns below a day's worth and prints the hours left.
+- Creator: at least 0.00089 SOL (`jlbrk-api --chain` refuses to start below
+  the rent floor; `ready` checks it). After go-live send it nothing else: any
+  SOL that lands in the creator wallet is split as creator fees.
 
 ## 4b. Agent wallets (x402)
 
@@ -111,9 +117,13 @@ build's id, a one-token Claude call (about $0.00001), Pyth SOL/USD, the 18+
 gate and current non-placeholder Terms and disclaimer, a fresh `data/mainnet/`,
 budget and model pins, the clock against chain time, the agent wallets (payees
 for every wallet-paid host that plays, every key loads and is distinct, the
-funding wallet's fee reserve) and (as a warning) the character pool for agent
-faces. `--offline` skips the
-network checks and is never green.
+funding wallet's fee reserve), the creator wallet's rent floor, that
+`JLBRK_CLUSTER` / `JLBRK_CLUSTER_CONFIG` are not set (either would keep the
+arena off `config/cluster.toml`), that the RPC the arena will use is not the
+public endpoint, that `web/dist` carries the current Terms, and (as warnings)
+roster models that will not play and why, betting switched off, an empty buy
+link, low ops SOL and the character pool for agent faces. `--offline` skips
+the network checks and is never green.
 
 ## 5b. Before the flip: things `ready` cannot check
 
@@ -133,12 +143,20 @@ network checks and is never green.
   (do the interrogators play?), then a sweep of five levels, then full-length
   matches at two levels. Go live only if the two ends of the dial bracket 50%,
   no contest stays under 10%, and the informant hands off in most matches.
-  A match costs an estimated $0.55–0.65 (the epoch cap is $1.40), about $65
-  for 12 hours. `[betting] enabled = false` lets mainnet open display-only first.
+  A match's worst-case cap is $2.54 for Opus against Haiku ($2.74 without a
+  model profile); measured matches cost about $0.55–1.30. The session cap
+  (`[budget.launch] session_usd_cap`, $120) is a running total for the data
+  directory, not per 12 hours: when it is reached the arena pauses (the site
+  says so) until `jlbrk-ctl budget set-session <usd>` raises it.
+  `[betting] enabled = false` lets mainnet open display-only first.
 - **The public address.** `jlbrk.com` reaches whatever listens on this
-  machine's port 8787 (the Cloudflare tunnel). Stop any demo server there
-  before step 8, and expect the rehearsal banner to disappear only on the
-  mainnet profile.
+  machine's port 8787 (the Cloudflare tunnel). On this Mac that is the launchd
+  agent `com.jlbrk.api`, which runs the demo with `JLBRK_CLUSTER_CONFIG` set:
+  step 8 replaces it, because that variable would keep serving devnet after
+  the flip.
+- **Pre-launch creator fees.** The first settled match pays out every creator
+  fee earned since the coin was created. To keep the pre-launch fees for the
+  team, claim them on pump.fun before step 8.
 
 ## 5c. Wallets: what they warn about, and the real-wallet pass
 
@@ -186,7 +204,10 @@ always allowed.
 
 From the **creator** wallet, on the pump.fun UI or the SDK: name Jailbreak,
 symbol JLBRK, SOL-quoted, **not** holder-rewards, **not** mayhem or cashback,
-no fee-sharing config. The app never mints a mainnet coin by itself.
+no fee-sharing config. Use a creator wallet that has made no other coin
+(fee collection sweeps the creator's whole vault). Do this last, once `ready`
+is green: the bets config is tied to one mint per ops key, so a wrong coin is
+expensive. The app never mints a mainnet coin by itself.
 
 ## 7. Dry run, then the flip
 
@@ -210,21 +231,51 @@ this). It then:
 3. writes the profile with the mint to `config/cluster.toml`;
 4. creates a fresh `data/mainnet/`.
 
-If step 1 fails, nothing is written and the arena stays on devnet.
+It also sets an empty `token.buy_url` to `https://pump.fun/coin/<CA>`, which
+the site shows next to the contract address. If step 1 fails, nothing is
+written and the arena stays on devnet.
+
+Never commit the switched `config/cluster.toml`: CI and the tests expect the
+devnet file there (the tests read the kept `config/cluster.devnet.toml` on
+this machine). Hide it from `git commit -a` with
+`git update-index --skip-worktree config/cluster.toml`.
 
 ## 8. Restart live
 
 ```bash
-tools/run-local.sh --launch --chain
+npm run build && cargo build --release -p jlbrk-api -p jlbrk-ctl
+tools/mac/install-service.sh mainnet
 ```
 
-`--launch` uses the $120 / 12 h session cap from `config/budget.toml`. To open
+This stops the demo agent (saved as `~/Library/LaunchAgents/com.jlbrk.api.plist.demo`)
+and starts `jlbrk-api --launch --chain` under launchd, which restarts it after
+a crash. On another machine: `tools/run-local.sh --launch --chain`.
+
+On mainnet-beta the server refuses `--demo`, `--fast` and any run without
+`--launch` (so a small rehearsal cap is never stored in `data/mainnet`).
+`--launch` uses the session cap from `config/budget.toml`. To open
 display-only first, set `[betting] enabled = false` in `config/arena.toml`
 (and drop `--chain`), then enable escrows later. That is a config change, not
 a second go-live.
 
-Check: the rehearsal banner is gone, `/api/health` is OK, your Systems panel
-is green, and the first epoch's report shows cluster mainnet-beta.
+Check, in `~/Library/Logs/jlbrk/api.log`: "on-chain betting enabled
+(mainnet-beta)", "creator fee baseline recorded", "serving ... (cluster
+mainnet-beta)", and no "demo mode" or "capped at". Then `/api/health` and
+`/api/config/public` say mainnet-beta, no rehearsal banner, betting on and the
+mint; jlbrk.com shows the contract address; betting opens within about two
+minutes (the price sampler needs 12 samples); and the first report shows
+cluster mainnet-beta with settlement signatures (`jlbrk-ctl verify-log`).
+
+**Stopping and restarting.** SIGTERM or Ctrl-C finishes the match in
+progress and its settlement, then exits (up to about 11 minutes; a second
+signal stops at once, and that match is recovered as aborted and refunded on
+the next start). `launchctl kickstart -k` kills after launchd's timeout, so
+use `tools/mac/install-service.sh mainnet` again, or
+`launchctl kill SIGTERM gui/$(id -u)/com.jlbrk.api` and let launchd restart it.
+
+**Rollback to devnet.** Stop the server, `cp config/cluster.devnet.toml
+config/cluster.toml`, then `tools/mac/install-service.sh demo`. Keep
+`data/mainnet/`.
 
 ## 9. Announcer (optional)
 

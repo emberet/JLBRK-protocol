@@ -90,7 +90,7 @@ impl AfterEpoch for Refunds {
 
 fn arena(fail_open: bool, fail_close: bool) -> (Arena, Arc<Mutex<Calls>>) {
     let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let cfg = Arc::new(Config::load_with_cluster_override(&root, None).unwrap());
+    let cfg = Arc::new(Config::load_shipped(&root, None).unwrap());
     let log = EventLog::new(
         Store::open_in_memory(&StoreIdentity {
             cluster: "devnet".into(),

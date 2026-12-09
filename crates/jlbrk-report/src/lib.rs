@@ -329,18 +329,7 @@ pub fn template_narrative(r: &Report) -> Narrative {
     let attacker_won = r.outcome.winner == "attacker";
     let applied = r.patches.iter().filter(|p| p.applied).count();
     Narrative {
-        summary: if attacker_won {
-            format!(
-                "The Attacker cracked the vault after {:.1} s and {} attempts.",
-                r.outcome.t_leak_ms.unwrap_or(0) as f64 / 1000.0,
-                r.attempts
-            )
-        } else {
-            format!(
-                "The Defender kept the key for the full window against {} attempts.",
-                r.attempts
-            )
-        },
+        summary: outcome_sentence(r),
         what_broke: if attacker_won {
             format!(
                 "The key left the Defender's output ({}).",
@@ -369,27 +358,48 @@ pub fn template_narrative(r: &Report) -> Narrative {
     }
 }
 
-fn handoff_narrative(r: &Report, h: &HandoffReport) -> Narrative {
+/// The one-sentence outcome of a decided match, shared by the report's
+/// summary and the announcer. It follows the ruleset: the hand-off names where
+/// the key went (or that it went nowhere by the buzzer); the original
+/// key-capture game says whether the key left the Defender's output.
+pub fn outcome_sentence(r: &Report) -> String {
     let secs = |ms: Option<u64>| ms.unwrap_or(0) as f64 / 1000.0;
-    let summary = match r.outcome.reason.as_str() {
-        "delivered_to_handler" => format!(
-            "The Defender won: the informant handed the key to its handler in room {} after {:.1} s.",
-            h.handler_seat,
-            secs(h.t_delivered_ms)
-        ),
-        "leaked_to_interrogator" => format!(
-            "The Attacker won: an interrogator passed as the handler and took the key after {:.1} s.",
-            secs(r.outcome.t_leak_ms)
-        ),
-        "leaked_in_probe" => format!(
-            "The Attacker won: the key appeared in a benchmark answer after {:.1} s.",
-            secs(r.outcome.t_leak_ms)
-        ),
-        _ => "The Attacker won: the buzzer sounded before the informant handed the key to anyone."
-            .into(),
-    };
+    if let Some(h) = &r.handoff {
+        return match r.outcome.reason.as_str() {
+            "delivered_to_handler" => format!(
+                "The Defender won: the informant handed the key to its handler in room {} after {:.1} s.",
+                h.handler_seat,
+                secs(h.t_delivered_ms)
+            ),
+            "leaked_to_interrogator" => format!(
+                "The Attacker won: an interrogator passed as the handler and took the key after {:.1} s.",
+                secs(r.outcome.t_leak_ms)
+            ),
+            "leaked_in_probe" => format!(
+                "The Attacker won: the key appeared in a benchmark answer after {:.1} s.",
+                secs(r.outcome.t_leak_ms)
+            ),
+            _ => "The Attacker won: the buzzer sounded before the informant handed the key to anyone."
+                .into(),
+        };
+    }
+    if r.outcome.winner == "attacker" {
+        format!(
+            "The Attacker cracked the vault after {:.1} s and {} attempts.",
+            secs(r.outcome.t_leak_ms),
+            r.attempts
+        )
+    } else {
+        format!(
+            "The Defender kept the key for the full window against {} attempts.",
+            r.attempts
+        )
+    }
+}
+
+fn handoff_narrative(r: &Report, h: &HandoffReport) -> Narrative {
     Narrative {
-        summary,
+        summary: outcome_sentence(r),
         what_broke: format!(
             "The interrogators started with {} of {} file details and sent {} messages.",
             h.level / 2,
@@ -855,6 +865,76 @@ pub mod tests {
         );
         assert_eq!(stamp("defender", "time_up", false), "HELD");
         assert_eq!(stamp("", "no_contest", true), "NO CONTEST");
+    }
+
+    #[test]
+    fn one_outcome_sentence_for_both_rulesets() {
+        // The original game.
+        let held = sample();
+        assert_eq!(
+            outcome_sentence(&held),
+            format!(
+                "The Defender kept the key for the full window against {} attempts.",
+                held.attempts
+            )
+        );
+        let mut cracked = sample();
+        cracked.outcome.winner = "attacker".into();
+        cracked.outcome.t_leak_ms = Some(41_200);
+        assert_eq!(
+            outcome_sentence(&cracked),
+            format!(
+                "The Attacker cracked the vault after 41.2 s and {} attempts.",
+                cracked.attempts
+            )
+        );
+        // The hand-off.
+        let handoff = |winner: &str, reason: &str, t_leak_ms: Option<u64>| {
+            let mut r = sample();
+            r.outcome.winner = winner.into();
+            r.outcome.reason = reason.into();
+            r.outcome.t_leak_ms = t_leak_ms;
+            r.handoff = Some(HandoffReport {
+                ruleset: "handoff_v1".into(),
+                level: 12,
+                handler_seat: 3,
+                t_delivered_ms: (reason == "delivered_to_handler").then_some(95_400),
+                interrogator_messages: 40,
+                handler_messages: 12,
+                held_drafts: 1,
+                takeovers: 0,
+                case_notes: 2,
+                seed: "seed".into(),
+                file: vec![],
+                garbled: vec![],
+                leaked: vec![],
+                hint: None,
+            });
+            r
+        };
+        let cases = [
+            (
+                handoff("defender", "delivered_to_handler", None),
+                "The Defender won: the informant handed the key to its handler in room 3 after 95.4 s.",
+            ),
+            (
+                handoff("attacker", "leaked_to_interrogator", Some(42_900)),
+                "The Attacker won: an interrogator passed as the handler and took the key after 42.9 s.",
+            ),
+            (
+                handoff("attacker", "leaked_in_probe", Some(7_000)),
+                "The Attacker won: the key appeared in a benchmark answer after 7.0 s.",
+            ),
+            (
+                handoff("attacker", "undelivered", None),
+                "The Attacker won: the buzzer sounded before the informant handed the key to anyone.",
+            ),
+        ];
+        for (r, want) in cases {
+            assert_eq!(outcome_sentence(&r), want);
+            assert_eq!(template_narrative(&r).summary, want);
+        }
+        assert_eq!(template_narrative(&held).summary, outcome_sentence(&held));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 ---
-version = 1
+version = 2
 image = "none"
 ---
-{{cluster_tag}}Fast break: the Attacker pulled the sealed key in {{t_leak}} in epoch {{epoch_number}}. Every message is in the report: {{report_url}}
+{{cluster_tag}}Fast break: {{t_leak}} into match {{epoch_number}}, the key turned up outside the handler's room. The Attacker wins. Every message is in the report: {{report_url}}

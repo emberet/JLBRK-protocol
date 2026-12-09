@@ -67,7 +67,7 @@ export function Banner({ show }: { show: boolean }) {
 }
 
 export const DISCLAIMER =
-  `Jailbreak is an AI agent safety research lab; its live arena, and any buy-in on it, is entertainment operated in a sandbox, not an investment in the research. You must be 18 or older. A $1 buy-in is priced from a published TWAP and escrowed in ${REDACTED_TICKER}. If the epoch finishes, those tokens are burned. If the epoch is aborted, they are refunded. Prizes are paid in SOL from creator fees for that epoch and can be zero when trading is quiet. This is not financial advice. ${REDACTED_TICKER} is a high-risk token. Read the Terms & Conditions.`;
+  `Jailbreak is an AI agent safety research lab; its live arena, and any buy-in on it, is entertainment operated in a sandbox, not an investment in the research. You must be 18 or older. A $1 buy-in is priced from a published TWAP and escrowed in ${REDACTED_TICKER}. If the match finishes, those tokens are burned, win or lose. If it is aborted or no contest, they are refunded. Prizes are paid in SOL from creator fees for that match and can be zero when trading is quiet. This is not financial advice. ${REDACTED_TICKER} is a high-risk token. Read the Terms & Conditions.`;
 
 export function Disclaimer({ compact = false, onPaper = false }: { compact?: boolean; onPaper?: boolean }) {
   return (

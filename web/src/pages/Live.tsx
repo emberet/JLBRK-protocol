@@ -3,6 +3,7 @@ import { BetPanel } from "../components/BetPanel";
 import { DockedCards, LiveLog, useNarrow } from "../components/DebateCards";
 import { Transcripts } from "../components/Transcripts";
 import { Field, Folder, type Ink, Memo, Sheet, Slip, Stamp, caseNo } from "../components/caseFile";
+import { TokenAddress } from "../components/TokenAddress";
 import { Disclaimer } from "../components/ui";
 import type { Compliance } from "../state/compliance";
 import { type Feed, type PublicConfig, fmtClock, fmtUtc, useTick } from "../state/feed";
@@ -381,10 +382,12 @@ export default function Live({
       </div>
       <div className="mt-6 border-t border-type/25 pt-4 text-left">
         <Disclaimer compact onPaper />
-        <p className="mt-2 text-[11px] text-type/70">
-          Cluster: <span className="text-type">{cfg?.cluster ?? "devnet"}</span>
-          {cfg?.rehearsal_banner && " — a dress rehearsal on devnet: tokens and prizes have no value."}
-        </p>
+        <TokenAddress cfg={cfg} className="mt-2 text-[11px]" />
+        {cfg?.rehearsal_banner && (
+          <p className="mt-2 text-[11px] text-type/70">
+            Cluster: <span className="text-type">{cfg.cluster}</span> — a dress rehearsal on devnet: tokens and prizes have no value.
+          </p>
+        )}
       </div>
     </Sheet>
     </Folder>
@@ -423,7 +426,8 @@ export default function Live({
                 <Slip tab={`Case ${caseNo(s.epochNumber)} · ${PHASE_LABEL[s.phase] ?? s.phase}`} tilt={-1} className="pointer-events-auto">
                   <div className={`text-3xl leading-tight ${s.phase === "live" ? "text-oxblood" : "text-type"}`}>{fmtClock(remaining)}</div>
                   <div className="text-[10px] text-type/65">
-                    {fmtUtc(new Date(now).toISOString()).slice(11)} · {(cfg?.cluster ?? "devnet").toUpperCase()}
+                    {fmtUtc(new Date(now).toISOString()).slice(11)}
+                    {cfg && ` · ${cfg.cluster.toUpperCase()}`}
                   </div>
                 </Slip>
                 {!narrow && cam.mode !== "director" && (

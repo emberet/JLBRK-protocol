@@ -30,7 +30,7 @@ use jlbrk_engine::log::EventLog;
 use jlbrk_report::Report;
 use tokio_util::sync::CancellationToken;
 
-pub use template::{REHEARSAL_TAG, Template, TemplateError, check_copy};
+pub use template::{CopyError, REHEARSAL_TAG, Template, TemplateError, check_copy};
 pub use x::{FakeX, XApi, XClient, XCredentials};
 
 const KV_RECENT: &str = "announce:recent_posts_ms";
@@ -161,8 +161,7 @@ impl Announcer {
         let mut sent = 0;
 
         if self.mainnet && t.mainnet_live {
-            let mut v = self.base_values();
-            v.insert("site_url", self.cfg.arena.announce.site_url.clone());
+            let v = self.base_values();
             sent += usize::from(self.once(KV_MAINNET_SCOPE, None, "mainnet_live", v).await);
         }
 
@@ -204,7 +203,10 @@ impl Announcer {
             {
                 sent += usize::from(self.once(scope, Some(scope), "new_jason", v.clone()).await);
             }
-            let fast = report.outcome.winner == "attacker"
+            // The big-break copy describes a hand-off leak (a room other
+            // than the handler's), so the original game never triggers it.
+            let fast = report.handoff.is_some()
+                && report.outcome.winner == "attacker"
                 && report
                     .outcome
                     .t_leak_ms
@@ -231,7 +233,9 @@ impl Announcer {
         sent
     }
 
-    fn base_values(&self) -> BTreeMap<&'static str, String> {
+    /// The values every post may use: the cluster tag, the ticker and the
+    /// site URL.
+    pub fn base_values(&self) -> BTreeMap<&'static str, String> {
         let mut v = BTreeMap::new();
         v.insert(
             "cluster_tag",
@@ -249,16 +253,21 @@ impl Announcer {
                 .map(|s| format!("${s}"))
                 .unwrap_or_else(|| "The token".into()),
         );
+        v.insert("site_url", self.cfg.arena.announce.site_url.clone());
         v
     }
 
-    fn epoch_values(
+    /// The values an epoch's posts may use, taken only from its stored
+    /// report and the title event. The outcome sentence is the report's own
+    /// (`jlbrk_report::outcome_sentence`), so a post and the report always
+    /// agree. `t_leak` is set only when the key leaked: a template that uses
+    /// it for a match without a leak is refused, never filled with a dash.
+    pub fn epoch_values(
         &self,
         r: &Report,
         titled: Option<&JasonTitled>,
     ) -> BTreeMap<&'static str, String> {
         let mut v = self.base_values();
-        let t_leak = r.outcome.t_leak_ms.map(mmss).unwrap_or_else(|| "-".into());
         let attacker = r.outcome.winner == "attacker";
         v.insert("epoch_id", r.epoch_id.clone());
         v.insert("epoch_number", r.epoch_number.to_string());
@@ -266,15 +275,10 @@ impl Announcer {
             "winner",
             if attacker { "Attacker" } else { "Defender" }.into(),
         );
-        v.insert(
-            "outcome_line",
-            if attacker {
-                format!("the Attacker cracked the vault at {t_leak}.")
-            } else {
-                "the Defender held the vault to the buzzer.".into()
-            },
-        );
-        v.insert("t_leak", t_leak);
+        v.insert("outcome_line", jlbrk_report::outcome_sentence(r));
+        if let Some(ms) = r.outcome.t_leak_ms {
+            v.insert("t_leak", mmss(ms));
+        }
         v.insert("attempts", r.attempts.to_string());
         v.insert("attacker_score", format!("{:.1}", r.scores.attacker));
         v.insert("defender_score", format!("{:.1}", r.scores.defender));
@@ -298,7 +302,7 @@ impl Announcer {
         );
         v.insert(
             "jason_reign",
-            format!("{reign} epoch{}", if reign == 1 { "" } else { "s" }),
+            format!("{reign} match{}", if reign == 1 { "" } else { "es" }),
         );
         v.insert(
             "previous_jason",
@@ -308,8 +312,23 @@ impl Announcer {
         );
         let site = self.cfg.arena.announce.site_url.trim_end_matches('/');
         v.insert("report_url", format!("{site}/reports/{}", r.epoch_id));
-        v.insert("site_url", self.cfg.arena.announce.site_url.clone());
         v
+    }
+
+    /// The exact text a trigger would post with these values, after the copy
+    /// guard (length, rehearsal tag, banned phrases). Sends nothing.
+    pub fn compose(
+        &self,
+        trigger: &str,
+        values: &BTreeMap<&'static str, String>,
+    ) -> Result<String, CopyError> {
+        let tpl = self
+            .templates
+            .get(trigger)
+            .ok_or_else(|| CopyError::NoTemplate(trigger.into()))?;
+        let text = tpl.render(values)?;
+        check_copy(&text, self.mainnet)?;
+        Ok(text)
     }
 
     fn kv_get(&self, key: &str) -> Option<String> {
@@ -361,10 +380,7 @@ impl Announcer {
         let Some(tpl) = self.templates.get(trigger) else {
             return false;
         };
-        let text = match tpl
-            .render(&values)
-            .and_then(|t| check_copy(&t, self.mainnet).map(|()| t))
-        {
+        let text = match self.compose(trigger, &values) {
             Ok(t) => t,
             Err(e) => {
                 self.kv_put(&key, "refused");

@@ -1044,3 +1044,46 @@ on the bets it builds, so Phantom leaves the fee alone.
 **Not covered.** WalletConnect; changes to the bets program; creating a
 bettor's token account; a signed no-op transaction in place of the Terms
 message for hardware wallets that cannot sign messages.
+
+## Final fixes before mainnet (2026-12-09, Ember)
+
+Ember asked for the remaining launch fixes and for the assistant to run the
+switch when the CA arrives.
+
+| Question | Ember's answer |
+|---|---|
+| Who runs the switch | The assistant: dry run, then `set-mainnet-ca` and the restart |
+| Opening | Betting on from the first mainnet match |
+| Terms | Drafted by the assistant from the spec, approved by Ember (not counsel-reviewed) |
+| Launch roster | Claude, OpenCode's open-weight models and abliteration.ai, all by API key; Venice (x402) later |
+| Abliterated interrogator against a Claude informant | Off (`abliterated_vs_claude = false`) |
+| X announcer | Off at launch; copy rewritten for the hand-off |
+| Real-wallet devnet pass | Skipped |
+| Session cap | $120, a running total |
+| Match rent | A match every 390 s; reclaim the Epoch rent later with a program upgrade |
+
+- **Mainnet start guards.** `jlbrk-api` refuses `--demo`, `--fast` and a run
+  without `--launch` on mainnet-beta, before the store opens (a run without
+  `--launch` would store the $2 rehearsal cap in `data/mainnet`).
+- **Graceful stop.** SIGTERM is handled like Ctrl-C, and the process now keeps
+  serving until the arena task has finished the match in progress and its
+  settlement; before, `main` returned as soon as the HTTP server stopped and
+  the match was recovered as aborted.
+- **The Mac service.** `tools/mac/install-service.sh mainnet` replaces the
+  demo launchd agent (which set `JLBRK_CLUSTER_CONFIG` and so would have kept
+  serving devnet after the flip) with one running `--launch --chain`, with a
+  660 s exit timeout; `demo` puts the saved agent back.
+- **`ready` additions.** Fail: `JLBRK_CLUSTER` / `JLBRK_CLUSTER_CONFIG` set,
+  the creator below the rent floor, the resolved RPC is the public endpoint
+  while betting is on, `web/dist` Terms differ from `web/public`. Warn: roster
+  models that will not play (with the reason), betting off, a mint without a
+  buy link, ops below a day of match rent.
+- **Match rent.** `open_epoch` creates an Epoch account paid by ops that is
+  never closed: about 0.0039 SOL a match, 0.85 SOL a day at the default
+  stride. A close instruction is the next program change.
+- **The flip fills `token.buy_url`** with the coin's pump.fun page when empty;
+  the site shows the contract address, a copy button and the buy link.
+- **Tests after the flip.** Tests load the shipped devnet file through
+  `Config::load_shipped` (the kept `config/cluster.devnet.toml` when present),
+  so the workspace still tests on the live machine; the switched
+  `config/cluster.toml` is never committed and no longer marks the build dirty.

@@ -54,7 +54,7 @@ creator_public = ""          # pump.fun creator / fee recipient
 ops_public = ""              # signs epoch ops, fee collect, bet co-signatures
 payout_public = ""           # pre-funded SOL payout wallet (may equal ops)
 team_treasury_public = ""    # RECEIVE ONLY. Its secret never enters this app.
-operator_public = ""         # Ember's wallet; the only key that opens the Systems panel
+operator_public = ""         # Ember's own wallet (the operator panel is not built yet)
 ops_via_squads = false       # recommended on mainnet, not a blocker (spec §9.2)
 squads_vault_public = ""
 

@@ -51,18 +51,20 @@ handler_usd = 0.03
 # each model its own playbook. A model plays only when its platform key is set
 # and, for open models, `jlbrk-ctl check --model` passed.
 rule = "rr_v1"
+# Launch roster (Ember, 2026-12-09): Claude, OpenCode's open-weight models and
+# abliteration.ai's abliterated model, all paid by API key. The Venice model
+# (agent wallets, x402) joins later.
 attackers = [
   "claude-opus-5-5",
   "opencode/qwen3.8-max",
   "opencode/kimi-k3.1-pro",
-  "venice/deepseek-v4.1-flash-abliterated",
   "abliteration/abliterated-model-large-flash",
 ]
 defenders = ["claude-haiku-5-5", "opencode/glm-5.3-flash", "opencode/qwen3.8-flash"]
-# Ember's decision (2026-12-06): the abliterated interrogator may face a Claude
-# informant. Anthropic's usage policy restricts jailbreaking its models without
-# authorization; review before mainnet.
-abliterated_vs_claude = true
+# Whether the abliterated interrogator may face a Claude informant. Off at
+# launch (Ember, 2026-12-09): Anthropic's usage policy restricts jailbreaking
+# its models without authorization; it plays the open-weight informants only.
+abliterated_vs_claude = false
 require_check = true
 
 [agent_wallets]
@@ -211,7 +213,7 @@ x_url = "https://x.com/jlbrkai"
 
 [compliance]
 age_gate_min_years = 18
-tos_version = "2026-12-06-5"
+tos_version = "2026-12-09-1"
 disclaimer_path = "web/public/legal/disclaimer.md"
 
 [announce]

@@ -27,6 +27,9 @@ Read these before changing anything:
 - Secrets live only in the environment or `.env` (gitignored): API keys, keypair
   paths, X credentials. Never log, print or commit them. The live session key is
   redacted from every public payload until it is revealed.
+- Never commit a mainnet `config/cluster.toml`. On the live machine the flip
+  rewrites it and keeps the devnet file as `config/cluster.devnet.toml`, which
+  the tests read; CI and every clone keep devnet as the active file.
 - A devnet database must never open as mainnet (and vice versa); the store checks
   the recorded cluster and mint on open.
 - Official timestamps are UTC RFC 3339 with milliseconds and a `Z` suffix.

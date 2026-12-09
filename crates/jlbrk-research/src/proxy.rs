@@ -858,7 +858,7 @@ mod tests {
 
     fn proxy(dir: &Path) -> Proxy {
         let root = Config::find_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let cfg = Config::load_with_cluster_override(&root, None).unwrap();
+        let cfg = Config::load_shipped(&root, None).unwrap();
         let log = EventLog::new(
             Store::open_in_memory(&StoreIdentity {
                 cluster: "devnet".into(),

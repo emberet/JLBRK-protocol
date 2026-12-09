@@ -31,5 +31,8 @@ defender_output_tokens = 300_000
 [budget.launch]
 # 12-hour window math (spec §10.2). Dev commands that make live calls default
 # to a $2 session cap unless told otherwise.
+# A running total for the data directory, not per window: at the cap the
+# arena pauses until `jlbrk-ctl budget set-session <usd>` raises it.
 session_usd_cap = 120.00
+# Informational (the planning window above); nothing reads it.
 session_hours = 12

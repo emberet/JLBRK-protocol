@@ -1320,3 +1320,55 @@ body:has(.phone-tabs) {
     padding: 0 10px;
   }
 }
+
+/* The token's contract address: typed on the case file, with a Copy button
+   like the wallet panel's. On the landing card it is the full address; in
+   the footer, the short form. */
+.token-address {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-family: var(--font-type);
+  color: var(--color-type);
+}
+.token-label {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgb(42 33 24 / 0.7);
+}
+.token-mint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+.token-copy {
+  padding: 1px 8px;
+  font-size: 10.5px;
+  border: 1.5px solid rgb(42 33 24 / 0.6);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.token-copy:hover,
+.token-copy:focus-visible {
+  border-color: var(--color-oxblood);
+  color: var(--color-oxblood);
+}
+.token-buy {
+  color: var(--color-oxblood);
+  text-decoration: underline;
+}
+.folder-foot .token-address {
+  display: inline-flex;
+  color: inherit;
+}
+.folder-foot .token-label {
+  color: inherit;
+}
+.hc .token-address,
+.hc .token-label,
+.hc .token-copy {
+  color: #000;
+  border-color: #000;
+}
