@@ -36,6 +36,22 @@ pub const MAX_CLOCK_SKEW_SECS: i64 = 30;
 /// Rent ops locks in each match's Epoch account (8 + about 415 bytes, a
 /// little over the exact figure); jlbrk-bets does not close it yet.
 pub const EPOCH_RENT_LAMPORTS: u64 = 3_900_000;
+/// The host of an RPC URL, lowercased: safe to print, unlike the URL, whose
+/// path or query often carries the provider's API key.
+pub(crate) fn url_host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority
+        .rsplit('@')
+        .next()?
+        .split(':')
+        .next()?
+        .to_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
 /// The public mainnet endpoint: rate-limited, unfit for a live arena.
 pub const PUBLIC_MAINNET_RPC_HOST: &str = "api.mainnet-beta.solana.com";
 /// What the self-funded launch needs in the creator wallet before betting
@@ -364,8 +380,30 @@ async fn evaluate_all(
             l.push(Status::Fail, "config", format!("{}: {}", i.key, i.message));
         }
     }
+    // The RPC the arena will actually use (Config::rpc_url's order). The
+    // file's public endpoint is only a fallback when .env names another.
+    let effective_rpc = name
+        .is_mainnet()
+        .then(|| probe.env("SOLANA_RPC_URL_MAINNET"))
+        .flatten()
+        .or_else(|| probe.env("SOLANA_RPC_URL"))
+        .unwrap_or_else(|| c.cluster.rpc_url.clone());
+    let rpc_overridden = effective_rpc != c.cluster.rpc_url;
     for i in issues.iter().filter(|i| i.severity == Severity::Warning) {
+        if i.key == "cluster.rpc_url" && rpc_overridden {
+            continue;
+        }
         l.push(Status::Warn, "config", format!("{}: {}", i.key, i.message));
+    }
+    if rpc_overridden {
+        l.push(
+            Status::Pass,
+            "rpc endpoint",
+            format!(
+                "{} from .env (the file's endpoint is only a fallback)",
+                url_host(&effective_rpc).unwrap_or_else(|| "unparsed URL".into())
+            ),
+        );
     }
 
     // RPC is the cluster it claims.
@@ -389,12 +427,7 @@ async fn evaluate_all(
     }
 
     if name.is_mainnet() {
-        // The RPC the arena will actually use (Config::rpc_url's order).
-        let rpc = probe
-            .env("SOLANA_RPC_URL_MAINNET")
-            .or_else(|| probe.env("SOLANA_RPC_URL"))
-            .unwrap_or_else(|| c.cluster.rpc_url.clone());
-        if rpc.contains(PUBLIC_MAINNET_RPC_HOST)
+        if effective_rpc.contains(PUBLIC_MAINNET_RPC_HOST)
             && cfg.arena.betting.enabled
             && mode == Mode::Betting
         {
@@ -2497,6 +2530,23 @@ mod tests {
         let custom = profile.replace("buy_url = \"\"", "buy_url = \"https://example.com/buy\"");
         let out = profile_with_mint(&custom, &key(MINT)).unwrap();
         assert!(out.contains("buy_url = \"https://example.com/buy\""));
+    }
+
+    #[test]
+    fn url_host_never_carries_the_key() {
+        assert_eq!(
+            url_host("https://edge.example.com/k3y?api-key=s3cret").as_deref(),
+            Some("edge.example.com")
+        );
+        assert_eq!(
+            url_host("https://user:pw@RPC.Example.com:8443/x").as_deref(),
+            Some("rpc.example.com")
+        );
+        assert_eq!(
+            url_host("http://127.0.0.1:8899").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(url_host("not a url"), None);
     }
 
     #[test]

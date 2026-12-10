@@ -74,10 +74,8 @@ pub fn run(root: &Path, offline: bool) -> Result<ExitCode> {
         },
     ));
 
-    let rpc = std::env::var("SOLANA_RPC_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| cfg.cluster.cluster.rpc_url.clone());
+    // Only the host: a paid RPC URL carries its API key in the path or query.
+    let rpc = crate::ready::url_host(&cfg.rpc_url()).unwrap_or_else(|| "unparsed RPC URL".into());
     lines.push(line(
         Status::Ok,
         "rpc",
@@ -169,7 +167,12 @@ pub fn run(root: &Path, offline: bool) -> Result<ExitCode> {
         Err(e) => lines.push(line(Status::Error, "budget", e.to_string())),
     }
 
+    // The file's public endpoint is only a fallback when .env names another.
+    let rpc_overridden = cfg.rpc_url() != cfg.cluster.cluster.rpc_url;
     for issue in cfg.issues() {
+        if issue.key == "cluster.rpc_url" && rpc_overridden {
+            continue;
+        }
         let status = match issue.severity {
             Severity::Error => Status::Error,
             Severity::Warning => Status::Warn,
